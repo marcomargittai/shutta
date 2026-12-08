@@ -1,0 +1,59 @@
+{
+  "name": "film-board",
+  "productName": "Shutta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A free canvas per film: references, shot breakdowns and generated images and videos, all local.",
+  "license": "AGPL-3.0-only",
+  "repository": "github:marcomargittai/shutta",
+  "type": "module",
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "electron .",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "app": "vite build && electron-builder --mac --dir",
+    "install-app": "pnpm app && node scripts/install-app.mjs",
+    "icon": "electron scripts/render-icon.cjs"
+  },
+  "build": {
+    "appId": "com.marcomargittai.filmboard",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "src/models.json",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        "dir"
+      ],
+      "identity": "-",
+      "icon": "build/icon.png",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Shutta listens when you hold the mic button, so you can talk to Claude about your board. Speech is turned into text on this Mac."
+      }
+    },
+    "asarUnpack": [
+      "electron/layers.py"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0",
+    "react": "~19.2.9",
+    "react-dom": "~19.2.9",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}

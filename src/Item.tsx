@@ -1,0 +1,717 @@
+import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
+import { Icon } from "./icons";
+import { modelOf } from "./make";
+import { useMentionPicker } from "./Mentions";
+import { Player, clock, playerFor, setSolo, usePlayhead, useScrubKeys, useSolo, useStepped, useUnderPlayhead } from "./Player";
+import type { Node, NodeType, SoundEvent, Version } from "./types";
+
+export const src = (p: string) => (p.startsWith("/") ? p : `/files/${p}`);
+
+/** What the canvas does when you touch an item. Built once by the canvas, so items only redraw when they change. */
+export type Handlers = {
+  down: (e: PointerEvent, n: Node) => void;
+  resize: (e: PointerEvent, n: Node, dir: string) => void;
+  connect: (e: PointerEvent, n: Node) => void;
+  edit: (n: Node) => void;
+  save: (n: Node, patch: Partial<Node>) => void;
+  generate: (n: Node) => void;
+  /** A failed take: run its card again, or ask Claude to fix the prompt. */
+  retry: (n: Node) => void;
+  fix: (n: Node) => void;
+  /** A made picture: show another of its versions. */
+  version: (n: Node, i: number) => void;
+};
+
+type Props = {
+  node: Node;
+  /** Close enough to play videos. */
+  near: boolean;
+  /** Too small on screen to show a section's name. */
+  tiny: boolean;
+  selected: boolean;
+  handle: boolean;
+  editing: boolean;
+  dim: boolean;
+  flash: boolean;
+  /** The take a block uses in the film. */
+  picked: boolean;
+  /** generate: how many things it uses, how many takes it made, and @names that match no asset. */
+  inputs: number;
+  takes: number;
+  unknown: string;
+  on: Handlers;
+};
+
+/** One frame of a film, laid over a shot's picture while you step through it. */
+function FrameAt({ film, t }: { film: string; t: number }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.readyState >= 1) el.currentTime = t;
+    else el.onloadedmetadata = () => (el.currentTime = t);
+  }, [t]);
+  return <video ref={ref} className="frame-at" src={src(film)} muted playsInline preload="auto" />;
+}
+
+export const Item = memo(function Item(p: Props) {
+  const { node, on } = p;
+  const root = useRef<HTMLDivElement>(null);
+  // A breakdown shot lights up while its film plays through it (on the board or in its sound timeline).
+  const shotFilm = node.shot && /-shot-\d+$/.test(node.id) && node.src ? node.src.replace(/\/[^/]+$/, ".mp4") : undefined;
+  const shotStart = Number(node.shot?.start ?? 0);
+  const shotEnd = shotStart + Number(node.shot?.seconds ?? 0);
+  const playing = useUnderPlayhead(shotFilm, shotStart, shotEnd);
+  // Stepping through this shot (arrow keys, or the panel's ‹ ›): it shows that frame until the still is saved.
+  const steppedAt = useStepped(p.selected ? shotFilm : undefined);
+  const stepAt = steppedAt !== null && steppedAt >= shotStart - 0.05 && steppedAt <= shotEnd + 0.05 ? steppedAt : null;
+  // The version strip loads its frames the first time the pointer comes over the picture, then stays.
+  const [peek, setPeek] = useState(false);
+  const grows = node.type === "note" || node.type === "text" || node.type === "generate";
+  const style: CSSProperties = {
+    left: node.x,
+    top: node.y,
+    width: node.w,
+    ...(grows ? { minHeight: node.h } : { height: node.h }),
+    ...(node.type === "text" ? { fontSize: node.size ?? 32 } : {}),
+  };
+  const cls = [
+    "node",
+    node.type,
+    p.selected && "selected",
+    playing && "playing",
+    node.whole && "whole",
+    p.editing && "editing",
+    p.dim && "dim",
+    p.flash && "flash",
+    node.skipped && "skipped",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const dbl = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (node.type !== "sound") on.edit(node);
+  };
+  const handles = p.handle ? (
+    <>
+      {["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((dir) => (
+        <div key={dir} className={`rz rz-${dir}`} onPointerDown={(e) => on.resize(e, node, dir)} />
+      ))}
+
+    </>
+  ) : null;
+
+  if (node.type === "section") {
+    // Only the name grabs a section; inside it, the canvas behaves as empty space.
+    return (
+      <div className={cls} style={style} data-id={node.id}>
+        {p.editing ? (
+          <Editor value={node.title ?? ""} kind="section" onDone={(v) => on.save(node, { title: v })} />
+        ) : (
+          <div className="section-title" style={p.tiny ? { visibility: "hidden" } : undefined} onPointerDown={(e) => on.down(e, node)} onDoubleClick={dbl}>
+            {node.beat && node.title?.toLowerCase() !== node.beat ? <span className="beat">{node.beat}</span> : null}
+            {node.title || "Untitled section"}
+          </div>
+        )}
+        {handles}
+      </div>
+    );
+  }
+
+  const tag = node.name && (node.type === "image" || node.type === "video") ? (
+    <div className="name-tag">
+      @{node.name}
+    </div>
+  ) : null;
+  const badges =
+    node.liked || node.comments?.length || p.picked ? (
+      <div className="badges">
+        {p.picked ? <span className="badge pick" title="In the film">{Icon.film}</span> : null}
+        {node.liked ? <span className="badge like">{Icon.heart(true)}</span> : null}
+        {node.comments?.length ? (
+          <span className="badge">
+            {Icon.comment}
+            {node.comments.length}
+          </span>
+        ) : null}
+      </div>
+    ) : null;
+
+  return (
+    <div ref={root} className={cls} style={style} data-id={node.id} onPointerDown={(e) => on.down(e, node)} onPointerEnter={!peek && (node.versions?.length ?? 0) >= 3 ? () => setPeek(true) : undefined} onDoubleClick={dbl}>
+      {node.type === "note" && !p.editing ? <NoteText text={node.text ?? ""} /> : null}
+      {node.type === "text" && !p.editing ? <div className="text-body">{node.text || <span className="empty">Text</span>}</div> : null}
+      {node.made ? (
+        <MadeMedia node={node} near={p.near} peek={peek || !!p.selected} on={on} />
+      ) : (node.type === "image" || node.type === "video") && (node.status === "queued" || node.status === "running") ? (
+        <Pending node={node} />
+      ) : (node.type === "image" || node.type === "video") && node.status === "error" ? (
+        <div className="media failed">
+          <span>{node.error ?? "This take failed."}</span>
+          {/charged/i.test(node.error ?? "") ? null : <span className="failed-note">Nothing was charged for it.</span>}
+          <span className="failed-actions">
+            <button onPointerDown={(e) => e.stopPropagation()} onClick={() => on.retry(node)}>
+              Try again
+            </button>
+            <button onPointerDown={(e) => e.stopPropagation()} onClick={() => on.fix(node)}>
+              Fix with Claude
+            </button>
+          </span>
+        </div>
+      ) : node.type === "image" ? (
+        <div className="media" style={{ background: node.bg }}>
+          <Picture path={node.src ?? ""} contain={!!node.bg} />
+          {stepAt !== null && shotFilm ? <FrameAt film={shotFilm} t={stepAt} /> : null}
+        </div>
+      ) : null}
+      {node.type === "audio" ? <AudioCard node={node} /> : null}
+      {node.type === "sound" && node.audio ? <SoundStrip audio={node.audio} width={node.w - 24} /> : null}
+      {node.type === "video" && node.whole && node.src ? <Player film={node.src} cuts={node.cuts ?? []} share bare /> : null}
+      {node.type === "video" && !node.whole && !node.made && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} near={p.near} /> : null}
+      {node.type === "link" && !p.editing ? (
+        <div className="link-body">
+          <a href={node.url} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}>
+            {node.url}
+          </a>
+          {node.text ? <span>{node.text}</span> : null}
+        </div>
+      ) : null}
+      {node.type === "generate" && !p.editing ? <Generate node={node} inputs={p.inputs} takes={p.takes} unknown={p.unknown} onGenerate={() => on.generate(node)} /> : null}
+      {(node.type === "image" || node.type === "video") && node.caption && !p.editing ? (
+        <div className="caption">{node.caption}</div>
+      ) : null}
+      {p.editing ? (
+        <Editor
+          value={node.type === "link" ? [node.url, node.text].filter(Boolean).join("\n") : ((node.type === "image" || node.type === "video" ? node.caption : node.text) ?? "")}
+          kind={node.type}
+          onDone={(v) => {
+            if (node.type === "link") {
+              const [url, ...rest] = v.split("\n");
+              on.save(node, { url: url.trim(), text: rest.join("\n").trim() });
+            } else if (node.type === "image" || node.type === "video") on.save(node, { caption: v });
+            else {
+              // Notes and cards grow while you type; keep the height they ended at, so lines and snapping fit.
+              const h = root.current ? Math.round(root.current.offsetHeight) : node.h;
+              on.save(node, Math.abs(h - node.h) > 2 && v.trim() ? { text: v, h } : { text: v });
+            }
+          }}
+        />
+      ) : null}
+      {tag}
+      {badges}
+      {handles}
+    </div>
+  );
+});
+
+/**
+ * A picture made here: the version on screen, or its progress or failure, and a small switcher through its versions
+ * (shown on hover or when selected): arrows and one dot per version.
+ */
+function MadeMedia({ node, near, peek, on }: { node: Node; near: boolean; peek: boolean; on: Handlers }) {
+  const versions = node.versions ?? [];
+  const at = Math.min(node.shown ?? 0, Math.max(0, versions.length - 1));
+  const v = versions[at];
+  const stop = (e: React.PointerEvent | React.MouseEvent) => e.stopPropagation();
+  const body =
+    v && (v.status === "queued" || v.status === "running") ? (
+      <Pending node={{ ...node, status: v.status, job: v.job }} />
+    ) : v?.status === "error" ? (
+      <div className="media failed">
+        <span>{v.error ?? "This version failed."}</span>
+        {/charged/i.test(v.error ?? "") ? null : <span className="failed-note">Nothing was charged for it.</span>}
+        <span className="failed-actions">
+          <button onPointerDown={stop} onClick={() => on.retry(node)}>
+            Try again
+          </button>
+          <button onPointerDown={stop} onClick={() => on.fix(node)}>
+            Fix with Claude
+          </button>
+        </span>
+      </div>
+    ) : node.type === "video" && node.src ? (
+      <Video path={node.src} near={near} />
+    ) : (
+      <div className="media">{node.src ? <Picture path={node.src} contain={false} /> : null}</div>
+    );
+  return (
+    <>
+      {body}
+      {versions.length >= 3 && peek ? (
+        <VersionStrip node={node} versions={versions} at={at} on={on} />
+      ) : versions.length === 2 ? (
+        <div className="versions" onPointerDown={stop} onDoubleClick={stop}>
+          <button onClick={() => on.version(node, (at + 1) % 2)} title="Previous version">
+            ‹
+          </button>
+          {versions.map((x, i) => (
+            <button key={i} className={`vdot${i === at ? " on" : ""}${x.status === "error" ? " bad" : x.src ? "" : " wait"}`} onClick={() => on.version(node, i)} title={`Version ${i + 1}`} />
+          ))}
+          <button onClick={() => on.version(node, (at + 1) % 2)} title="Next version">
+            ›
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Three or more versions: small frames along the bottom of the picture, sized from its width so they always fit.
+ * When there are more than fit, it shows the ones around the version on screen, with arrows to page.
+ */
+function VersionStrip({ node, versions, at, on }: { node: Node; versions: Version[]; at: number; on: Handlers }) {
+  const stop = (e: React.PointerEvent | React.MouseEvent) => e.stopPropagation();
+  const n = versions.length;
+  const pad = node.w * 0.04;
+  const gap = Math.max(3, node.w * 0.015);
+  const room = node.w - pad * 2;
+  const smallest = node.w * 0.13;
+  const fit = Math.max(3, Math.floor((room + gap) / (smallest + gap)));
+  const paging = n > fit;
+  const shown = paging ? fit - 1 : n; // one slot goes to the arrows when paging
+  const first = paging ? Math.min(Math.max(0, at - Math.floor(shown / 2)), n - shown) : 0;
+  const size = Math.min(node.w * 0.2, (room - gap * (shown - 1) - (paging ? smallest : 0)) / shown);
+  const tall = Math.min(1.35, Math.max(0.6, node.h / node.w));
+  const step = (d: number) => on.version(node, (at + d + n) % n);
+  return (
+    <div className="vstrip" style={{ left: pad, right: pad, bottom: pad, gap }} onPointerDown={stop} onDoubleClick={stop}>
+      {paging ? (
+        <button className="vstrip-arrow" style={{ width: smallest / 2 - gap / 2, height: size * tall }} onClick={() => step(-1)} title="Previous version">
+          ‹
+        </button>
+      ) : null}
+      {versions.slice(first, first + shown).map((x, k) => {
+        const i = first + k;
+        return (
+          <button
+            key={i}
+            className={`vthumb${i === at ? " on" : ""}${x.status === "error" ? " bad" : x.src ? "" : " wait"}`}
+            style={{ width: size, height: size * tall }}
+            onClick={() => on.version(node, i)}
+            title={`Version ${i + 1} of ${n}`}
+          >
+            {x.src ? node.type === "video" ? <video src={`${src(x.src)}#t=0.1`} muted preload="metadata" /> : <img src={src(x.src)} alt="" draggable={false} decoding="async" /> : null}
+          </button>
+        );
+      })}
+      {paging ? (
+        <button className="vstrip-arrow" style={{ width: smallest / 2 - gap / 2, height: size * tall }} onClick={() => step(1)} title="Next version">
+          ›
+        </button>
+      ) : null}
+      {paging ? <span className="vstrip-count">{at + 1} / {n}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * A film's sound, measured: the loudness as a waveform, quiet stretches shaded, a hairline at every cut, and the
+ * words said, placed where they are said (words close together are one phrase).
+ */
+/** A made sound on the board: play it, see what it is and how long; a shimmer while it is being made. */
+function AudioCard({ node }: { node: Node }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [t, setT] = useState(0);
+  const [dur, setDur] = useState(0);
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  const kind = node.say?.kind === "voice" ? "Voice" : node.say?.kind === "music" ? "Music" : "Effect";
+  return (
+    <div className={`audio-card${node.status === "running" ? " making" : ""}${node.status === "error" ? " failed" : ""}`}>
+      <button
+        className="audio-play"
+        disabled={!node.src}
+        onPointerDown={stop}
+        onClick={() => {
+          const el = ref.current;
+          if (!el) return;
+          if (el.paused) void el.play();
+          else el.pause();
+        }}
+        title={playing ? "Pause" : "Play"}
+      >
+        {playing ? "❚❚" : "▶"}
+      </button>
+      <div className="audio-text">
+        <span className="audio-title">{node.caption || node.say?.text}</span>
+        <span className="audio-sub">
+          {node.status === "running" ? `Making the ${kind.toLowerCase()}…` : node.status === "error" ? (node.error ?? "Failed") : `${kind} · ${clock(playing || t ? t : dur)}`}
+        </span>
+        <span className="audio-bar">
+          <span style={{ width: dur ? `${(t / dur) * 100}%` : 0 }} />
+        </span>
+      </div>
+      {node.src ? (
+        <audio
+          ref={ref}
+          src={src(node.src)}
+          preload="metadata"
+          onLoadedMetadata={(e) => setDur(e.currentTarget.duration)}
+          onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => (setPlaying(false), setT(0))}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** One lane of the timeline: its name on the left (click to hear only it), its track on the right. */
+function Lane({ name, solo, onSolo, children, tall }: { name: string; solo: boolean; onSolo?: () => void; children: React.ReactNode; tall?: boolean }) {
+  return (
+    <div className={`tl-lane${tall ? " tall" : ""}`}>
+      <button className={`tl-name${solo ? " on" : ""}`} disabled={!onSolo} onPointerDown={(e) => e.stopPropagation()} onClick={onSolo} title={onSolo ? (name === "Mix" ? "Hear everything" : `Hear only the ${name.toLowerCase()}`) : undefined}>
+        {name}
+      </button>
+      <div className="tl-track">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * A film's sound as a timeline, like an editor's: a ruler with the cuts, then lanes (Mix with its waveform, Voice
+ * with what is said, Music with its parts, Effects with every named sound). Click or drag to move through the film,
+ * Space plays, arrows step frames (hold to slide), shift with an arrow jumps cut to cut. Lane names solo a layer.
+ */
+function SoundStrip({ audio, width }: { audio: NonNullable<Node["audio"]>; width: number }) {
+  const film = audio.film;
+  const layers = audio.layers ?? null;
+  const solo = useSolo(film);
+  const t = usePlayhead(film);
+  const [playing, setPlaying] = useState(false);
+  const get = () => (film ? playerFor(film) : null);
+  const keys = useScrubKeys(get, audio.cuts);
+  useEffect(() => {
+    if (!film) return;
+    const el = playerFor(film);
+    const on = () => setPlaying(!el.paused);
+    el.addEventListener("play", on);
+    el.addEventListener("pause", on);
+    on();
+    return () => {
+      el.removeEventListener("play", on);
+      el.removeEventListener("pause", on);
+    };
+  }, [film]);
+  const [filmLength, setFilmLength] = useState(0);
+  useEffect(() => {
+    if (!film) return;
+    const el = playerFor(film);
+    const read = () => el.duration && Number.isFinite(el.duration) && setFilmLength(el.duration);
+    read();
+    el.addEventListener("loadedmetadata", read);
+    return () => el.removeEventListener("loadedmetadata", read);
+  }, [film]);
+  // One length for the film and its timeline: the film's own once it is loaded.
+  const D = filmLength || audio.duration || 1;
+  const pct = (time: number) => `${(time / D) * 100}%`;
+  const track = width - 64; // the lane names take the first 64 units
+  // The mix, scaled to this film's own range so a film that is loud all the way through still shows its shape.
+  const n = Math.max(1, audio.env.length);
+  const sorted = [...audio.env].sort((a, b) => a - b);
+  const lo = sorted[Math.floor(n * 0.05)] ?? 0;
+  const hi = Math.max(lo + 1, sorted[n - 1] ?? 100);
+  const h = (v: number) => Math.max(1, (Math.max(0, v - lo) / (hi - lo)) * 48);
+  const wave = `${audio.env.map((v, i) => `${i},${50 - h(v)}`).join(" ")} ${audio.env.map((_, i) => `${n - 1 - i},${50 + h(audio.env[n - 1 - i])}`).join(" ")}`;
+  // What is said, as phrases: a pause or a cut ends one.
+  const phrases: { t: number; end: number; text: string }[] = [];
+  for (const w of audio.words) {
+    const last = phrases[phrases.length - 1];
+    const cut = audio.cuts.some((c) => last && c > last.end && c <= w.t);
+    if (last && !cut && w.t - last.end < 0.45) {
+      last.text += ` ${w.text}`;
+      last.end = w.t + w.d;
+    } else phrases.push({ t: w.t, end: w.t + w.d, text: w.text });
+  }
+  // Music parts: the surest part at each moment, one row.
+  const music = [...(layers?.music ?? [])].sort((a, b) => b.score - a.score).reduce<SoundEvent[]>((row, e) => (row.some((r) => r.t < e.t + e.d && e.t < r.t + r.d) ? row : [...row, e]), []);
+  const effects = [...(layers?.effects ?? [])].sort((a, b) => a.t - b.t);
+  const said = t === null ? undefined : phrases.find((p) => t >= p.t - 0.05 && t <= p.end + 0.25);
+  const heard = t === null ? [] : effects.filter((e) => t >= e.t - 0.05 && t <= e.t + Math.max(e.d, 0.4));
+  const seek = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = get();
+    if (!el) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - r.left - (64 / width) * r.width;
+    el.currentTime = Math.min(1, Math.max(0, x / (r.width * (track / width)))) * D;
+  };
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  const toggle = () => {
+    const el = get();
+    if (!el) return;
+    if (el.paused) void el.play();
+    else el.pause();
+  };
+  const ticks: number[] = [];
+  const every = D > 120 ? 10 : 5;
+  for (let s = every; s < D; s += every) ticks.push(s);
+  return (
+    <div className="tl" tabIndex={0} onKeyDown={keys}>
+      <div className="tl-head">
+        {film ? (
+          <button className="tl-play" onPointerDown={stop} onClick={toggle} title={`${playing ? "Pause" : "Play"}  Space · ← → a frame, hold to slide · ⇧ ← → cut to cut`}>
+            {playing ? "❚❚" : "▶"}
+          </button>
+        ) : null}
+        <span className="tl-time">
+          {clock(t ?? 0)} <span>/ {clock(D)}</span>
+        </span>
+        <span className="tl-now">
+          {said ? <span className="tl-said">“{said.text}”</span> : null}
+          {heard.length ? <span className="tl-heard">{heard.map((e) => e.label).join(" · ")}</span> : null}
+        </span>
+      </div>
+      <div
+        className="tl-body"
+        onPointerDown={(e) => {
+          if (!film || (e.target as Element).closest(".tl-name")) return;
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          (e.currentTarget.closest(".tl") as HTMLElement | null)?.focus();
+          get()?.pause();
+          seek(e);
+        }}
+        onPointerMove={(e) => film && e.buttons && seek(e)}
+        onDoubleClick={stop}
+      >
+        <Lane name="" solo={false}>
+          <div className="tl-ruler">
+            {ticks.map((s) => (
+              <span key={s} className="tl-tick" style={{ left: pct(s) }}>
+                {s % (every * 2) === 0 ? <i>{clock(s).replace(/\.0$/, "")}</i> : null}
+              </span>
+            ))}
+            {audio.cuts.slice(1).map((c, i) => (
+              <span key={i} className="tl-cut" style={{ left: pct(c) }} />
+            ))}
+          </div>
+        </Lane>
+        <Lane name="Mix" tall solo={!solo} onSolo={film && layers ? () => setSolo(film, null) : undefined}>
+          {audio.quiet.map(([a, b], i) => (
+            <span key={i} className="tl-quiet" style={{ left: pct(a), width: pct(b - a) }} />
+          ))}
+          <svg className="tl-wave" viewBox={`0 0 ${n} 100`} preserveAspectRatio="none">
+            <defs>
+              <clipPath id={`played-${film ?? "x"}`.replace(/\W/g, "")}>
+                <rect x="0" y="0" width={t === null ? 0 : (t / D) * n} height="100" />
+              </clipPath>
+            </defs>
+            <polygon points={wave} />
+            <polygon className="played" points={wave} clipPath={`url(#${`played-${film ?? "x"}`.replace(/\W/g, "")})`} />
+          </svg>
+        </Lane>
+        <Lane name="Voice" solo={solo === "voice"} onSolo={film && layers ? () => setSolo(film, solo === "voice" ? null : "voice", layers.voice.src) : undefined}>
+          {phrases.map((p, i) => {
+            const wide = (Math.max(0.25, p.end - p.t) / D) * track;
+            return (
+              <span key={i} className={`tl-clip voice${said === p ? " on" : ""}${wide < 40 ? " slim" : ""}`} style={{ left: pct(p.t), width: pct(Math.max(0.25, p.end - p.t)) }} title={`${clock(p.t)}  ${p.text}`}>
+                {wide < 40 ? "" : p.text}
+              </span>
+            );
+          })}
+        </Lane>
+        {layers ? (
+          <>
+            <Lane name="Music" solo={solo === "rest"} onSolo={film ? () => setSolo(film, solo === "rest" ? null : "rest", layers.rest.src) : undefined}>
+              {music.map((e, i) => (
+                <span key={i} className={`tl-clip music${(e.d / D) * track < 40 ? " slim" : ""}${t !== null && t >= e.t && t < e.t + e.d ? " on" : ""}`} style={{ left: pct(e.t), width: pct(e.d) }} title={`${e.label} · ${clock(e.t)} for ${e.d.toFixed(1)} s`}>
+                  {e.label}
+                </span>
+              ))}
+            </Lane>
+            <Lane name="Effects" solo={solo === "rest"} onSolo={film ? () => setSolo(film, solo === "rest" ? null : "rest", layers.rest.src) : undefined}>
+              {effects.map((e, i) => {
+                const next = effects[i + 1];
+                const prev = effects.slice(0, i).reverse().find((p) => p.label);
+                const room = ((next ? next.t : D) - e.t) / D * track;
+                const on = heard.includes(e);
+                return (
+                  <span key={i} className={`tl-fx${on ? " on" : ""}`} style={{ left: pct(e.t) }} title={`${e.label} · ${clock(e.t)} · ${Math.round(e.score * 100)}% sure`}>
+                    <b />
+                    {room > e.label.length * 6 + 16 && (prev?.label !== e.label || e.t - prev.t > D * 0.12) ? e.label : ""}
+                  </span>
+                );
+              })}
+            </Lane>
+          </>
+        ) : null}
+        {t !== null ? (
+          <span className="tl-playhead" style={{ left: `calc(${(64 / width) * 100}% + ${(t / D) * (track / width) * 100}%)` }} />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** A take being made: a soft shimmer at the right shape, the model, and how long it has been going. */
+function Pending({ node }: { node: Node }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = node.job?.started ? Math.max(0, Math.round((now - node.job.started) / 1000)) : 0;
+  return (
+    <div className="media pending">
+      <span>
+        {node.status === "queued" ? "Starting" : node.type === "video" ? "Making the clip" : "Making the picture"} · {secs} s
+      </span>
+    </div>
+  );
+}
+
+/** An image, loaded lazily. A missing file says so instead of showing an empty box. */
+function Picture({ path, contain }: { path: string; contain: boolean }) {
+  const [missing, setMissing] = useState(false);
+  if (missing) return <div className="missing">Missing file</div>;
+  return <img src={src(path)} alt="" draggable={false} loading="lazy" decoding="async" className={contain ? "contain" : ""} onError={() => setMissing(true)} />;
+}
+
+/** Videos play when you are close enough to see them, or while the pointer is on them. */
+function Video({ path, near }: { path: string; near: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [hover, setHover] = useState(false);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    const io = new IntersectionObserver(([e]) => setSeen(e.isIntersecting));
+    io.observe(v);
+    return () => io.disconnect();
+  }, []);
+  const play = (near && seen) || hover;
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (play) void v.play().catch(() => {});
+    else v.pause();
+  }, [play]);
+  return (
+    <div className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
+      <video ref={ref} src={src(path)} muted loop playsInline preload="metadata" />
+    </div>
+  );
+}
+
+function Generate({ node, inputs, takes, unknown, onGenerate }: { node: Node; inputs: number; takes: number; unknown: string; onGenerate: () => void }) {
+  const bad = new Set(unknown.split(" ").filter(Boolean));
+  const label = takes ? "Run again" : "Run";
+  const m = modelOf(node.model);
+  return (
+    <div className="gen">
+      <div className="gen-head">
+        {Icon.generate}
+        <span>{node.caption || (m?.kind === "video" ? "Clip" : "Picture")}</span>
+        <span className="gen-model">{m?.name ?? node.model ?? "Claude picks"}</span>
+      </div>
+      <div className={node.text ? "gen-prompt" : "gen-prompt empty"}>{node.text ? <Mentions text={node.text} bad={bad} /> : "Double-click to write a prompt"}</div>
+      <div className="gen-foot">
+        <span className="gen-inputs">
+          {[inputs ? `${inputs} connected` : "", takes ? `${takes} take${takes === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") ||
+              "Connect images, or name assets with @"}
+        </span>
+        <button
+          className="gen-go"
+          disabled={!node.text}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onGenerate}
+        >
+          {label}
+        </button>
+      </div>
+
+    </div>
+  );
+}
+
+/** A prompt with its @names marked; a name that matches no asset is underlined in red. */
+function Mentions({ text, bad }: { text: string; bad: Set<string> }) {
+  const parts = text.split(/(@[\w-]+)/g);
+  return (
+    <>
+      {parts.map((t, i) =>
+        t.startsWith("@") ? (
+          <span key={i} className={bad.has(t.slice(1).toLowerCase()) ? "mention bad" : "mention"} title={bad.has(t.slice(1).toLowerCase()) ? "No asset has this name" : undefined}>
+            {t}
+          </span>
+        ) : (
+          t
+        ),
+      )}
+    </>
+  );
+}
+
+function NoteText({ text }: { text: string }) {
+  const [head, ...rest] = text.split("\n");
+  return (
+    <div className="note-text">
+      {head ? <div className="note-head">{head}</div> : <div className="empty">Empty note</div>}
+      <div className="note-body">{rest.join("\n").replace(/^\n/, "")}</div>
+    </div>
+  );
+}
+
+export function Editor({ value, kind, onDone }: { value: string; kind: NodeType; onDone: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const grow = kind === "note" || kind === "generate" || kind === "text";
+  const mentions = kind === "note" || kind === "generate";
+  const picker = useMentionPicker(ref, (next) => {
+    setV(next);
+    requestAnimationFrame(fit);
+  });
+  const fit = () => {
+    const el = ref.current;
+    if (!el || !grow) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    fit();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const placeholder: Record<NodeType, string> = {
+    image: "Caption",
+    video: "Caption",
+    section: "Section name",
+    link: "Link on the first line, a note below",
+    text: "Text",
+    note: "First line is the heading",
+    generate: "Describe the image to make",
+    sound: "",
+    audio: "",
+  };
+  return (
+    <>
+    {picker.popup}
+    <textarea
+      ref={ref}
+      className={`editor ${kind}`}
+      value={v}
+      placeholder={placeholder[kind]}
+      onPointerDown={(e) => e.stopPropagation()}
+      onChange={(e) => {
+        setV(e.target.value);
+        fit();
+        if (mentions) picker.check();
+      }}
+      onBlur={() => onDone(v)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (picker.keys(e)) return;
+        if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey || kind === "section"))) {
+          e.preventDefault();
+          (e.target as HTMLTextAreaElement).blur();
+        }
+      }}
+    />
+    </>
+  );
+}

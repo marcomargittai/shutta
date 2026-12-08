@@ -1,0 +1,676 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
+import { src } from "./Item";
+import { cleanParams, MODELS, modelOf, priceKey, type Model } from "./make";
+import { useDismiss } from "./dismiss";
+import { useMentionPicker } from "./Mentions";
+import type { Node } from "./types";
+
+/**
+ * The chat box at the bottom. What you select on the board is attached (shift-click attaches more): pictures, takes,
+ * a shot or a prompt card. Enter asks Claude, which writes the card, runs it and can change the board. ⌘Enter runs
+ * the attached card again, or runs your words as a prompt without Claude. Model and settings sit behind two small
+ * buttons; with a card attached they change that card, otherwise they are what the next card starts with.
+ */
+
+export type Setup = { key: boolean; agent: { ready: boolean; reason?: string } };
+export type Draft = { model?: string; params?: Record<string, string | number | boolean>; count?: number };
+
+/**
+ * The chat box at the bottom. What you select is attached (shift-click attaches more). Enter asks Claude: it makes
+ * the picture or changes the board. ⌘Enter runs your own words as the prompt, no Claude (with nothing typed and a
+ * made picture selected: more versions of it). Under the text, each setting is a small chip with a short menu; the
+ * choices are remembered, so a new picture never jumps to an expensive setting on its own.
+ */
+/**
+ * Whether what is typed will make a picture (and so cost credits). Nothing typed, a link, a question or a board
+ * instruction ("add", "organise", "move", "break down"...) costs nothing, so no price shows for them. A description
+ * of a picture, or Again on a made picture, shows its price.
+ */
+export function costsCredits(text: string, again: boolean) {
+  const t = text.trim();
+  if (!t) return again;
+  if (/https?:\/\//i.test(t) || /\?\s*$/.test(t)) return false;
+  return !/^(please\s+)?(add|put|organi[sz]e|arrange|sort|tidy|clean|move|group|ungroup|delete|remove|rename|label|name|fill|write|explain|describe|summari[sz]e|compare|break|copy|duplicate|find|search|show|open|go|select|list|check|what|why|how|where|who|which|when|can|could|would|should|is|are|do|does|tell|help|make\s+(a\s+)?(note|section|page|recipe|list|plan))\b/i.test(t);
+}
+
+/** The Claude models the chat can use, like the model menu in Claude. */
+export const CLAUDE_MODELS = [
+  { id: "claude-opus-5-5", name: "Opus 5.5", about: "Most capable, for complex work" },
+  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", about: "Smart and fast, for everyday tasks" },
+  { id: "claude-haiku-5-5", name: "Haiku 5.5", about: "Fastest, for quick edits and answers" },
+];
+/** How hard Claude thinks before it answers: more is slower and better on hard work. */
+export const EFFORTS = [
+  { id: "low", name: "Low" },
+  { id: "medium", name: "Medium" },
+  { id: "high", name: "High" },
+  { id: "xhigh", name: "Extra high" },
+  { id: "max", name: "Max" },
+];
+export const claudeName = (id: string) => CLAUDE_MODELS.find((m) => m.id === id)?.name ?? "Opus 5.5";
+
+type Credits = { balance: { left: number; limit: number } | null; prices: Record<string, number> };
+
+/** Credits left and the prices learned so far; read again every minute and when the window comes back. */
+function useCredits(on: boolean) {
+  const [credits, setCredits] = useState<Credits | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const read = () => {
+      void fetch("/api/credits")
+        .then((r) => r.json())
+        .then(setCredits)
+        .catch(() => {});
+    };
+    read();
+    const t = setInterval(read, 60_000);
+    window.addEventListener("focus", read);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", read);
+    };
+  }, [on]);
+  return credits;
+}
+
+/**
+ * Credits: a small ring for how much is left this period, and the price of the next run beside it. Click the ring for
+ * the exact numbers. Prices are learned from your own runs (ElevenLabs does not tell them in advance).
+ */
+function CreditsRing({ balance, each, rough, runs, known }: { balance: { left: number; limit: number }; each?: number; rough: boolean; runs: number; known: boolean }) {
+  const [open, setOpen] = useState(false);
+  const share = balance.limit ? Math.max(0, Math.min(1, balance.left / balance.limit)) : 0;
+  const r = 7;
+  const c = 2 * Math.PI * r;
+  return (
+    <span className="cp-credits">
+      {each !== undefined ? (
+        <b title={rough ? "ElevenLabs credits, a rough guess: what this model cost with other settings" : `About ${short(each)} ElevenLabs credits per version, from your earlier runs`}>
+          {rough ? "~" : "≈ "}
+          {short(each * runs)}
+        </b>
+      ) : known ? (
+        <span className="cp-credits-unknown" title="The price shows after the first run with this model (ElevenLabs does not tell it in advance)">
+          price after first run
+        </span>
+      ) : null}
+      <button className="cp-ring" onClick={() => setOpen((o) => !o)} title={`${Math.round(share * 100)}% of your ElevenLabs credits left (pictures, clips and sound; Claude is separate)`}>
+        <svg viewBox="0 0 18 18" width="18" height="18">
+          <circle cx="9" cy="9" r={r} className="cp-ring-bg" />
+          <circle cx="9" cy="9" r={r} className={`cp-ring-fg${share < 0.15 ? " low" : ""}`} strokeDasharray={`${c * share} ${c}`} transform="rotate(-90 9 9)" />
+        </svg>
+      </button>
+      <span className="cp-credits-who">ElevenLabs</span>
+      {open ? (
+        <span className="cp-credits-pop" onClick={() => setOpen(false)}>
+          ElevenLabs: <b>{balance.left.toLocaleString()}</b> of {balance.limit.toLocaleString()} credits left · {Math.round(share * 100)}%. They pay for pictures, clips and sound; the chat with Claude does not use them.
+          {each !== undefined ? (
+            <span>
+              The next run: {rough ? "roughly " : "about "}
+              {Math.round(each * runs).toLocaleString()} credits ({runs} {runs === 1 ? "version" : "versions"})
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** 12431 -> 12.4k, 480 -> 480. */
+function short(n: number) {
+  const r = Math.round(n);
+  return r >= 10_000 ? `${Math.round(r / 1000)}k` : r >= 1000 ? `${(r / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(r);
+}
+
+export function Composer({
+  attached,
+  made,
+  draft,
+  setup,
+  writing,
+  receipt,
+  focus,
+  strip,
+  onAdd,
+  onAsk,
+  claudeModel,
+  onClaudeModel,
+  claudeEffort,
+  onClaudeEffort,
+  onRun,
+  onDraft,
+  onDetach,
+  onStop,
+  onChat,
+  onSetup,
+  askOnly,
+  chatShown = false,
+  onDismiss,
+}: {
+  /** The conversation is open in the right panel: the line above the bar is not needed. */
+  chatShown?: boolean;
+  /** Hide the line with Claude's last answer. */
+  onDismiss?: () => void;
+  attached: Node[];
+  made?: Node;
+  draft: Draft;
+  setup: Setup | null;
+  writing: boolean;
+  receipt: string;
+  focus: number;
+  strip: boolean;
+  /** The + menu: things to put on the board. */
+  onAdd: (what: "note" | "text" | "section" | "file" | "shot" | "strip") => void;
+  onAsk: (text: string) => void;
+  /** The Claude model for the chat, and changing it. */
+  claudeModel: string;
+  onClaudeModel: (id: string) => void;
+  claudeEffort: string;
+  onClaudeEffort: (id: string) => void;
+  onRun: (words: string) => void;
+  onDraft: (d: Draft) => void;
+  onDetach: (id: string) => void;
+  onStop: () => void;
+  onChat: () => void;
+  onSetup: () => void;
+  /** A locked page: you can ask Claude about it, nothing is made. */
+  askOnly?: boolean;
+}) {
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (focus) input.current?.focus();
+  }, [focus]);
+  const closePop = useCallback(() => setOpen(""), []);
+  useDismiss(!!open, ".cp-chip-wrap", closePop);
+  const picker = useMentionPicker(input, setText);
+  const model = modelOf(draft.model);
+  const params = draft.params ?? {};
+  const set = (patch: Draft) => onDraft({ ...draft, ...patch });
+  const setParam = (name: string, v: string | number | boolean | undefined) => {
+    const next = { ...params };
+    if (v === undefined || v === "") delete next[name];
+    else next[name] = v;
+    set({ params: model ? cleanParams(model.id, next) : next });
+  };
+  const count = draft.count ?? (model?.kind === "video" ? 1 : 4);
+  const credits = useCredits(setup?.key ?? false);
+  // What the next run would cost: the chosen model, or (with nothing typed) more versions of the selected picture.
+  const costOf = model ? priceKey(model.id, params) : made?.made && !text.trim() ? priceKey(made.made.model, made.made.params) : "";
+  // The price learned for exactly these settings, or (rough) what the same model cost with other settings.
+  const exact = costOf ? credits?.prices[costOf] : undefined;
+  const sameModel = costOf && exact === undefined ? Object.entries(credits?.prices ?? {}).filter(([k]) => k.split("|")[0] === costOf.split("|")[0]).map(([, v]) => v) : [];
+  const each = exact ?? (sameModel.length ? sameModel.reduce((a, b) => a + b, 0) / sameModel.length : undefined);
+  const costs = costsCredits(text, !!made);
+  const rough = exact === undefined && each !== undefined;
+  const runs = model?.kind === "video" || (!model && made?.made?.kind === "video") ? 1 : count;
+  const claude = !setup || setup.agent.ready;
+  const missing = setup && (!setup.key || !setup.agent.ready);
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    if (claude || askOnly) onAsk(t);
+    else onRun(t);
+    setText("");
+    if (input.current) input.current.style.height = "";
+  };
+  const run = () => {
+    if (askOnly) return;
+    onRun(text.trim());
+    setText("");
+  };
+  const voice = useVoice((said) => {
+    setText((t) => (t ? `${t} ${said}` : said));
+    input.current?.focus();
+  });
+  const toggle = (key: string) => setOpen(open === key ? "" : key);
+  // The settings worth a chip: the ones with a few choices. The rest live in the … menu.
+  const chips = (model?.params ?? []).filter((p) => p.options && p.options.length <= 16);
+  const extra = (model?.params ?? []).filter((p) => !chips.includes(p));
+
+  return (
+    <div className="composer-wrap" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {(receipt || writing) && !chatShown ? (
+        <div className="cp-status">
+          {writing ? <span className="cp-dot" /> : null}
+          <span className="cp-status-text">{writing && !receipt ? "Claude is reading the board" : receipt}</span>
+          <button className="cp-link" onClick={onChat} title="Open the conversation  ⌘J">
+            Chat
+          </button>
+          {!writing && onDismiss ? (
+            <button className="icon cp-status-x" onClick={onDismiss} title="Hide">
+              {Icon.close}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="composer">
+        {attached.length ? (
+          <div className="cp-attached">
+            {attached.map((n) => (
+              <span key={n.id} className="cp-att" title={label(n)}>
+                {(n.type === "image" || n.type === "video") && n.src ? <img src={src(n.src)} alt="" /> : <span className="cp-att-icon">{n.type === "section" ? Icon.section : Icon.note}</span>}
+                {(n.type === "image" || n.type === "video") && n.src ? null : <span className="cp-att-name">{label(n)}</span>}
+                <button className="cp-att-x" onClick={() => onDetach(n.id)} title="Detach">
+                  {Icon.close}
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {picker.popup}
+        <textarea
+          ref={input}
+          className="cp-input"
+          rows={1}
+          value={text}
+          placeholder={askOnly ? "Ask Claude about this page" : claude ? (attached.length ? "Say what to make from this, or what to change" : "Say what you want to see, or ask Claude anything") : "Describe the picture to make"}
+          onChange={(e) => {
+            setText(e.target.value);
+            picker.check();
+            e.target.style.height = "auto";
+            e.target.style.height = `${Math.min(160, e.target.scrollHeight)}px`;
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (picker.keys(e)) return;
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              run();
+            } else if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            } else if (e.key === "Escape") {
+              if (writing) onStop();
+              (e.target as HTMLTextAreaElement).blur();
+            }
+          }}
+        />
+        <div className="cp-foot">
+          {askOnly ? null : (
+            <Pop id="add" open={open} onToggle={toggle} label="" icon={Icon.plus} title="Add to the board">
+              <div className="cp-choices add-choices">
+                {(
+                  [
+                    ["note", Icon.note, "Text", "T"],
+                    ["section", Icon.section, "Section", "F"],
+                    ["shot", Icon.section, "Shot", ""],
+                    ["file", Icon.image, "Image or video", "⇧⌘K"],
+                    ["strip", Icon.film, strip ? "Hide the film line" : "Show the film line", "⇧⌘F"],
+                  ] as const
+                ).map(([what, icon, name, key]) => (
+                  <button
+                    key={what}
+                    onClick={() => {
+                      onAdd(what);
+                      setOpen("");
+                    }}
+                  >
+                    <span className="add-name">
+                      {icon} {name}
+                    </span>
+                    {key ? <kbd>{key}</kbd> : null}
+                  </button>
+                ))}
+              </div>
+            </Pop>
+          )}
+          {askOnly ? null : (
+          <Pop id="model" open={open} onToggle={toggle} label={model?.name ?? "Claude picks"} caret title="Model">
+            <ModelList
+              current={draft.model}
+              allowAuto
+              onPick={(m, kind) => {
+                set(m ? { model: m.id, params: cleanParams(m.id, params), count: kind === "video" ? 1 : draft.count } : { model: undefined });
+                setOpen("");
+              }}
+            />
+          </Pop>
+          )}
+          {(askOnly ? [] : chips).map((p) => {
+            const value = params[p.name] ?? p.default;
+            return (
+              <Pop key={p.name} id={p.name} open={open} onToggle={toggle} label={value === undefined ? (NAMES[p.name] ?? p.name) : show(p.name, value)} title={NAMES[p.name] ?? p.name}>
+                <Choices
+                  title={NAMES[p.name] ?? p.name}
+                  options={p.options!.map((o) => ({ value: o, label: show(p.name, o) }))}
+                  value={value}
+                  onPick={(v) => {
+                    setParam(p.name, v);
+                    setOpen("");
+                  }}
+                />
+              </Pop>
+            );
+          })}
+          {(askOnly ? [] : (model?.params ?? []).filter((p) => p.type === "boolean")).map((p) => {
+            const on = (params[p.name] ?? p.default) === true;
+            return (
+              <button key={p.name} className={`cp-chip${on ? " on" : ""}`} onClick={() => setParam(p.name, !on)} title={NAMES[p.name] ?? p.name}>
+                {NAMES[p.name] ?? p.name} {on ? "on" : "off"}
+              </button>
+            );
+          })}
+          {askOnly ? null : (
+            <Pop id="count" open={open} onToggle={toggle} label={`${count} ${count === 1 ? "version" : "versions"}`} title="Versions per picture">
+              <Choices title="Versions" options={[1, 2, 3, 4].map((n) => ({ value: n, label: `${n} ${n === 1 ? "version" : "versions"}`, off: model?.kind === "video" && n > 1 }))} value={count} onPick={(v) => (set({ count: Number(v) }), setOpen(""))} />
+            </Pop>
+          )}
+          {model && !askOnly ? (
+            <Pop id="more" open={open} onToggle={toggle} label="" icon={Icon.more} title="More settings: seed and the rest">
+              <div className="cp-settings">
+                <Settings model={model} params={params} only={extra.map((p) => p.name)} onChange={(p) => set({ params: p })} />
+              </div>
+            </Pop>
+          ) : null}
+          {setup && !setup.key && !askOnly ? (
+            <button className="cp-chip warn" onClick={onSetup}>
+              Add ElevenLabs key
+            </button>
+          ) : null}
+          {setup && !setup.agent.ready ? (
+            <button className="cp-chip warn" onClick={onChat}>
+              Sign Claude in
+            </button>
+          ) : null}
+          <span className="cp-gap" />
+          <Pop id="claude" open={open} onToggle={toggle} label={`${claudeName(claudeModel)} · ${EFFORTS.find((e) => e.id === claudeEffort)?.name ?? "High"}`} caret title="Claude model and effort: Claude writes your prompts and changes the board">
+            <div className="cp-claude">
+              {CLAUDE_MODELS.map((m) => (
+                <button key={m.id} className={m.id === claudeModel ? "on" : ""} onClick={() => (onClaudeModel(m.id), setOpen(""))}>
+                  <span>
+                    <b>{m.name}</b>
+                    <small>{m.about}</small>
+                  </span>
+                  {m.id === claudeModel ? <span className="cp-check">✓</span> : null}
+                </button>
+              ))}
+              <div className="cp-effort-head">
+                <b>Effort</b>
+                <small>Higher thinks longer: slower, better on hard work</small>
+              </div>
+              <div className="cp-effort">
+                {EFFORTS.map((e) => (
+                  <button key={e.id} className={e.id === claudeEffort ? "on" : ""} onClick={() => onClaudeEffort(e.id)}>
+                    {e.name}
+                  </button>
+                ))}
+              </div>
+              <p>Claude writes your prompts and changes the board. Pictures and clips use the model on the left.</p>
+            </div>
+          </Pop>
+          {credits?.balance && !askOnly ? <CreditsRing balance={credits.balance} each={costs ? each : undefined} rough={rough} runs={runs} known={costs && !!costOf} /> : null}
+          {made && !text.trim() && !askOnly ? (
+            <button className="cp-again" onClick={run} title="More versions of this picture  ⌘Enter">
+              {Icon.again} Again
+            </button>
+          ) : null}
+          <button
+            className={`icon cp-mic ${voice.state}`}
+            title={voice.state === "denied" ? "Allow the microphone for Shutta in System Settings" : "Hold to talk  ⌥Space"}
+            onPointerDown={voice.start}
+            onPointerUp={voice.stop}
+            onPointerLeave={() => voice.state === "listening" && voice.stop()}
+          >
+            {voice.state === "working" ? <span className="cp-dot" /> : Icon.mic}
+          </button>
+          {writing ? (
+            <button className="icon cp-send" onClick={onStop} title="Stop  Esc">
+              {Icon.stop}
+            </button>
+          ) : (
+            <button className={`icon cp-send${text.trim() ? " ready" : ""}`} disabled={!text.trim()} onClick={send} title={claude ? "Send to Claude  Enter" : "Make it  Enter"}>
+              {Icon.up}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const show = (name: string, v: string | number | boolean) => (name === "duration_secs" ? `${v} s` : name === "target_fps" ? `${v} fps` : String(v));
+
+function label(n: Node) {
+  if (n.type === "section") return n.title || "Section";
+  if (n.type === "generate") return n.caption || "Prompt card";
+  if (n.type === "note") return (n.text ?? "Note").split("\n")[0].slice(0, 30);
+  return n.name ? `@${n.name}` : (n.caption?.split("\n")[0] ?? n.type);
+}
+
+function Pop({ id, open, onToggle, label, title, icon, caret, alert, children }: { id: string; open: string; onToggle: (id: string) => void; label: string; title: string; icon?: React.ReactNode; caret?: boolean; alert?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="cp-chip-wrap">
+      <button className={`cp-chip${open === id ? " on" : ""}${alert ? " alert" : ""}`} onClick={() => onToggle(id)} title={title}>
+        {icon}
+        {label ? <span className="cp-chip-value">{label}</span> : null}
+        {caret ? <span className="cp-caret">{Icon.chevron}</span> : null}
+      </button>
+      {open === id ? <div className="cp-pop">{children}</div> : null}
+    </div>
+  );
+}
+
+function Choices({ title, options, value, onPick }: { title: string; options: { value: string | number; label: string; off?: boolean }[]; value: unknown; onPick: (v: string | number) => void }) {
+  return (
+    <div className="cp-choices">
+      <div className="cp-choices-head">{title}</div>
+      {options.map((o) => (
+        <button key={String(o.value)} disabled={o.off} onClick={() => onPick(o.value)}>
+          <span>{o.label}</span>
+          {String(value) === String(o.value) ? <span className="cp-check">✓</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ModelList({ current, allowAuto, onPick }: { current?: string; allowAuto?: boolean; onPick: (m: Model | null, kind: "image" | "video") => void }) {
+  const [q, setQ] = useState("");
+  const [more, setMore] = useState(false);
+  const match = (m: Model) => !q || `${m.name} ${m.id} ${m.best ?? ""}`.toLowerCase().includes(q.toLowerCase());
+  return (
+    <div className="cp-models">
+      <input autoFocus placeholder="Find a model" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="cp-models-list">
+        {allowAuto && !q ? (
+          <button className={!current ? "on" : ""} onClick={() => onPick(null, "image")}>
+            <b>Claude picks</b>
+            <span>The best model for what you ask, with its settings</span>
+          </button>
+        ) : null}
+        {(["image", "video"] as const).map((kind) => {
+          const list = (MODELS[kind] ?? []).filter((m) => (more || q || !m.utility) && match(m));
+          if (!list.length) return null;
+          return (
+            <div key={kind}>
+              <div className="cp-models-head">{kind === "image" ? "Image" : "Video"}</div>
+              {list.map((m) => (
+                <button key={m.id} className={m.id === current ? "on" : ""} onClick={() => onPick(m, kind)}>
+                  <b>{m.name}</b>
+                  <span>{m.best}</span>
+                  {abilities(m) ? <i>{abilities(m)}</i> : null}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+      {!more && !q ? (
+        <button className="cp-models-more" onClick={() => setMore(true)}>
+          Show tools too: upscale, background, lip sync, edit video
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Plain names for the settings models have. */
+const NAMES: Record<string, string> = {
+  aspect_ratio: "Aspect ratio",
+  resolution: "Resolution",
+  quality: "Quality",
+  duration_secs: "Length (seconds)",
+  generate_audio: "Sound",
+  keep_audio: "Keep the sound",
+  target_fps: "Frame rate",
+  reasoning: "Thinking",
+  mode: "Mode",
+  creativity: "Creativity",
+  cfg_scale: "Prompt strength",
+  negative_prompt: "Avoid",
+  camera_fixed: "Locked camera",
+  multi_shots: "Several shots",
+  background: "Background",
+  frame_count: "Frames",
+  frame_duration_ms: "Frame length (ms)",
+  style_match: "Style match",
+  enhance_prompt: "Improve the prompt",
+};
+
+/** What a model can do, in a few words, for the model list. */
+export function abilities(m: Model) {
+  const p = new Map((m.params ?? []).map((x) => [x.name, x]));
+  const out: string[] = [];
+  const res = p.get("resolution")?.options?.map(String) ?? [];
+  if (res.length) out.push(res[res.length - 1]);
+  if (p.has("quality")) out.push("quality");
+  if (p.has("reasoning")) out.push("thinking");
+  if (p.has("target_fps")) out.push("frame rate");
+  const len = p.get("duration_secs")?.options?.map(Number) ?? [];
+  if (len.length) out.push(`up to ${Math.max(...len)} s`);
+  if (p.has("generate_audio")) out.push("sound");
+  if (m.refs?.length) out.push(m.refs.includes("start_frame") ? "start frame" : "references");
+  return out.join(" · ");
+}
+
+function Settings({ model, params, only, onChange }: { model: Model; params: Record<string, string | number | boolean>; only?: string[]; onChange: (p: Record<string, string | number | boolean>) => void }) {
+  const set = (name: string, v: string | number | boolean | undefined) => {
+    const next = { ...params };
+    if (v === undefined || v === "") delete next[name];
+    else next[name] = v;
+    onChange(cleanParams(model.id, next));
+  };
+  const all = model.params ?? [];
+  const list = only ? all.filter((p) => only.includes(p.name) && p.type !== "boolean") : all;
+  const has = new Set(all.map((p) => p.name));
+  return (
+    <>
+      {list.map((p) => {
+        const value = params[p.name] ?? p.default;
+        const label = NAMES[p.name] ?? p.name.replace(/_/g, " ");
+        if (p.options)
+          return (
+            <div key={p.name} className="cp-setting">
+              <span>{label}</span>
+              <div className="cp-seg">
+                {p.options.map((o) => (
+                  <button key={String(o)} className={String(value) === String(o) ? "on" : ""} onClick={() => set(p.name, o)}>
+                    {p.name === "target_fps" ? `${o} fps` : String(o)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        if (p.type === "boolean")
+          return (
+            <button key={p.name} className="cp-row" onClick={() => set(p.name, !(value === true))}>
+              <span>{label}</span>
+              <span className={`cp-switch${value === true ? " on" : ""}`} />
+            </button>
+          );
+        if (p.type === "number" && p.min !== undefined && p.max !== undefined)
+          return (
+            <div key={p.name} className="cp-setting">
+              <span>
+                {label} <b className="cp-value">{value === undefined ? "default" : String(value)}</b>
+              </span>
+              <input type="range" min={p.min} max={p.max} step={p.max - p.min <= 2 ? 0.05 : 1} value={Number(value ?? p.min)} onChange={(e) => set(p.name, Number(e.target.value))} />
+            </div>
+          );
+        return (
+          <div key={p.name} className="cp-setting">
+            <span>{label}</span>
+            <input defaultValue={value === undefined ? "" : String(value)} placeholder={p.name === "negative_prompt" ? "What must not appear" : "Optional"} onBlur={(e) => set(p.name, p.type === "number" ? (e.target.value ? Number(e.target.value) : undefined) : e.target.value)} />
+          </div>
+        );
+      })}
+      <div className="cp-setting">
+        <span>Seed</span>
+        <input
+          defaultValue={params.seed === undefined ? "" : String(params.seed)}
+          placeholder="Random. Use the same number to repeat a result"
+          inputMode="numeric"
+          onBlur={(e) => set("seed", /^\d+$/.test(e.target.value.trim()) ? Number(e.target.value.trim()) : undefined)}
+        />
+      </div>
+      {!has.has("resolution") && !has.has("quality") ? (
+        <p className="cp-note">
+          {model.name} has no resolution or quality settings. For those, try GPT Image 2.5 (4K, quality up to max), Nano Banana Pro (4K) or Seedream 5.5 (3K).
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Hold to talk: records while the button (or ⌥Space) is held, then local Whisper turns it into text.
+ * The text lands in the box and waits for Enter, so you can read it first.
+ */
+export function useVoice(onText: (t: string) => void) {
+  const [state, setState] = useState<"idle" | "listening" | "working" | "denied">("idle");
+  const rec = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const latest = useRef(onText);
+  latest.current = onText;
+  const start = async () => {
+    if (rec.current) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const r = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      chunks.current = [];
+      r.ondataavailable = (e) => chunks.current.push(e.data);
+      r.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        rec.current = null;
+        const blob = new Blob(chunks.current, { type: "audio/webm" });
+        if (blob.size < 2000) return setState("idle");
+        setState("working");
+        try {
+          const res = await fetch("/api/transcribe", { method: "POST", body: blob });
+          const d = (await res.json()) as { text?: string; error?: string };
+          if (d.text) latest.current(d.text);
+        } finally {
+          setState("idle");
+        }
+      };
+      rec.current = r;
+      r.start();
+      setState("listening");
+    } catch {
+      setState("denied");
+    }
+  };
+  const stop = () => rec.current?.state === "recording" && rec.current.stop();
+  useEffect(() => {
+    // ⌥Space held anywhere (outside a text field) talks too.
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && e.altKey && !e.repeat) {
+        e.preventDefault();
+        void start();
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space" || e.key === "Alt") stop();
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return { state, start: () => void start(), stop };
+}

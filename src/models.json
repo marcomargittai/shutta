@@ -1,0 +1,3562 @@
+{
+  "image": [
+    {
+      "id": "gemini-2.5-flash-image",
+      "name": "Google Nano Banana",
+      "best": "Fast general images and quick edits",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "21:9"
+          ],
+          "default": "16:9"
+        }
+      ]
+    },
+    {
+      "id": "gemini-3-pro-image",
+      "name": "Google Nano Banana Pro",
+      "best": "Editing an image, composing several, consistent characters",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "21:9"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.1-flash-image",
+      "name": "Google Nano Banana 2",
+      "best": "Fast images with extra-wide or tall ratios, up to 4K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:4",
+            "4:1",
+            "1:8",
+            "8:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "512",
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.1-flash-lite-image",
+      "name": "Google Nano Banana 2 Lite",
+      "best": "Quick, cheap drafts at 1K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "21:9"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "gemini-nano-banana-2.1",
+      "name": "Google Nano Banana 2.1",
+      "best": "General images and edits, extra-wide ratios, up to 4K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "2:3",
+            "3:2",
+            "3:4",
+            "4:3",
+            "4:5",
+            "5:4",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:4",
+            "4:1",
+            "1:8",
+            "8:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-1.5",
+      "name": "GPT Image 1.5",
+      "best": "General images, transparent backgrounds",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "background",
+          "type": "select",
+          "options": [
+            "transparent",
+            "opaque",
+            "auto"
+          ],
+          "default": "auto"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "1:1",
+            "3:2",
+            "2:3"
+          ],
+          "default": "1:1"
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-2",
+      "name": "GPT Image 2",
+      "best": "Rendered text, infographics, layouts; up to 10 references",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "4:5",
+            "5:4",
+            "3:4",
+            "4:3",
+            "2:3",
+            "3:2",
+            "1:2",
+            "2:1",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:3",
+            "3:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-2.5-sunburst",
+      "name": "GPT Image 2.5 Sunburst",
+      "best": "Rendered text and layouts with higher quality settings",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "4:5",
+            "5:4",
+            "3:4",
+            "4:3",
+            "2:3",
+            "3:2",
+            "1:2",
+            "2:1",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:3",
+            "3:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-2.5-flare",
+      "name": "GPT Image 2.5 Flare",
+      "best": "Rendered text and layouts with higher quality settings",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "4:5",
+            "5:4",
+            "3:4",
+            "4:3",
+            "2:3",
+            "3:2",
+            "1:2",
+            "2:1",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:3",
+            "3:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-2.6-sunburst",
+      "name": "GPT Image 2.6 Sunburst",
+      "best": "Rendered text and layouts; can also make frame sequences",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "4:5",
+            "5:4",
+            "3:4",
+            "4:3",
+            "2:3",
+            "3:2",
+            "1:2",
+            "2:1",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:3",
+            "3:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        {
+          "name": "frame_count",
+          "type": "select",
+          "options": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9,
+            12,
+            16
+          ],
+          "default": 9
+        },
+        {
+          "name": "frame_duration_ms",
+          "type": "number",
+          "min": 20,
+          "max": 2000,
+          "default": 200
+        }
+      ]
+    },
+    {
+      "id": "gpt-image-2.6-flare",
+      "name": "GPT Image 2.6 Flare",
+      "best": "Rendered text and layouts; can also make frame sequences",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "4:5",
+            "5:4",
+            "3:4",
+            "4:3",
+            "2:3",
+            "3:2",
+            "1:2",
+            "2:1",
+            "9:16",
+            "16:9",
+            "21:9",
+            "1:3",
+            "3:1"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "default": "high"
+        },
+        {
+          "name": "frame_count",
+          "type": "select",
+          "options": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            8,
+            9,
+            12,
+            16
+          ],
+          "default": 9
+        },
+        {
+          "name": "frame_duration_ms",
+          "type": "number",
+          "min": 20,
+          "max": 2000,
+          "default": 200
+        }
+      ]
+    },
+    {
+      "id": "kling-omni-image",
+      "name": "Kling O1 Image",
+      "best": "Images built from reference images (needs one)",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "21:9"
+          ],
+          "default": "auto"
+        }
+      ]
+    },
+    {
+      "id": "flux-1-kontext",
+      "name": "FLUX.1 Kontext [Pro]",
+      "best": "Editing a single reference image; not for combining",
+      "refs": [
+        "image"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "4:3",
+            "3:2",
+            "1:1",
+            "2:3",
+            "3:4",
+            "9:16",
+            "9:21"
+          ],
+          "default": "16:9"
+        }
+      ]
+    },
+    {
+      "id": "flux-2-pro",
+      "name": "FLUX.2 [Pro]",
+      "best": "Fine detail, strict prompts; combines up to 5 references",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p",
+            "2K"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "flux-3-image",
+      "name": "FLUX 3 Image",
+      "best": "Native 2K/4K, strong text and layout; up to 10 references",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "2:1",
+            "16:9",
+            "3:2",
+            "7:5",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "5:7",
+            "2:3",
+            "9:16",
+            "1:2"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K",
+            "4K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "recraft-v4",
+      "name": "Recraft V4",
+      "best": "Design and illustration with a style reference",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "style_match",
+          "type": "select",
+          "options": [
+            "precise",
+            "flexible"
+          ]
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "2:1",
+            "16:9",
+            "3:2",
+            "14:10",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "10:14",
+            "2:3",
+            "6:10",
+            "9:16",
+            "1:2"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "recraft-v4.1",
+      "name": "Recraft V4.1",
+      "best": "Design and illustration from text",
+      "refs": [],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "2:1",
+            "16:9",
+            "3:2",
+            "14:10",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "10:14",
+            "2:3",
+            "6:10",
+            "9:16",
+            "1:2"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "1K"
+        }
+      ]
+    },
+    {
+      "id": "recraft-v4.1-flash",
+      "name": "Recraft V4.1 Flash",
+      "best": "Fast design and illustration drafts",
+      "refs": [],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "2:1",
+            "16:9",
+            "3:2",
+            "14:10",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "10:14",
+            "2:3",
+            "6:10",
+            "9:16",
+            "1:2"
+          ],
+          "default": "16:9"
+        }
+      ]
+    },
+    {
+      "id": "recraft-v4.1-pro-vector",
+      "name": "Recraft V4.1 Pro Vector",
+      "best": "Vector illustrations, icons and logos",
+      "refs": [],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "2:1",
+            "3:2",
+            "14:10",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "10:14",
+            "2:3",
+            "6:10",
+            "1:2"
+          ],
+          "default": "1:1"
+        }
+      ]
+    },
+    {
+      "id": "ideogram-4.5",
+      "name": "Ideogram 4.5",
+      "best": "Typography, posters and graphic design",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "2:1",
+            "16:10",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16",
+            "10:16",
+            "1:2"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "quality",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "id": "krea-3",
+      "name": "Krea 3",
+      "best": "Aesthetic, art-directed looks up to 2K; up to 8 references",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "3:2",
+            "4:3",
+            "5:4",
+            "1:1",
+            "4:5",
+            "3:4",
+            "2:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "1K"
+        },
+        {
+          "name": "mode",
+          "type": "select",
+          "options": [
+            "quality",
+            "fast"
+          ],
+          "default": "quality"
+        },
+        {
+          "name": "reasoning",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "id": "krea-2-medium",
+      "name": "Krea 2 Medium",
+      "best": "Stylized looks with adjustable creativity",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "2.35:1",
+            "16:9",
+            "3:2",
+            "4:3",
+            "1:1",
+            "4:5",
+            "2:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "creativity",
+          "type": "select",
+          "options": [
+            "raw",
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "id": "krea-2-large",
+      "name": "Krea 2 Large",
+      "best": "Stylized looks with adjustable creativity, larger model",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "2.35:1",
+            "16:9",
+            "3:2",
+            "4:3",
+            "1:1",
+            "4:5",
+            "2:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "creativity",
+          "type": "select",
+          "options": [
+            "raw",
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        }
+      ]
+    },
+    {
+      "id": "topaz-image-upscale-v2",
+      "name": "Topaz Image Upscale",
+      "best": "Upscaling",
+      "utility": true,
+      "refs": [
+        "image"
+      ],
+      "params": [
+        {
+          "name": "upscale_factor",
+          "type": "number",
+          "default": 2
+        },
+        {
+          "name": "crop_to_fill",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "enhance_faces",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "model",
+          "type": "select",
+          "options": [
+            "Standard V2",
+            "High Fidelity V3",
+            "Low Resolution V2",
+            "CGI",
+            "Text Refine",
+            "Faces",
+            "Wonder 3.5",
+            "Recover 3",
+            "Standard MAX",
+            "Redefine"
+          ],
+          "default": "Standard V2"
+        },
+        {
+          "name": "subject_detection",
+          "type": "select",
+          "options": [
+            "all",
+            "foreground",
+            "background"
+          ],
+          "default": "all"
+        },
+        {
+          "name": "enhance_faces_strength",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "default": 0.8
+        },
+        {
+          "name": "enhance_faces_creativity",
+          "type": "number",
+          "min": 0,
+          "max": 1,
+          "default": 0
+        },
+        {
+          "name": "sharpen",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "denoise",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "fix_compression",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "strength",
+          "type": "number",
+          "min": 0.01,
+          "max": 1
+        },
+        {
+          "name": "redefine_creativity",
+          "type": "number",
+          "min": 1,
+          "max": 6
+        },
+        {
+          "name": "texture",
+          "type": "number",
+          "min": 1,
+          "max": 5
+        },
+        {
+          "name": "autoprompt",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "enhancement_strength",
+          "type": "select",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "birefnet-v2-bg-removal",
+      "name": "Image Background Removal",
+      "best": "Background removal",
+      "utility": true,
+      "refs": [
+        "image"
+      ],
+      "params": []
+    },
+    {
+      "id": "bytedance-seedream-4",
+      "name": "Seedream 4",
+      "best": "General images up to 4K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p",
+            "2K",
+            "4K"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedream-4.5",
+      "name": "Seedream 4.5",
+      "best": "High resolution images at 2K or 4K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "2K",
+            "4K"
+          ],
+          "default": "2K"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedream-5-lite",
+      "name": "Seedream 5 Lite",
+      "best": "Photoreal, products, multilingual text, up to 3K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "2K",
+            "3K"
+          ],
+          "default": "2K"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedream-5-pro",
+      "name": "Seedream 5 Pro",
+      "best": "Photorealism, product shots, dense infographics; caps at 2K",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "2K"
+          ],
+          "default": "2K"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedream-5.5",
+      "name": "Seedream 5.5",
+      "best": "Multi-round edits, transparent backgrounds, small text",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1K",
+            "1.5K",
+            "2K",
+            "3K"
+          ],
+          "default": "2K"
+        },
+        {
+          "name": "background",
+          "type": "select",
+          "options": [
+            "auto",
+            "transparent",
+            "opaque"
+          ],
+          "default": "auto"
+        }
+      ]
+    },
+    {
+      "id": "wan-2.5-preview-image",
+      "name": "Wan 2.5 Image",
+      "best": "General images with a negative prompt",
+      "refs": [
+        "images"
+      ],
+      "params": [
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "1:1",
+            "3:4",
+            "16:9",
+            "4:3",
+            "9:16"
+          ],
+          "default": "1:1"
+        }
+      ]
+    },
+    {
+      "id": "runway-gen4-image",
+      "name": "Runway Gen-4 Image",
+      "best": "Consistent characters and places from references",
+      "refs": [
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        }
+      ]
+    },
+    {
+      "id": "runway-gen4-image-turbo",
+      "name": "Runway Gen-4 Image Turbo",
+      "best": "Fast images from references (needs one)",
+      "refs": [
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        }
+      ]
+    }
+  ],
+  "video": [
+    {
+      "id": "veo-3.1-generate-001",
+      "name": "Google Veo 3.1",
+      "best": "High quality shots with sound, first and last frame, up to 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            6,
+            8
+          ],
+          "default": 8
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p",
+            "4K"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "veo-3.1-fast-generate-001",
+      "name": "Google Veo 3.1 Fast",
+      "best": "Faster Veo shots with sound, up to 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            6,
+            8
+          ],
+          "default": 8
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p",
+            "4K"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "veo-3.1-lite-generate-001",
+      "name": "Google Veo 3.1 Lite",
+      "best": "Cheaper Veo shots with sound, up to 1080p",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            6,
+            8
+          ],
+          "default": 8
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "gemini-omni-flash",
+      "name": "Gemini Omni Flash",
+      "best": "Video from images and reference videos",
+      "refs": [
+        "images",
+        "reference_videos"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemini-omni-1.1-flash",
+      "name": "Gemini Omni Flash 1.1",
+      "best": "Video from images, frames and reference videos, up to 4K",
+      "refs": [
+        "images",
+        "reference_videos",
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemini-omni-1.1-flash-extend",
+      "name": "Gemini Omni Flash 1.1 Extend",
+      "best": "Extending an existing video",
+      "utility": true,
+      "refs": [
+        "reference_videos"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemini-omni-1.2-flash",
+      "name": "Gemini Omni Flash 1.2",
+      "best": "Video from images, frames and videos, up to 15s and 4K",
+      "refs": [
+        "images",
+        "reference_videos",
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemini-omni-1.2-flash-extend",
+      "name": "Gemini Omni Flash 1.2 Extend",
+      "best": "Extending an existing video, up to 15s",
+      "utility": true,
+      "refs": [
+        "reference_videos"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kling-2.5-turbo",
+      "name": "Kling 2.5 Turbo",
+      "best": "Fast image-to-video with first and last frame",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            10
+          ],
+          "default": 5
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ]
+        },
+        {
+          "name": "cfg_scale",
+          "type": "number",
+          "default": 0.5
+        }
+      ]
+    },
+    {
+      "id": "kling-2.6-pro",
+      "name": "Kling 2.6 Pro",
+      "best": "Image-to-video with native sound",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            10
+          ],
+          "default": 5
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ]
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "cfg_scale",
+          "type": "number",
+          "default": 0.5
+        }
+      ]
+    },
+    {
+      "id": "kling-2.6-pro-motion-control",
+      "name": "Kling 2.6 Pro Motion Control",
+      "best": "Copying motion from a video onto a character image",
+      "utility": true,
+      "refs": [
+        "image",
+        "video"
+      ],
+      "params": [
+        {
+          "name": "keep_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "character_orientation",
+          "type": "select",
+          "options": [
+            "image",
+            "video"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kling-omni-video",
+      "name": "Kling O1 Video",
+      "best": "Video from references, frames or a source video",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "auto"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "keep_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            10
+          ],
+          "default": 5
+        }
+      ]
+    },
+    {
+      "id": "kling-omni-edit-video",
+      "name": "Kling O1 Video Edit",
+      "best": "Editing an existing video with a prompt",
+      "utility": true,
+      "refs": [
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "keep_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "kling-o3-pro",
+      "name": "Kling O3 Pro",
+      "best": "Up to 15s from references or a video, up to 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "auto"
+          ]
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p",
+            "4K"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "kling-o3-edit-video",
+      "name": "Kling O3 Video Edit",
+      "best": "Editing an existing video with a prompt",
+      "utility": true,
+      "refs": [
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "keep_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "kling-3-pro",
+      "name": "Kling 3.0 Pro",
+      "best": "Up to 15s with sound, first and last frame, up to 4K",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p",
+            "4K"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "kling-3-pro-motion-control",
+      "name": "Kling 3.0 Pro Motion Control",
+      "best": "Copying motion from a video onto a character image",
+      "utility": true,
+      "refs": [
+        "image",
+        "video"
+      ],
+      "params": [
+        {
+          "name": "keep_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "character_orientation",
+          "type": "select",
+          "options": [
+            "image",
+            "video"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kling-4",
+      "name": "Kling 4.0",
+      "best": "Up to 30s with image and video references",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "default": 5
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "9:16",
+            "1:1",
+            "21:9"
+          ]
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "kling-4-edit-video",
+      "name": "Kling 4.0 Video Edit",
+      "best": "Editing an existing video with a prompt",
+      "utility": true,
+      "refs": [
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "flux-3-video",
+      "name": "FLUX 3",
+      "best": "Up to 20s with sound, first and last frame",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "source_video"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "2:1",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "flux-3-max-video",
+      "name": "FLUX 3 Max",
+      "best": "Higher quality FLUX video up to 20s with sound",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "2:1",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "name": "enhance_prompt",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "flux-3-edit-video",
+      "name": "FLUX 3 Edit",
+      "best": "Editing an existing video with a prompt",
+      "utility": true,
+      "refs": [
+        "video"
+      ],
+      "params": []
+    },
+    {
+      "id": "topaz-video-upscale-v2",
+      "name": "Topaz Video Upscale",
+      "best": "Video upscaling",
+      "utility": true,
+      "refs": [
+        "video"
+      ],
+      "params": [
+        {
+          "name": "upscale_factor",
+          "type": "number",
+          "default": 2
+        },
+        {
+          "name": "target_fps",
+          "type": "number",
+          "min": 16,
+          "max": 60
+        },
+        {
+          "name": "model",
+          "type": "select",
+          "options": [
+            "Proteus",
+            "Proteus Natural",
+            "Rhea",
+            "Artemis Medium Quality",
+            "Iris",
+            "Dione TV",
+            "Theia Fine Tune Fidelity",
+            "Gaia HQ",
+            "Gaia 2",
+            "Starlight Precise 2.6",
+            "Starlight HQ",
+            "Starlight Mini",
+            "Starlight Fast 2"
+          ],
+          "default": "Starlight Fast 2"
+        },
+        {
+          "name": "compression",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "noise",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "halo",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "grain",
+          "type": "number",
+          "min": 0,
+          "max": 0.1
+        },
+        {
+          "name": "recover_detail",
+          "type": "number",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "softness",
+          "type": "number",
+          "min": 1,
+          "max": 5
+        }
+      ]
+    },
+    {
+      "id": "veed-video-background-removal-fast",
+      "name": "Video Background Removal",
+      "best": "Video background removal",
+      "utility": true,
+      "refs": [
+        "video"
+      ],
+      "params": [
+        {
+          "name": "background_color",
+          "type": "select",
+          "options": [
+            "transparent",
+            "black",
+            "green",
+            "matte"
+          ],
+          "default": "transparent"
+        },
+        {
+          "name": "subject_is_person",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "sync-lipsync-v2-pro",
+      "name": "Sync Lipsync 2 Pro",
+      "best": "Dubbing existing video with new audio",
+      "utility": true,
+      "refs": [
+        "audio",
+        "video"
+      ],
+      "params": [
+        {
+          "name": "sync_mode",
+          "type": "select",
+          "options": [
+            "cut_off",
+            "loop",
+            "bounce",
+            "silence",
+            "remap"
+          ],
+          "default": "cut_off"
+        }
+      ]
+    },
+    {
+      "id": "sync-lipsync-v3",
+      "name": "Sync 3",
+      "best": "Dubbing existing video with new audio",
+      "utility": true,
+      "refs": [
+        "audio",
+        "video"
+      ],
+      "params": [
+        {
+          "name": "sync_mode",
+          "type": "select",
+          "options": [
+            "cut_off",
+            "loop",
+            "bounce",
+            "silence",
+            "remap"
+          ],
+          "default": "cut_off"
+        }
+      ]
+    },
+    {
+      "id": "veed-lipsync",
+      "name": "Veed Lipsync",
+      "best": "Lip sync for existing video",
+      "utility": true,
+      "refs": [
+        "audio",
+        "video"
+      ],
+      "params": []
+    },
+    {
+      "id": "veed-lipsync-v2",
+      "name": "Veed Lipsync 2.0",
+      "best": "Lip sync for existing video",
+      "utility": true,
+      "refs": [
+        "audio",
+        "video"
+      ],
+      "params": []
+    },
+    {
+      "id": "veed-fabric-1-fast",
+      "name": "Veed Fabric 1.0",
+      "best": "Talking video from an image and audio",
+      "utility": true,
+      "refs": [
+        "image",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p"
+          ],
+          "default": "720p"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-omnihuman-v1.5",
+      "name": "OmniHuman 1.5",
+      "best": "Animating a still into a lip-synced talking head",
+      "utility": true,
+      "refs": [
+        "image",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1080p"
+          ],
+          "default": "1080p"
+        }
+      ]
+    },
+    {
+      "id": "creatify-aurora",
+      "name": "Creatify Aurora",
+      "best": "Studio-grade talking head from one image and audio",
+      "utility": true,
+      "refs": [
+        "image",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p"
+          ],
+          "default": "720p"
+        }
+      ]
+    },
+    {
+      "id": "heygen-avatar4",
+      "name": "HeyGen Avatar 4",
+      "best": "Talking avatar from an image and audio",
+      "utility": true,
+      "refs": [
+        "image",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "talking_style",
+          "type": "select",
+          "options": [
+            "stable",
+            "expressive"
+          ],
+          "default": "stable"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p"
+          ],
+          "default": "1080p"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
+          "default": "16:9"
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v1-pro",
+      "name": "Seedance 1 Pro",
+      "best": "Image-to-video with first and last frame, fixed camera option",
+      "refs": [
+        "start_frame",
+        "end_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "default": 5
+        },
+        {
+          "name": "camera_fixed",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2",
+      "name": "Seedance 2.0",
+      "best": "Image, video and audio references, up to 15s and 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2-fast",
+      "name": "Seedance 2.0 Fast",
+      "best": "Faster Seedance 2.0, up to 1080p",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2-mini",
+      "name": "Seedance 2.0 Mini",
+      "best": "Cheap Seedance drafts, up to 720p",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2.5",
+      "name": "Seedance 2.5",
+      "best": "Image, video and audio references, up to 30s and 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto",
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2.5-edit",
+      "name": "Seedance 2.5 Video Edit",
+      "best": "Editing an existing video with a prompt",
+      "utility": true,
+      "refs": [
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto"
+          ],
+          "default": "auto"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "bytedance-seedance-v2.5-extend",
+      "name": "Seedance 2.5 Video Extend",
+      "best": "Extending an existing video, up to 30s",
+      "utility": true,
+      "refs": [
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto"
+          ],
+          "default": "auto"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p",
+            "4k"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30
+          ],
+          "default": 5
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "wan-2.5-preview-video",
+      "name": "Wan 2.5 Video",
+      "best": "Image-to-video that can follow an audio track",
+      "refs": [
+        "start_frame",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1"
+          ]
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            10
+          ],
+          "default": 5
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "wan-2.6",
+      "name": "Wan 2.6",
+      "best": "Multi-shot video up to 15s",
+      "refs": [
+        "start_frame",
+        "reference_videos",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "720p",
+            "1080p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4"
+          ]
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            10,
+            15
+          ],
+          "default": 5
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "multi_shots",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3",
+      "name": "MiniMax H3",
+      "best": "Up to 15s with image, video and audio references, up to 4K",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "768p",
+            "2K",
+            "4K"
+          ],
+          "default": "2K"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ]
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-max",
+      "name": "MiniMax H3 Max",
+      "best": "Higher quality MiniMax, up to 15s at 768p",
+      "refs": [
+        "start_frame",
+        "end_frame",
+        "reference_images",
+        "reference_videos",
+        "reference_audios"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "768p"
+          ],
+          "default": "768p"
+        },
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "21:9",
+            "16:9",
+            "4:3",
+            "1:1",
+            "3:4",
+            "9:16"
+          ]
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          "default": 5
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-max-recast",
+      "name": "MiniMax H3 Max Recast",
+      "best": "Recasting a video with new characters",
+      "utility": true,
+      "refs": [
+        "video",
+        "reference_images"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "768p",
+            "1080p"
+          ],
+          "default": "768p"
+        }
+      ]
+    },
+    {
+      "id": "minimax-h3-max-lipsync",
+      "name": "MiniMax H3 Max Lip Sync",
+      "best": "Lip-synced talking video from an image and audio",
+      "utility": true,
+      "refs": [
+        "image",
+        "audio"
+      ],
+      "params": [
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "480p",
+            "768p",
+            "1080p",
+            "2K"
+          ],
+          "default": "768p"
+        },
+        {
+          "name": "enable_transcription",
+          "type": "boolean",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "ltx-v2-fast",
+      "name": "LTX 2 Fast",
+      "best": "Fast video up to 20s, up to 4K and 50 fps",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            6,
+            8,
+            10,
+            12,
+            14,
+            16,
+            18,
+            20
+          ],
+          "default": 6
+        },
+        {
+          "name": "target_fps",
+          "type": "select",
+          "options": [
+            25,
+            50
+          ],
+          "default": 25
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p",
+            "2K",
+            "4K"
+          ],
+          "default": "1080p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "ltx-v2",
+      "name": "LTX 2 Pro",
+      "best": "High resolution video up to 4K, 6 to 10s",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            6,
+            8,
+            10
+          ],
+          "default": 6
+        },
+        {
+          "name": "target_fps",
+          "type": "select",
+          "options": [
+            25,
+            50
+          ],
+          "default": 25
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "1080p",
+            "2K",
+            "4K"
+          ],
+          "default": "1080p"
+        },
+        {
+          "name": "generate_audio",
+          "type": "boolean",
+          "default": true
+        }
+      ]
+    },
+    {
+      "id": "ltx-v2-retake",
+      "name": "LTX 2 Retake",
+      "best": "Redoing part of an existing video",
+      "utility": true,
+      "refs": [
+        "video"
+      ],
+      "params": [
+        {
+          "name": "retake_start_time",
+          "type": "number",
+          "default": 0
+        },
+        {
+          "name": "retake_duration_secs",
+          "type": "number",
+          "min": 2,
+          "max": 20,
+          "default": 5
+        },
+        {
+          "name": "retake_mode",
+          "type": "select",
+          "options": [
+            "replace_audio",
+            "replace_video",
+            "replace_audio_and_video"
+          ],
+          "default": "replace_audio_and_video"
+        }
+      ]
+    },
+    {
+      "id": "ltx-audio-to-video",
+      "name": "LTX Audio-to-Video",
+      "best": "Video driven by an audio track",
+      "refs": [
+        "audio",
+        "image"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4"
+          ]
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p",
+            "1K"
+          ]
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "runway-gen4-turbo",
+      "name": "Runway Gen-4 Turbo",
+      "best": "Fast image-to-video (needs a start frame)",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10
+          ],
+          "default": 5
+        }
+      ]
+    },
+    {
+      "id": "runway-aleph2",
+      "name": "Runway Aleph 2.0",
+      "best": "Editing an existing video with an image and prompt",
+      "utility": true,
+      "refs": [
+        "video",
+        "image"
+      ],
+      "params": []
+    },
+    {
+      "id": "runway-gen4-5",
+      "name": "Runway Gen-4.5",
+      "best": "Text or image to video, up to 10s",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "16:9",
+            "9:16",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "720p"
+          ],
+          "default": "720p"
+        },
+        {
+          "name": "duration_secs",
+          "type": "select",
+          "options": [
+            5,
+            8,
+            10
+          ],
+          "default": 5
+        }
+      ]
+    },
+    {
+      "id": "runway-act-two",
+      "name": "Runway Act-Two",
+      "best": "Transferring a performance from a video onto a character",
+      "utility": true,
+      "refs": [
+        "image",
+        "video"
+      ],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "auto"
+          ]
+        },
+        {
+          "name": "body_control",
+          "type": "boolean",
+          "default": false
+        },
+        {
+          "name": "expression_intensity",
+          "type": "number",
+          "min": 1,
+          "max": 5,
+          "default": 3
+        }
+      ]
+    },
+    {
+      "id": "runway-ruby",
+      "name": "Runway Ruby",
+      "best": "Processing an existing video",
+      "utility": true,
+      "refs": [
+        "video"
+      ],
+      "params": []
+    }
+  ]
+}
