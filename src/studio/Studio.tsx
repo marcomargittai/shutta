@@ -1258,6 +1258,15 @@ export function Studio({
     setCur(open.id);
     setExpanded((s) => new Set([...s, open.film]));
   }, [open.id, open.film, open.name]);
+  // double-clicking a film on the board while the Studio stepped aside: the Studio comes back with it
+  const firstOpen = useRef(true);
+  useEffect(() => {
+    if (firstOpen.current) {
+      firstOpen.current = false;
+      return;
+    }
+    if (awayRef.current) back();
+  }, [open]); // eslint-disable-line
 
   // breakdowns: follow the open one and the expanded ones
   useEffect(() => {
@@ -2152,14 +2161,6 @@ export function Studio({
           onDragOver={(ev) => dragging && ev.preventDefault()}
         >
           <span>Up here for the board</span>
-        </div>
-      ) : null}
-      {away ? (
-        <div className="st-dock">
-          {tabsNav}
-          <button className="st-ib" onClick={onClose} title="Close the Studio" aria-label="Close the Studio">
-            <I n="close" />
-          </button>
         </div>
       ) : null}
       {menu ? <Menu menu={menu} close={() => setMenu(null)} /> : null}

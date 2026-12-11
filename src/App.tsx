@@ -740,8 +740,8 @@ function Canvas({
     const b = bounds(list);
     const pad = 120;
     // The left panel covers part of the canvas: centre on what is still visible.
-    const inset = navRef.current ? widths.current.navW + 20 : 0;
-    const width = r.width - inset - Math.max(panelRef.current ? widths.current.panelW + 12 : 0, document.querySelector(".cz") ? 444 : 0);
+    const inset = navRef.current ? widths.current.navW + 8 : 0;
+    const width = r.width - inset - Math.max(panelRef.current ? widths.current.panelW : 0, document.querySelector(".cz") ? 444 : 0);
     const k = clamp(Math.min((width - pad * 2) / Math.max(b.w, 1), (r.height - pad * 2) / Math.max(b.h, 1), 1));
     setView({ k, x: inset + (width - b.w * k) / 2 - b.x * k, y: (r.height - b.h * k) / 2 - b.y * k });
   }, []);
@@ -3234,8 +3234,9 @@ function Canvas({
     }
     setStepped(film, null);
   };
-  const leftEdge = ui && nav ? navW + 24 : 12;
-  const rightEdge = rightOpen ? panelW + 24 : 12;
+  // the side panels are docked to the window's edges: floating things keep 12px off them
+  const leftEdge = ui && nav ? navW + 12 : 12;
+  const rightEdge = rightOpen ? panelW + 12 : 12;
   /** Drag a panel's inner edge to resize it; double-click puts it back. */
   const resize = (side: "nav" | "panel") => (e: RPointerEvent) => {
     e.stopPropagation();
@@ -3724,8 +3725,8 @@ function Canvas({
             ) : null}
           </div>
 
-          {nav ? <div className="resizer" style={{ left: navW + 12 - 4 }} onPointerDown={resize("nav")} onDoubleClick={() => setNavW(240)} title="Drag to resize" /> : null}
-          {rightOpen ? <div className="resizer" style={{ right: panelW + 12 - 4 }} onPointerDown={resize("panel")} onDoubleClick={() => setPanelW(300)} title="Drag to resize" /> : null}
+          {nav ? <div className="resizer" style={{ left: navW - 4 }} onPointerDown={resize("nav")} onDoubleClick={() => setNavW(240)} title="Drag to resize" /> : null}
+          {rightOpen ? <div className="resizer" style={{ right: panelW - 4 }} onPointerDown={resize("panel")} onDoubleClick={() => setPanelW(300)} title="Drag to resize" /> : null}
           {help ? <Help /> : null}
           {joinOpen ? <JoinDialog onJoin={onJoin} onClose={() => setJoinOpen(false)} /> : null}
         </>

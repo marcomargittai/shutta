@@ -156,8 +156,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--l
 .selbar { transform: translateX(-50%); }
 
 .inspector {
-  position: fixed; right: 12px; top: 12px; bottom: 52px; width: var(--panel-w, 300px); overflow: auto; z-index: 10; padding: 14px;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-1);
+  /* docked to the right edge, like Figma: full height, no gap, a line where it meets the board */
+  position: fixed; right: 0; top: 0; bottom: 0; width: var(--panel-w, 300px); overflow: auto; z-index: 10; padding: 14px;
+  background: var(--surface); border: none; border-left: 1px solid var(--line); border-radius: 0; display: flex; flex-direction: column; gap: 6px; box-shadow: none;
   user-select: text; -webkit-user-select: text;
 }
 .ins-preview { width: 100%; max-height: 260px; object-fit: contain; background: var(--well); border-radius: 8px; margin: 4px 0 6px; }
@@ -210,8 +211,9 @@ input:focus, textarea:focus, select:focus { outline: none; border-color: var(--l
 
 /* ---------- Left panel: pages on top, the open page's sections below ---------- */
 .sidebar {
-  position: fixed; left: 12px; top: 12px; bottom: 14px; width: var(--nav-w, 240px); z-index: 10; display: flex; flex-direction: column;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow-1);
+  /* docked to the left edge, like Figma */
+  position: fixed; left: 0; top: 0; bottom: 0; width: var(--nav-w, 240px); z-index: 10; display: flex; flex-direction: column;
+  background: var(--surface); border: none; border-right: 1px solid var(--line); border-radius: 0; overflow: hidden; box-shadow: none;
 }
 .sb-top { display: flex; align-items: center; gap: 2px; padding: 4px; border-bottom: 1px solid var(--card-line); }
 .sb-top select { flex: 1; min-width: 0; background: transparent; border-color: transparent; font-weight: 500; }
@@ -736,7 +738,7 @@ button.star.on, .ins-use.on { color: var(--accent); }
 
 
 /* The details panel slides in instead of snapping, and reaches the bottom (the zoom chip sits beside it). */
-.inspector { bottom: 12px; animation: panel-in 0.18s ease-out; }
+.inspector { bottom: 0; animation: panel-in 0.18s ease-out; }
 @keyframes panel-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 .ins-close { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; display: grid !important; place-items: center; padding: 0; z-index: 1; }
 .ins-close svg { width: 13px; height: 13px; display: block; }
