@@ -39,6 +39,7 @@ export function Inspector({
   onAgain,
   onVersion,
   onFinder,
+  onMoreLike,
   tabs,
   onPatch,
   onComment,
@@ -68,6 +69,8 @@ export function Inspector({
   onAgain: (prompt?: string) => void;
   onVersion: (i: number) => void;
   onFinder: () => void;
+  /** More like this, on Cosmos. */
+  onMoreLike?: (n: Node) => void;
   tabs?: React.ReactNode;
   onPatch: (id: string, patch: Partial<Node>) => void;
   onComment: (id: string, change: (c: Comment[]) => Comment[]) => void;
@@ -290,6 +293,11 @@ export function Inspector({
           {n.say?.voice ? <p className="ins-hint">Voice: {n.say.voice}</p> : null}
           {n.error ? <p className="ins-hint">{n.error}</p> : null}
         </>
+      ) : null}
+      {(n.type === "image" || n.type === "video") && n.src && onMoreLike ? (
+        <button className="ins-more" onClick={() => onMoreLike(n)}>
+          More like this
+        </button>
       ) : null}
       {(n.type === "image" || n.type === "video") && n.url ? (
         <a className="ins-link" href={n.url} target="_blank" rel="noreferrer">

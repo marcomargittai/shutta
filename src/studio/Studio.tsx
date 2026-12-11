@@ -3,12 +3,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent
 import { Engine, filmNames, HW, type Tool } from "./engine";
 import { onFileChange } from "../live";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, setVideoHost, soundFile, spriteOf } from "./media";
-import { base, clamp, defaultEdit, end, fromDb, piecesOf, SHAPES, stemName, tc, toDb, type Breakdown, type Clip, type Edit, type Manifest, type Piece, type Shape } from "./model";
+import { base, clamp, defaultEdit, end, FPS, fromDb, piecesOf, SHAPES, stemName, tc, toDb, type Breakdown, type Clip, type Edit, type Manifest, type Piece, type Shape } from "./model";
 import { CODE_FX, LOOKS, MOVES, Picture, type Grade, type Transform } from "./gl";
 import { exportCut, sizeOf } from "./render";
 import "./studio.css";
 
-export type StudioVideo = { id: string; film: string; name: string };
+/** A video to open; `at` (seconds in the film) opens it on that shot; `make` starts a new film from shots on the board. */
+export type StudioVideo = { id: string; film: string; name: string; at?: number; make?: { name: string; shots: { film: string; in: number; dur: number; name: string; thumb?: string }[] } };
 export const PIECE_MIME = "application/x-shutta-piece";
 /** The piece being dragged right now (dataTransfer cannot be read while dragging over). */
 export let dragging: Piece | null = null;
@@ -50,6 +51,8 @@ const I = memo(function I({ n }: { n: string }) {
     hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-.5a6 6 0 0 1-5-2.7L3.3 14a1.5 1.5 0 0 1 2.4-1.8L8 14.5" stroke-linejoin="round"/>',
     range: '<path d="M6 4v16M18 4v16M6 12h12"/><path d="M9 9l-3 3 3 3M15 9l3 3-3 3"/>',
     blade: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+    unlink: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/><path d="M4 4l16 16"/>',
     magnet: '<path d="M5 4h4v7a3 3 0 0 0 6 0V4h4v7a7 7 0 0 1-14 0z" stroke-linejoin="round"/><path d="M5 8h4M15 8h4"/>',
     split: '<path d="M12 3v18"/><path d="M8 8l-3.5 4L8 16M16 8l3.5 4L16 16"/>',
     zin: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M11 8v6M8 11h6"/>',
@@ -255,7 +258,7 @@ function dragProps(p: Piece, onAdd: (p: Piece) => void) {
       e.stopPropagation();
       pieceMenu(p, e.clientX, e.clientY);
     },
-    title: `${p.name}: drag into a timeline or onto the Board tab. Click, then Q attach, W insert, E append, D replace`,
+    title: `${p.name}: drag into a timeline, or up to the top edge for the board. Click, then Q attach, W insert, E append, D replace`,
   };
 }
 
@@ -1021,7 +1024,7 @@ function Inspector({ eng, tab, rev, onAdd }: { eng: Engine; tab: Tab; rev: numbe
             <DragChip p={{ kind: "frame", film: c.film, name: `${c.name} · frame`, in: c.in + eng.head - c.start, dur: 2, src: "" }} m={bm} onAdd={onAdd} label="This frame" sub={`AT ${(c.in + eng.head - c.start).toFixed(2)} S`} />
           ) : null}
         </div>
-        <p className="st-hint">Drag onto the Board tab, or onto another film&apos;s tab. Right-click the clip for more.</p>
+        <p className="st-hint">Drag up to the top edge for the board, or onto another film&apos;s tab. Right-click the clip for more.</p>
       </div>
     );
   }
@@ -1035,12 +1038,20 @@ function Inspector({ eng, tab, rev, onAdd }: { eng: Engine; tab: Tab; rev: numbe
     );
   const m = b.manifest;
   const si = stageIndex(b);
+  // what this cut is: its length, shots and the films they come from
+  const pics = eng.edit.clips.filter((c) => c.track === eng.main);
+  const films = [...new Set(eng.edit.clips.filter((c) => c.kind !== "text").map((c) => c.film))];
+  const mixed = films.length > 1;
   return (
     <div className="st-insp">
       <h3>{tab.name}</h3>
       <p className="mono">
-        {m ? `${m.dur.toFixed(1)}S · ${m.w ?? "?"}×${m.h ?? "?"}` : ""} {b.state === "done" ? "· BROKEN DOWN" : ""}
+        {tc(eng.length)} · {pics.length} {pics.length === 1 ? "SHOT" : "SHOTS"}
+        {mixed ? ` · FROM ${films.length} FILMS` : m ? ` · ${m.w ?? "?"}×${m.h ?? "?"}` : ""}
       </p>
+      {!pics.length ? <p className="st-hint">Empty. Drag shots in from the left, or click one and press E to add it at the end.</p> : null}
+      <p className="st-hint">T adds words, ⌘K asks Claude to edit, ? lists every key.</p>
+      {b.state === "done" ? null : (
       <ol className="st-stages">
         {STAGES.map(([k, label], i) => (
           <li key={k} className={i < si ? "done" : i === si && b.state !== "done" ? "now" : ""}>
@@ -1055,6 +1066,7 @@ function Inspector({ eng, tab, rev, onAdd }: { eng: Engine; tab: Tab; rev: numbe
           </li>
         ))}
       </ol>
+      )}
       {b.state === "error" ? (
         <div className="st-err">
           {b.error}{" "}
@@ -1063,7 +1075,7 @@ function Inspector({ eng, tab, rev, onAdd }: { eng: Engine; tab: Tab; rev: numbe
           </button>
         </div>
       ) : null}
-      {m?.stems?.length ? (
+      {m?.stems?.length && !mixed ? (
         <>
           <h4>The sound, split</h4>
           {m.stems.map((s) => (
@@ -1100,7 +1112,7 @@ function Inspector({ eng, tab, rev, onAdd }: { eng: Engine; tab: Tab; rev: numbe
       <div className="st-howto">
         <h4>How it works</h4>
         <p>Every shot, frame and sound on the left is a piece. Drag one into the timeline below, from this film or any other.</p>
-        <p>To keep a piece, drag it onto the Board tab at the top: the Studio steps aside and you drop it where you want it. Double-click a piece to drop it at the playhead.</p>
+        <p>To keep a piece, drag it up to the top edge: the Studio steps aside and you drop it on the board where you want it. Double-click a piece to drop it at the playhead.</p>
         <p>Ask Claude for an edit and it happens here, in this timeline, listed under Changes.</p>
         <p>Click a piece, then Q attaches it at the playhead, W inserts it, E adds it at the end, D replaces what is there.</p>
         <p className="mono">SPACE PLAY · W INSERT · I O RANGE · ⌘K COMMANDS · ? ALL KEYS</p>
@@ -1137,6 +1149,7 @@ const KEYS: [string, string][] = [
   ["⌘K", "Commands, and asking Claude to edit"],
   ["⇧L", "Main line or lanes view"],
   ["N", "Snapping on or off"],
+  ["U", "Linked sound on or off (off: every clip moves on its own)"],
   ["⌫", "Delete the selection"],
   ["⌘D", "Duplicate"],
   ["⌘Z / ⇧⌘Z", "Undo / redo"],
@@ -1155,6 +1168,8 @@ export function Studio({
   open,
   mode,
   onMode,
+  onAway,
+  onMoreLike,
   onClose,
   onBoard,
   onAsk,
@@ -1165,6 +1180,10 @@ export function Studio({
   open: StudioVideo;
   mode: "full" | "pop";
   onMode: (m: "full" | "pop") => void;
+  /** More like this, on Cosmos: a moment of a film (seconds in its source). */
+  onMoreLike?: (film: string, at: number) => void;
+  /** Told when the Studio steps aside for the board and comes back. */
+  onAway?: (away: boolean) => void;
   onClose: () => void;
   onBoard: (p: Piece, at?: { x: number; y: number }) => void;
   /** Ask the board's Claude to change the open cut: it answers with Studio operations, which arrive live. */
@@ -1188,10 +1207,11 @@ export function Studio({
   const [saved, setSaved] = useState("");
   const savedT = useRef(0);
   // The Board tab: the Studio steps aside (its tabs stay as a small dock) and the board is yours. A piece dragged
-  // onto the Board tab steps it aside too, and it comes back once the piece is dropped.
+  // up to the top edge (or onto the Board tab) steps it aside too; once the piece lands you stay on the board.
   const [away, setAway] = useState(false);
   const awayRef = useRef(false);
   awayRef.current = away;
+  useEffect(() => onAway?.(away), [away]); // eslint-disable-line
   const awayAuto = useRef(false);
   const [lib, setLib] = useState(() => innerWidth > 860);
   const [insp, setInsp] = useState(() => innerWidth > 860);
@@ -1349,7 +1369,24 @@ export function Studio({
     () =>
       onFileChange((path) => {
         const t = tabRef.current.find((x) => editPath(x) === path);
-        if (!t) return;
+        if (!t) {
+          // a cut Claude has just started (a new film): it opens as a tab, so you watch it being made
+          const m = path.match(new RegExp(`^studio/${board}/([\\w-]+~[\\w-]+)\\.json$`));
+          if (!m) return;
+          void (async () => {
+            const r = await fetch(`/api/file?path=${encodeURIComponent(path)}`, { cache: "no-store" }).catch(() => null);
+            const next = (await r?.json().catch(() => null)) as Edit | null;
+            const last = next?.history?.[next.history.length - 1];
+            const v = videoOf(m[1]);
+            if (!next?.clips || !v || last?.by !== "claude" || Date.now() - (last.at ?? 0) > 30000 || tabRef.current.some((x) => x.id === m[1])) return;
+            const name = next.name || "New film";
+            sent.current.set(path, JSON.stringify(next));
+            setTabs((ts) => [...ts, { ...cutTab(v, m[1], name), name, edit: next, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
+            setCur(m[1]);
+            toast(`Claude: ${last.label}`);
+          })();
+          return;
+        }
         void (async () => {
           let next: Edit;
           try {
@@ -1397,6 +1434,8 @@ export function Studio({
               const txt = `${tc(en.head)} / ${tc(en.length)}`;
               if (tcEl.current && tcEl.current.textContent !== txt) tcEl.current.textContent = txt;
               if (playBtn.current) playBtn.current.dataset.playing = en.playing ? "1" : "";
+              // one sound at a time: the timeline playing quiets any film playing on the board
+              if (what === "play" && en.playing) for (const v of document.querySelectorAll<HTMLVideoElement>(".world video")) if (!v.paused) v.pause();
               if (what === "time") return;
             }
             cancelAnimationFrame(raf);
@@ -1430,10 +1469,59 @@ export function Studio({
       } else e.fit();
       e.rev++;
       setRev((r) => r + 1);
+      e.seek(e.head); // the time display shows this tab's length
     }
-    // warm the sound, so the first play is not silent
+    // every film in this cut has its breakdown loaded (pictures, stems), and the sound is warm so the first play is not silent
+    for (const f of new Set(tab.edit.clips.map((c) => c.film).filter(Boolean))) ensureBreakdown(f);
     for (const c of tab.edit.clips) if (c.kind === "audio") void loadBuffer(soundFile(c.src, c.film, c.stem));
   }, [tab.id, tab.edit]); // eslint-disable-line
+  // started from shots on the board: a new cut of the first one's film, the shots on its main line in board order
+  const making = useRef<{ id: string; make: NonNullable<StudioVideo["make"]> } | null>(null);
+  useEffect(() => {
+    if (!open.make) return;
+    const v = videoOf(open.id) ?? open;
+    const id = `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
+    const edit: Edit = { ...defaultEdit(open.film, breakdown(open.film).manifest), clips: [], name: open.make.name, touched: true, history: [{ at: Date.now(), by: "you", label: "New film" }] };
+    // its own name: a film from many films is not a cut of the first one
+    const tv = { ...cutTab(v, id, open.make.name), name: open.make.name };
+    setTabs((ts) => [...ts, { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
+    setCur(id);
+    making.current = { id, make: open.make };
+    // their films' breakdowns, so each shot brings its sound split the way its film is
+    for (const s of open.make.shots) ensureBreakdown(s.film);
+  }, [open]); // eslint-disable-line
+  useEffect(() => {
+    const m = making.current,
+      e = eng.current;
+    if (!m || !e || engTab.current !== m.id || tab.id !== m.id) return;
+    making.current = null;
+    const go = () => {
+      e.appendShots(
+        m.make.shots.map((s) => ({ kind: "shot", film: s.film, src: s.film, name: s.name, in: s.in, dur: Math.max(1 / FPS, s.dur), thumb: s.thumb }) as Piece),
+        `Started from ${m.make.shots.length} shots on the board`,
+      );
+      toast(`${m.make.name}: ${m.make.shots.length} shots in board order. Drag, trim and ask Claude from here`);
+    };
+    // wait a moment for the films' breakdowns (their stems), at most two seconds
+    const t0 = Date.now();
+    const wait = () => (m.make.shots.every((s) => breakdown(s.film).manifest) || Date.now() - t0 > 2000 ? go() : setTimeout(wait, 150));
+    wait();
+  }); // eslint-disable-line
+  // opened from a shot on the board: that shot, selected and in view, once its cut is on screen
+  const goTo = useRef<{ id: string; at: number; n: number } | null>(null);
+  useEffect(() => {
+    if (open.at != null) goTo.current = { id: open.id, at: open.at, n: 0 };
+  }, [open]);
+  useEffect(() => {
+    const g = goTo.current,
+      e = eng.current;
+    if (!g || !e || g.id !== tab.id || engTab.current !== tab.id) return;
+    const t = window.setTimeout(() => {
+      // after the first fit of a new timeline, so the zoom on the shot stays
+      if (e.reveal(tab.film, g.at) || ++g.n > 20) goTo.current = null;
+    }, 220);
+    return () => clearTimeout(t);
+  }); // eslint-disable-line
   useEffect(
     () => () => {
       eng.current?.destroy();
@@ -1478,6 +1566,7 @@ export function Studio({
       else if ((k === "arrowup" || k === "arrowdown") && e.sel.size === 1) used = e.flipAlt([...e.sel][0], k === "arrowup" ? -1 : 1);
       else if (k === "l" && ev.shiftKey) (e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), setRev((r) => r + 1);
       else if (k === "n") (e.snap = !e.snap), setRev((r) => r + 1), toast(e.snap ? "Snapping on" : "Snapping off");
+      else if (k === "u") (e.link = !e.link), setRev((r) => r + 1), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own");
       else if (k === "l") (e.loop = !e.loop), setRev((r) => r + 1);
       else if ((k === "backspace" || k === "delete") && e.range && !e.sel.size) e.deleteRange();
       else if (k === "backspace" || k === "delete") e.remove();
@@ -1499,6 +1588,9 @@ export function Studio({
       }
     };
     const onUp = (ev: KeyboardEvent) => {
+      const tgt = ev.target instanceof Element ? ev.target : null;
+      // while the Studio is up, its keys never reach the board behind it (Space there would play or pause a board video)
+      if (!awayRef.current && !tgt?.closest("input, textarea, select, [contenteditable]")) ev.stopPropagation();
       const h = hold.current;
       const e = eng.current;
       if (!h || !e || ev.key.toLowerCase() !== h.key) return;
@@ -1568,7 +1660,7 @@ export function Studio({
     ev.preventDefault();
     if (p.kind === "frame" && !p.src) {
       e.clearGhost();
-      return toast("Frames from the playhead go onto the board: drag it onto the Board tab");
+      return toast("Frames from the playhead go onto the board: drag it up to the top edge");
     }
     const r = canvas.current?.getBoundingClientRect();
     const target = r && ev.altKey ? e.clipAt(ev.clientX - r.left, ev.clientY - r.top) : null;
@@ -1661,17 +1753,25 @@ export function Studio({
     setAway(false);
     requestAnimationFrame(() => eng.current?.dirty());
   };
-  // a piece that went to the board by the Board tab: once it lands (or the drag is called off), the Studio comes back
+  // a piece taken up to the board: once it lands you stay on the board (the Board tab or Esc brings the Studio back);
+  // a drag called off brings the Studio straight back
   useEffect(() => {
-    const done = () => {
+    let landed = false;
+    const drop = () => {
+      landed = true;
       clearTimeout(spring.current);
-      if (awayAuto.current) setTimeout(back, 60);
     };
-    window.addEventListener("dragend", done, true);
-    window.addEventListener("drop", done, true);
+    const end = () => {
+      clearTimeout(spring.current);
+      if (awayAuto.current && !landed) setTimeout(back, 60);
+      awayAuto.current = false;
+      landed = false;
+    };
+    window.addEventListener("drop", drop, true);
+    window.addEventListener("dragend", end, true);
     return () => {
-      window.removeEventListener("dragend", done, true);
-      window.removeEventListener("drop", done, true);
+      window.removeEventListener("drop", drop, true);
+      window.removeEventListener("dragend", end, true);
     };
   }, []); // eslint-disable-line
 
@@ -1766,6 +1866,7 @@ export function Studio({
         ["Put on the board", "", () => void putOnBoard(piece)],
         ...(c.kind === "video" ? ([["Put this frame on the board", "", () => void stillToBoard(c.film, c.in + en.head - c.start), under]] as MenuItem[]) : []),
         ...(c.kind === "video" && !c.alpha && !many ? ([["Cut out the subject", "", () => void cutOut(c)]] as MenuItem[]) : []),
+        ...((c.kind === "video" || c.kind === "still") && !many && onMoreLike ? ([["More like this, on Cosmos", "", () => onMoreLike(c.film, c.in + 0.05)]] as MenuItem[]) : []),
         ["Show in the library", "", () => {
           setLib(true);
           setShow("all");
@@ -2034,6 +2135,16 @@ export function Studio({
       onWheel={(ev) => ev.stopPropagation()}
     >
       {mode === "full" && !away ? <div className="studio-scrim" onClick={onClose} /> : null}
+      {!away ? (
+        // drag a piece up to the top edge: the Studio steps aside and the board is right there to drop on
+        <div
+          className="st-up"
+          onDragEnter={() => dragging && goBoard(true)}
+          onDragOver={(ev) => dragging && ev.preventDefault()}
+        >
+          <span>Up here for the board</span>
+        </div>
+      ) : null}
       {away ? (
         <div className="st-dock">
           {tabsNav}
@@ -2272,6 +2383,14 @@ export function Studio({
             <span className="st-sep" />
             <button className={`st-ib tog${e?.snap ? " on" : ""}`} onClick={() => e && ((e.snap = !e.snap), setRev((r) => r + 1))} title="Snap to cuts, hits and edges  N" aria-label="Snapping">
               <I n="magnet" />
+            </button>
+            <button
+              className={`st-ib tog${e?.link ? " on" : ""}`}
+              onClick={() => e && ((e.link = !e.link), setRev((r) => r + 1), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own"))}
+              title="A shot's own sound moves with it (off: free hand)  U"
+              aria-label="Linked sound"
+            >
+              <I n={e?.link === false ? "unlink" : "link"} />
             </button>
             <button className="st-ib" onClick={() => e?.splitAtHead()} title="Split at the playhead  S" aria-label="Split at the playhead">
               <I n="split" />

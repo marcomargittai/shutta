@@ -1,3 +1,4 @@
+import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import {
   align,
@@ -396,6 +397,17 @@ function Canvas({
   const [studio, setStudio] = useState<StudioVideo | null>(null);
   const openStudio = useRef<(n: Node) => boolean>(() => false);
   const [studioMode, setStudioMode] = useState<"full" | "pop">(() => (localStorage.getItem("studio-mode") === "pop" ? "pop" : "full"));
+  /** The Studio has stepped aside (Board tab, or a piece taken up to the board). */
+  const [studioAway, setStudioAway] = useState(false);
+  // under a full-size Studio the board neither plays nor draws: all of the Mac goes to the timeline
+  useEffect(() => {
+    if (!studio || studioMode !== "full" || studioAway) return;
+    const playing = [...document.querySelectorAll<HTMLVideoElement>(".world video")].filter((v) => !v.paused);
+    for (const v of playing) v.pause();
+    return () => {
+      for (const v of playing) if (v.isConnected) void v.play().catch(() => {});
+    };
+  }, [!!studio, studioMode, studioAway]); // eslint-disable-line
   const [keyOpen, setKeyOpen] = useState(false);
   const [dockH, setDockH] = useState(0);
   const asking = useRef<AbortController | null>(null);
@@ -478,7 +490,8 @@ function Canvas({
   const current = pages.find((p) => p.id === page) ?? pages[0];
   const pageId = current.id;
   const locked = !!current.locked;
-  const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId), [nodes, pages, pageId]);
+  // a film's sound is data for Claude and the shot facts, and a timeline in the Studio: the board shows pictures only
+  const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId && n.type !== "sound"), [nodes, pages, pageId]);
   /** The film a node stands for in the Studio: a video, or a breakdown shot (its section's whole film). */
   const studioVideoOf = (n: Node | undefined): StudioVideo | null => {
     if (!n) return null;
@@ -487,9 +500,38 @@ function Canvas({
     if (n.type === "video" && isFilm(n.src)) return { id: n.id, film: n.src!, name: label(n) };
     if ((n.type === "image" && n.shot && n.in) || (n.type === "sound" && n.in)) {
       const whole = nodes.find((k) => k.in === n.in && k.type === "video" && k.whole && isFilm(k.src));
-      if (whole) return { id: whole.id, film: whole.src!, name: label(whole) };
+      const at = Number(n.shot?.start);
+      if (whole) return { id: whole.id, film: whole.src!, name: label(whole), ...(n.type === "image" && Number.isFinite(at) ? { at } : {}) };
     }
     return null;
+  };
+  /** The shots among these cards (from broken-down films), in reading order on the board: row by row, left to right. */
+  const filmShots = (list: Node[]) => {
+    const all = live.current.every;
+    const out: { n: Node; film: string; in: number; dur: number }[] = [];
+    for (const n of list) {
+      if (n.type !== "image" || !n.shot || !n.in) continue;
+      const whole = all.find((k) => k.in === n.in && k.type === "video" && k.whole && k.src);
+      const at = Number(n.shot.start),
+        dur = Number(n.shot.seconds);
+      if (whole && Number.isFinite(at) && dur > 0) out.push({ n, film: whole.src!, in: at, dur });
+    }
+    const pos = (n: Node) => {
+      // world position, sections included (a card inside a section is placed relative to the board, as stored)
+      return { x: n.x, y: n.y };
+    };
+    return out.sort((a, b) => {
+      const pa = pos(a.n),
+        pb = pos(b.n);
+      return Math.abs(pa.y - pb.y) > Math.min(a.n.h, b.n.h) / 2 ? pa.y - pb.y : pa.x - pb.x;
+    });
+  };
+  /** A new film in the Studio from the shots you picked on the board: a timeline to tell the story with. */
+  const startFilm = (list: Node[]) => {
+    const shots = filmShots(list);
+    const v = shots.length ? studioVideoOf(shots[0].n) : null;
+    if (!v) return;
+    setStudio({ ...v, at: undefined, make: { name: "New film", shots: shots.map((s) => ({ film: s.film, in: s.in, dur: s.dur, name: s.n.caption?.split(" · ")[0] || "Shot", thumb: s.n.src })) } });
   };
   openStudio.current = (n) => {
     const v = studioVideoOf(n);
@@ -699,7 +741,7 @@ function Canvas({
     const pad = 120;
     // The left panel covers part of the canvas: centre on what is still visible.
     const inset = navRef.current ? widths.current.navW + 20 : 0;
-    const width = r.width - inset - (panelRef.current ? widths.current.panelW + 12 : 0);
+    const width = r.width - inset - Math.max(panelRef.current ? widths.current.panelW + 12 : 0, document.querySelector(".cz") ? 444 : 0);
     const k = clamp(Math.min((width - pad * 2) / Math.max(b.w, 1), (r.height - pad * 2) / Math.max(b.h, 1), 1));
     setView({ k, x: inset + (width - b.w * k) / 2 - b.x * k, y: (r.height - b.h * k) / 2 - b.y * k });
   }, []);
@@ -1269,10 +1311,12 @@ function Canvas({
       sprint = e.shiftKey;
       held.delete(e.code);
       if (e.key === " ") {
+        // only a Space the board saw go down (not one the Studio or a dialog took)
+        const mine = space.current;
         space.current = false;
         area.current?.classList.remove("grab");
         // A tap of Space (no pan) plays or pauses the selected shot, clip or film.
-        if (!spaceMoved.current && !typing(e.target)) playPause.current();
+        if (mine && !spaceMoved.current && !typing(e.target)) playPause.current();
       }
     };
     const onPaste = async (e: ClipboardEvent) => {
@@ -1786,10 +1830,8 @@ function Canvas({
         },
       ];
       y += filmH + 24;
-      if (d.sound) {
-        made.push(soundNode({ ...d.sound, film: d.film }, page, id, x0 + 40, y, inner));
-        y += SOUND_LINE + 24;
-      }
+      // the sound is kept (for Claude and the Studio) but not drawn, so it takes no room on the board
+      if (d.sound) made.push({ ...soundNode({ ...d.sound, film: d.film }, page, id, x0 + 40, y, inner), h: 1, w: 1 });
       made.push(
         ...d.frames.map((f, i): Node => ({
           id: `${d.slug}-shot-${i + 1}`,
@@ -2581,7 +2623,7 @@ function Canvas({
    * Cosmos shots Claude picked, onto the board as pictures (moving ones as clips): into the section you pointed at,
    * or a new "From Cosmos" section where you are looking. Each keeps its Cosmos link; named ones work as @assets.
    */
-  const bringCosmos = async (picks: CosmosProposal[], pointedAt?: Node, title?: string) => {
+  const bringCosmos = async (picks: CosmosProposal[], pointedAt?: Node, title?: string, into?: string) => {
     if (!picks.length) return 0;
     setReceipt(`Bringing ${picks.length} ${picks.length === 1 ? "shot" : "shots"} from Cosmos…`);
     const r = await fetch(`/api/cosmos-bring?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ ids: picks.map((p) => p.id) }) });
@@ -2603,7 +2645,9 @@ function Canvas({
     // On a locked page (a breakdown) nothing already there changes: the shots get a section of their own.
     // Claude may aim them at a section (the look, say); otherwise the section you pointed at.
     const aimed = all.find((n) => n.type === "section" && n.id === picks.find((p) => p.target)?.target && !pages.find((pg) => pg.id === n.page)?.locked);
-    let section = aimed ?? (locked ? undefined : pointedAt?.type === "section" ? pointedAt : sectionOfNode(pointedAt));
+    // `into`: the section this browse already filled, so more picks join them (even on a locked page)
+    const again = into ? all.find((n) => n.id === into && n.type === "section") : undefined;
+    let section = again ?? aimed ?? (locked ? undefined : pointedAt?.type === "section" ? pointedAt : sectionOfNode(pointedAt));
     const made: Node[] = [];
     let x0: number;
     let y0: number;
@@ -2645,10 +2689,32 @@ function Canvas({
     const grow = made[0]?.type === "section" ? [] : [section.id];
     await commit((st) => ({ ...st, nodes: fitSections([...st.nodes, ...made], grow) }));
     setSelected(new Set(made.filter((n) => n.type !== "section").map((n) => n.id)));
+    lastCosmos.current = section.id;
+    setReceipt(`${got.length} ${got.length === 1 ? "shot" : "shots"} from Cosmos on the board`);
     return got.length;
   };
 
   /** Shots like this one from Cosmos, onto the board next to it (into its section, or a new one where you look). */
+  /** More like this: browse Cosmos from one shot, by hand. From a Cosmos shot by its id, from any other by its facts. */
+  const [cosmos, setCosmos] = useState<{ seed: CosmosSeed; from: Node } | null>(null);
+  /** The section the last Cosmos shots went into: a browse keeps filling it. */
+  const lastCosmos = useRef("");
+  /** This browse's own section (empty until its first shots land). */
+  const browseInto = useRef("");
+  const moreLike = (n: Node) => {
+    const id = n.url?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
+    const f = n.shot ?? {};
+    const words = [f.camera, f.light, typeof f.text === "string" ? f.text : "", n.shot ? "" : n.caption?.split("\n")[0], n.shot ? "" : n.title]
+      .filter((x): x is string => typeof x === "string" && !!x.trim() && !/^(none|no|n\/a|-)$/i.test(x.trim()))
+      .join(" ")
+      .replace(/[.,;:]+/g, " ")
+      .split(/\s+/)
+      .slice(0, 14)
+      .join(" ");
+    const label = n.name || n.title || n.caption?.split("\n")[0]?.slice(0, 40) || (n.shot ? "this shot" : "this picture");
+    browseInto.current = "";
+    setCosmos({ seed: { id, q: words, kind: n.type === "video" || n.shot ? "video" : "all", label }, from: n });
+  };
   const findSimilar = (n: Node) => {
     const onCosmos = n.url?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
     void ask(
@@ -3196,7 +3262,7 @@ function Canvas({
     <AssetsContext.Provider value={assets}>
     <div
       ref={area}
-      className={`canvas tool-${tool}${locked ? " locked" : ""}`}
+      className={`canvas tool-${tool}${locked ? " locked" : ""}${studio && studioMode === "full" && !studioAway ? " covered" : ""}`}
       style={
         {
           ...dotGrid(view),
@@ -3553,6 +3619,7 @@ function Canvas({
               onSelect={(id) => goNode(id)}
               onAgain={(prompt) => one && everyId.get(one)?.made && void again(everyId.get(one)!, prompt)}
               onVersion={(i) => one && showVersion(everyId.get(one)!, i)}
+              onMoreLike={moreLike}
               onFinder={() => one && everyId.get(one)?.src && void fetch(`/api/reveal?path=${encodeURIComponent(everyId.get(one)!.src!)}`, { method: "POST" })}
               focusComment={focusComment}
               onPatch={(id, patch) => void patchNodes(new Set([id]), () => patch)}
@@ -3675,6 +3742,23 @@ function Canvas({
           onClose={() => setViewer(null)}
         />
       ) : null}
+      {cosmos ? (
+        <CosmosPanel
+          key={cosmos.from.id}
+          seed={cosmos.seed}
+          onClose={() => setCosmos(null)}
+          onBring={async (ids) => {
+            const into = browseInto.current;
+            // a browse gets a section of its own ("Like Shot 3"), so a film's breakdown stays as it was found
+            const n = await bringCosmos(ids.map((id) => ({ id })), undefined, `like ${cosmos.seed.label}`, into || undefined);
+            if (!n) return;
+            browseInto.current = lastCosmos.current;
+            // show where they landed, to the left of the panel
+            const sec = live.current.every.find((x) => x.id === lastCosmos.current);
+            if (sec) frame([sec]);
+          }}
+        />
+      ) : null}
       {studio ? (
         <Studio
           board={board}
@@ -3685,7 +3769,16 @@ function Canvas({
             setStudioMode(m);
             localStorage.setItem("studio-mode", m);
           }}
-          onClose={() => setStudio(null)}
+          onClose={() => (setStudio(null), setStudioAway(false))}
+          onAway={setStudioAway}
+          onMoreLike={(film, at) => {
+            // the board's card for that shot of that film, else the film itself
+            const all = live.current.every;
+            const whole = all.find((k) => k.type === "video" && k.src === film && k.whole);
+            const shot = whole && all.find((k) => k.type === "image" && k.in === whole.in && k.shot && Number(k.shot.start) <= at && at < Number(k.shot.start) + Number(k.shot.seconds ?? 0));
+            const n = shot ?? whole ?? all.find((k) => k.type === "video" && k.src === film);
+            if (n) moreLike(n);
+          }}
           onBoard={(p, at) => void pieceToBoard(p, at)}
           onAsk={(text, cut) =>
             void ask(
@@ -3773,11 +3866,14 @@ function Canvas({
                   ...(nodeSel.length === 1 && studioVideoOf(nodeSel[0])
                     ? (["-", ["Open in the Studio", "", () => setStudio(studioVideoOf(nodeSel[0]))]] as MenuRow[])
                     : []),
+                  ...(filmShots(nodeSel).length >= 2
+                    ? ([["Start a film from these", `${filmShots(nodeSel).length} shots`, () => startFilm(nodeSel)]] as MenuRow[])
+                    : []),
                   ...(nodeSel.length === 1 && nodeSel[0].type === "link" && nodeSel[0].url
                     ? (["-", ["Break this film down into shots", "", () => void breakDown(nodeSel[0].url!)]] as MenuRow[])
                     : []),
                   ...(nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") && nodeSel[0].src
-                    ? (["-", ["Find similar on Cosmos", "", writing ? null : () => findSimilar(nodeSel[0])]] as MenuRow[])
+                    ? (["-", ["More like this, on Cosmos", "", () => moreLike(nodeSel[0])], ["Ask Claude for the best like this", "", writing ? null : () => findSimilar(nodeSel[0])]] as MenuRow[])
                     : []),
                   ...(nodeSel.some((n) => n.type === "image" && n.src) && !nodeSel.every((n) => n.in && n.in === lookOf(nodes)?.section.id)
                     ? ([["Add to the look", "", locked ? null : () => void addToLook(nodeSel)]] as MenuRow[])

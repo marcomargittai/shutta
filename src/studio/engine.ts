@@ -53,6 +53,8 @@ export class Engine {
   /** A marked part of the timeline (I and O, or the range tool): loops, deletes, drags out as one piece. */
   range: [number, number] | null = null;
   snap = true;
+  /** A shot's own sound moves with it (on), or every clip moves on its own (off: free hand). */
+  link = true;
   undoS: string[] = [];
   redoS: string[] = [];
   hoverX: number | null = null;
@@ -198,6 +200,26 @@ export class Engine {
     this.pps = clamp(this.pps, 6, 4000);
     this.t0 = clamp(this.t0, -20 / this.pps, Math.max(-20 / this.pps, this.length + 2 - W / this.pps));
     this.sy = clamp(this.sy, 0, Math.max(0, this.tracksH() + 60 - (this.H - TOP)));
+  }
+  /** Show a moment of the film itself (seconds in its source): select the main-line clip that plays it, playhead on it, in view. */
+  reveal(film: string, at: number) {
+    const c = this.edit.clips
+      .filter((x) => x.track === this.main && x.film === film && x.kind !== "audio")
+      .find((x) => x.in - 1e-3 <= at && at < x.in + x.dur * speedOf(x) - 1e-3);
+    if (!c || this.W - HW <= 40) return false;
+    this.pause();
+    this.select([c.id]);
+    this.seek(c.start + (at - c.in) / speedOf(c) + 1 / FPS);
+    const W = this.W - HW;
+    // zoomed so the shot is a good size, centred
+    if (W > 0) {
+      this.pps = clamp(Math.min(this.pps * 4, W / Math.max(1, c.dur * 8)), this.pps, 4000);
+      this.t0 = c.start + c.dur / 2 - W / 2 / this.pps;
+      this.clampView();
+    }
+    this.dirty();
+    this.host.onChange("sel");
+    return true;
   }
   fit() {
     const W = this.W - HW;
@@ -445,6 +467,26 @@ export class Engine {
     if (pick) return { track: pick.id, at: this.edit.tracks.indexOf(pick) };
     return { track: null, at: this.insertAt(kind) };
   }
+  /** Clips moved onto other clips never sit on top of them: each goes to a free layer next to its own (a new one if needed). */
+  private unstack(ids: string[]) {
+    for (const id of ids) {
+      const c = this.clip(id);
+      if (!c || !this.overlaps(c, c.track)) continue;
+      const i = this.edit.tracks.findIndex((t) => t.id === c.track);
+      const tr = this.edit.tracks[i];
+      const pic = tr.kind === "video";
+      const ok = (t: Track) => t.kind === tr.kind && t.id !== this.main && (pic || (t.stem ?? null) === (tr.stem ?? null)) && !this.overlaps(c, t.id);
+      // the nearest free layer: above for pictures, below for sound
+      const order = this.edit.tracks.map((t, j) => ({ t, d: pic ? i - j : j - i })).filter((x) => x.d > 0).sort((a, b) => a.d - b.d);
+      let to = order.find((x) => ok(x.t))?.t;
+      if (!to) {
+        to = { id: uid(), kind: tr.kind, name: pic ? `Layer ${this.edit.tracks.filter((t) => t.kind === "video").length + 1}` : tr.name, ...(tr.stem ? { stem: tr.stem } : {}) } as Track;
+        this.edit.main ??= this.main;
+        this.edit.tracks.splice(pic ? i : i + 1, 0, to);
+      }
+      c.track = to.id;
+    }
+  }
   private overlaps(c: Clip, track: string) {
     const a = c.start + 1e-4,
       b = end(c) - 1e-4;
@@ -583,6 +625,23 @@ export class Engine {
       }
   }
   /** A shot on the main line brings its own sound, cut to the same span and attached to it, one piece per stem lane. */
+  /** A film started from shots on the board: each on the main line in order, with its own sound under it. One undo step. */
+  appendShots(ps: Piece[], label: string) {
+    const main = this.main;
+    if (!main || !ps.length) return;
+    this.label = label;
+    this.change(() => {
+      let t = Math.max(0, ...this.edit.clips.filter((c) => c.track === main).map(end));
+      for (const p of ps) {
+        const c = clipOf(p, main, t);
+        this.edit.clips.push(c);
+        this.ownSound(c);
+        t = end(c);
+      }
+    });
+    this.seek(0);
+    this.fit();
+  }
   private ownSound(c: Clip) {
     if (c.kind !== "video") return;
     const m = breakdown(c.film).manifest;
@@ -975,7 +1034,7 @@ export class Engine {
     const ids = [...this.sel];
     // what is attached to a main-line clip moves with it, on its own track
     const follow = new Set<string>();
-    for (const id of ids) if (this.isMain(this.clip(id)!)) for (const k of this.edit.clips) if (k.attach === id && !this.sel.has(k.id)) follow.add(k.id);
+    if (this.link) for (const id of ids) if (this.isMain(this.clip(id)!)) for (const k of this.edit.clips) if (k.attach === id && !this.sel.has(k.id)) follow.add(k.id);
     // primary clip first, for snapping
     const i = ids.indexOf(h.c.id);
     ids.splice(i, 1);
@@ -1105,6 +1164,9 @@ export class Engine {
       const own = op.ids.filter((id) => !op.follow.has(id));
       const prim = this.clip(own[0]);
       if (prim) this.label = own.length === 1 ? `Moved ${prim.name}` : `Moved ${own.length} clips`;
+      // free hand: a main-line clip leaves what was attached to it where it is
+      if (!this.link) for (const id of own) if (this.isMain(this.clip(id)!)) for (const k of this.edit.clips) if (k.attach === id && !op.ids.includes(k.id)) delete k.attach;
+      this.unstack(own.filter((id) => !this.isMain(this.clip(id)!)));
       reattach(this.edit, own.filter((id) => !this.isMain(this.clip(id)!)));
     }
     if ((op?.type === "trim-l" || op?.type === "trim-r") && this.clip(op.id) && this.isMain(this.clip(op.id)!)) {
@@ -1785,7 +1847,7 @@ export class Engine {
     // outline and handles
     rr(g, x0 + 0.5, y + 0.5, w - 1, h - 1, thin ? 4 : 7);
     // attached to a selected main-line clip: dashed, so you see what moves with it
-    const tied = !sel && !!cl.attach && this.sel.has(cl.attach);
+    const tied = this.link && !sel && !!cl.attach && this.sel.has(cl.attach);
     g.strokeStyle = sel || tied ? c.ink : c.lineStrong;
     g.lineWidth = sel ? 2 : 1;
     if (tied) g.setLineDash([3, 2]);

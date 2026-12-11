@@ -393,6 +393,49 @@ async function cosmosBring(data, board, ids) {
 }
 
 /**
+ * Browse Cosmos from Shutta: shots like one shot (its element id), or found by words. Public, no sign-in needed.
+ * Returns small tiles: { id, kind: image|video, thumb, video?, w, h, dur?, owner, url }, and a cursor for more.
+ */
+async function cosmosFind({ id, q, kind, cursor }) {
+  const TILE = "fragment T on ElementTile { id owner { username } ... on MediaElementTile { media { __typename url width height ... on Video { duration thumbnail { url } } ... on AnimatedImage { video { url } } } } }";
+  const like = !!id;
+  const query = like
+    ? `query ShuttaLike($elementIds: [ElementId!]!, $pageSize: Int, $pageCursor: String) { similarElementsV2(elementIds: $elementIds, meta: { pageSize: $pageSize, pageCursor: $pageCursor }) { items { ...T } meta { nextPageCursor } } } ${TILE}`
+    : `query ShuttaFind($searchTerm: String!, $pageSize: Int, $pageCursor: String, $contentType: ElementContentTypeFilter) { searchElements(searchTerm: $searchTerm, filters: { contentType: $contentType }, meta: { pageSize: $pageSize, pageCursor: $pageCursor }) { items { ...T } meta { nextPageCursor } } } ${TILE}`;
+  const variables = like
+    ? { elementIds: [Number(String(id).replace(/\D+/g, ""))], pageSize: 40, pageCursor: cursor || null }
+    : { searchTerm: String(q ?? "").slice(0, 200), pageSize: 40, pageCursor: cursor || null, ...(kind === "video" ? { contentType: "VIDEO" } : kind === "image" ? { contentType: "IMAGE" } : {}) };
+  const res = await fetch(`https://api.cosmos.so/graphql?q=${like ? "ShuttaLike" : "ShuttaFind"}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-client-name": "cosmos-web", origin: "https://www.cosmos.so", referer: "https://www.cosmos.so/", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36" },
+    body: JSON.stringify({ operationName: like ? "ShuttaLike" : "ShuttaFind", query, variables }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const d = await res.json().catch(() => null);
+  const page = like ? d?.data?.similarElementsV2 : d?.data?.searchElements;
+  if (!page) throw new Error(d?.errors?.[0]?.message ? `Cosmos: ${d.errors[0].message}` : "Cosmos did not answer");
+  const small = (u, w = 480) => {
+    try {
+      const x = new URL(u);
+      if (x.hostname === "cdn.cosmos.so") (x.searchParams.set("format", "webp"), x.searchParams.set("w", String(w)));
+      return x.toString();
+    } catch {
+      return u;
+    }
+  };
+  const items = [];
+  for (const e of page.items ?? []) {
+    const m = e?.media;
+    if (!m?.url) continue;
+    const video = m.__typename === "Video" ? m.url : m.__typename === "AnimatedImage" ? m.video?.url : null;
+    const k = video ? "video" : "image";
+    if (like && kind && kind !== "all" && kind !== k) continue;
+    items.push({ id: String(e.id), kind: k, thumb: small(m.__typename === "Video" ? (m.thumbnail?.url ?? m.url) : m.url), video, w: m.width ?? 1, h: m.height ?? 1, dur: m.duration ?? null, owner: e.owner?.username ?? null, url: `https://www.cosmos.so/e/${e.id}` });
+  }
+  return { items, next: page.meta?.nextPageCursor ?? null };
+}
+
+/**
  * Pictures and clips from the web onto the board: a Cosmos shot (by its cosmos.so/e/<id> link, as cosmosBring keeps it)
  * or any picture or clip link, saved in <data>/media/<board>/web/. Anything that is not a picture or a clip is refused.
  */
@@ -621,6 +664,11 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       if (req.method === "POST") return reply(200, await c.connect());
       if (req.method === "DELETE") return reply(200, await c.disconnect());
       return reply(200, c.status());
+    }
+    if (url.pathname === "/api/cosmos-find" && !guest) {
+      const sp = url.searchParams;
+      if (!sp.get("id") && !sp.get("q")) return reply(400, { error: "id or q" });
+      return reply(200, await cosmosFind({ id: sp.get("id"), q: sp.get("q"), kind: sp.get("kind"), cursor: sp.get("cursor") }));
     }
     if (url.pathname === "/api/cosmos-bring" && req.method === "POST" && !guest) {
       const { ids } = JSON.parse((await body(req)).toString("utf8"));

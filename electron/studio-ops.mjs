@@ -592,6 +592,17 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         if (o.gainDb != null) t.gain = 10 ** (num(o.gainDb, "gainDb") / 20);
         break;
       }
+      case "name": {
+        // the cut's own name (a new film: "Morning run, v1")
+        need(typeof o.name === "string" && o.name.trim(), "name");
+        edit.name = o.name.trim().slice(0, 80);
+        break;
+      }
+      case "clear": {
+        // an empty cut, its tracks kept: the start of a new film made from other films' shots
+        edit.clips = [];
+        break;
+      }
       case "reset": {
         const d = defaultEdit(edit.film, await manifestOf(edit.film));
         edit.tracks = d.tracks;
@@ -600,7 +611,7 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         break;
       }
       default:
-        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text`);
+        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear`);
     }
   }
   pack(edit);

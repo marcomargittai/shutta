@@ -1078,3 +1078,52 @@ button.primary.wide { padding: 9px 16px; }
 .range-bar i { position: absolute; top: 0; bottom: 0; background: #fff; border-radius: 2px; }
 .range-chip { position: absolute; left: 8px; bottom: 12px; padding: 5px 10px; border-radius: 999px; background: var(--ink, #0a0a0a); color: var(--on-ink, #fff); font: 10px "TV Mono", ui-monospace, monospace; cursor: grab; white-space: nowrap; }
 .range-chip.waiting { background: rgba(0, 0, 0, 0.55); cursor: default; }
+
+/* under a full-size Studio the board is not drawn at all */
+.canvas.covered .world { content-visibility: hidden; visibility: hidden; }
+
+/* More like this: Cosmos beside the board (and over the Studio) */
+.cz {
+  position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(420px, calc(100vw - 24px)); z-index: 960;
+  display: flex; flex-direction: column; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--r-l, 14px); box-shadow: var(--shadow-2);
+  font: 13px/1.4 var(--font-sans, Inter, system-ui, sans-serif); animation: cz-in .18s var(--ease, ease) both;
+}
+@keyframes cz-in { from { opacity: 0; transform: translateX(12px); } }
+.cz .mono { font-family: var(--font-mono); text-transform: uppercase; font-size: 10.5px; letter-spacing: .04em; color: var(--ink-muted); }
+.cz-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 16px 16px 8px; }
+.cz-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cz-title b { font: 600 18px/1.1 var(--font-head, Inter); text-transform: uppercase; letter-spacing: -.01em; }
+.cz-title .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cz-x { width: 30px; height: 30px; border-radius: 999px; border: 0; background: var(--surface-2); color: var(--ink); font-size: 18px; cursor: pointer; }
+.cz-x:hover { background: var(--hover); }
+.cz-trail { display: flex; gap: 6px; padding: 2px 16px 8px; overflow-x: auto; }
+.cz-trail button { flex: none; width: 40px; height: 40px; padding: 0; border-radius: var(--r-s, 6px); border: 1px solid var(--line); background: var(--surface-2); overflow: hidden; cursor: pointer; opacity: .6; }
+.cz-trail button.on { opacity: 1; box-shadow: 0 0 0 2px var(--ink); }
+.cz-trail img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cz-trail .mono { font-size: 9px; }
+.cz-search { display: flex; flex-direction: column; gap: 8px; padding: 0 16px 10px; border-bottom: 1px solid var(--line); }
+.cz-search input { height: 36px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); padding: 0 14px; font: inherit; outline: none; }
+.cz-search input:focus { border-color: var(--ink); }
+.cz-kind { display: flex; gap: 4px; }
+.cz-kind button { height: 28px; padding: 0 12px; border-radius: 999px; border: 0; background: transparent; color: var(--ink-muted); font: 600 11px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .04em; cursor: pointer; }
+.cz-kind button.on { background: var(--ink); color: var(--on-ink); }
+.cz-grid { flex: 1; overflow-y: auto; padding: 10px 12px; }
+.cz-cols { display: flex; gap: 8px; align-items: flex-start; }
+.cz-col { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cz-tile { position: relative; margin: 0; border-radius: var(--r-m, 10px); overflow: hidden; background: var(--surface-3); cursor: pointer; }
+.cz-tile img, .cz-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.cz-tile video { opacity: 0; transition: opacity .15s; }
+.cz-tile:hover video { opacity: 1; }
+.cz-tile.picked { box-shadow: inset 0 0 0 3px var(--ink); }
+.cz-tile.picked::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 5px var(--surface); border-radius: inherit; pointer-events: none; }
+.cz-n { position: absolute; top: 8px; left: 8px; min-width: 22px; height: 22px; border-radius: 999px; background: var(--ink); color: var(--on-ink); font: 600 11px/22px var(--font-sans); text-align: center; z-index: 1; }
+.cz-dur { position: absolute; bottom: 8px; left: 8px; z-index: 1; color: #fff !important; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.cz-like { position: absolute; right: 8px; bottom: 8px; z-index: 1; height: 26px; padding: 0 10px; border-radius: 999px; border: 0; background: rgba(255,255,255,.92); color: #0a0a0a; font: 600 10.5px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .04em; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.cz-tile:hover .cz-like { opacity: 1; }
+.cz-note { padding: 18px 4px; text-align: center; color: var(--ink-muted); }
+.cz-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.cz-bring { height: 38px; padding: 0 18px; border-radius: 999px; border: 0; background: var(--ink); color: var(--on-ink); font: 600 12px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
+.cz-bring:disabled { opacity: .35; cursor: default; }
+@media (max-width: 520px) { .cz { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 78vh; } }
+.ins-more { align-self: flex-start; height: 34px; padding: 0 16px; margin: 4px 0; border-radius: 999px; border: 0; background: var(--ink); color: var(--on-ink); font: 600 11px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }

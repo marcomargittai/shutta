@@ -19,6 +19,8 @@
   animation: st-rise .22s var(--ease, ease) both;
   user-select: none; -webkit-user-select: none;
 }
+/* full size is the whole window, edge to edge */
+.studio.full { inset: 0; border-radius: 0; box-shadow: none; animation: st-fade .16s var(--ease, ease) both; }
 .studio.pop { inset: auto; border: 1px solid var(--line-strong); min-width: 760px; min-height: 520px; }
 /* a closed panel leaves only its divider at the edge: drag it back out to open the panel again */
 .studio.no-lib .st-lib { visibility: hidden; }
@@ -309,3 +311,13 @@ body.st-dragging .st-cv::after { content: ""; position: absolute; inset: 0 0 0 1
 .st-chip.named .mono { font-size: 9px; opacity: 0.55; }
 .st-movekit { padding: 4px 12px 10px; }
 .st-lib-head .st-seg { flex-wrap: wrap; }
+
+/* the top edge while a piece is in the air: up here and the board is under the cursor */
+.st-up { display: none; }
+body.st-dragging .st-up {
+  display: flex; align-items: center; justify-content: center;
+  position: absolute; left: 0; right: 0; top: 0; height: 64px; z-index: 5; pointer-events: auto;
+  background: linear-gradient(var(--surface, #fff) 55%, transparent);
+  font: 600 12px/1 Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--ink);
+}
+body.st-dragging .st-up span { padding: 8px 16px; border-radius: 999px; background: var(--ink); color: var(--on-ink, #fff); }
