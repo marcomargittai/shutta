@@ -408,7 +408,8 @@ button.star.on, .ins-use.on { color: var(--accent); }
 .search-results img, .sr-type { grid-row: span 2; width: 36px; height: 36px; border-radius: 4px; object-fit: cover; background: var(--surface-3); display: grid; place-items: center; font-size: 9px; color: var(--faint); }
 .sr-text { color: var(--ink-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sr-where { color: var(--faint); font-size: 11px; }
-.toast.info { color: var(--text); padding: 8px 14px; top: auto; bottom: 120px; max-width: 70vw; }
+/* Work notes sit at the top, clear of the prompt box (which grows with Claude's status above it). */
+.toast.info { color: var(--text); padding: 8px 14px; top: 60px; bottom: auto; max-width: 70vw; }
 
 /* ---------- The bar where things get made ---------- */
 .dock { position: fixed; bottom: 16px; transform: translateX(-50%); z-index: 11; }
@@ -987,6 +988,9 @@ button.sound-lane-name.on { color: var(--on-ink); background: var(--ink); }
 .skeleton .sk-shot { height: 135px; border-radius: 8px; }
 .sk-shine { background: linear-gradient(100deg, var(--shimmer-a) 30%, var(--shimmer-b) 50%, var(--shimmer-a) 70%); background-size: 300% 100%; animation: sk-shine 1.6s ease-in-out infinite; }
 .skeleton.failed .sk-shine { animation: none; }
+/* Where Claude's picture will land, while it thinks about the prompt. */
+.node.thinking-card { pointer-events: none; border-radius: 8px; border: 1px dashed var(--line-strong); display: flex; align-items: flex-end; }
+.node.thinking-card span { margin: 10px; padding: 3px 9px; border-radius: 999px; background: var(--panel-glass); color: var(--ink-body); font-size: calc(12px * min(2.5, var(--inv, 1))); white-space: nowrap; }
 @keyframes sk-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 /* Connectors: bottom of the left panel, a small button that opens a list of services above it. */

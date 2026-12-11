@@ -372,6 +372,8 @@ function Canvas({
   });
   /** Films being brought in: a placeholder section where each will land, until it is there. */
   const [incoming, setIncoming] = useState<Incoming[]>([]);
+  /** Where a picture asked of Claude will land, shown while Claude thinks (one picture or shot selected). */
+  const [thinking, setThinking] = useState<{ page: string; x: number; y: number; w: number; h: number } | null>(null);
   const incomingRef = useRef<Incoming[]>([]);
   incomingRef.current = incoming;
   /* Making: setup, the conversation with Claude, the bar's target and options, the viewer. */
@@ -2238,8 +2240,12 @@ function Canvas({
       let section = spec.target ? byId.get(spec.target) : undefined;
       if (section && section.type !== "section") section = sectionOfNode(section);
       section ??= sectionOfNode(anchor) ?? (pointedAt?.type === "section" ? pointedAt : sectionOfNode(pointedAt));
+      // A film's section is its cut, laid out by itself: a new picture made from one of its shots goes beside it.
+      const film = section && filmOfSection(section, all) ? section : undefined;
+      if (film) section = undefined;
       let spot: Box;
-      if (section) {
+      if (film) spot = freeSpot([...live.current.nodes.filter((n) => !n.in || n.type === "section"), ...made], { x: film.x + film.w + 60, y: anchor ? anchor.y : film.y, w, h });
+      else if (section) {
         // In its section, tidy: a free place inside, or the section grows where there is room.
         const box = { ...section, ...(grown.get(section.id) ?? {}) };
         const subtree = withChildren(new Set([section.id]), [...all, ...made]);
@@ -2787,11 +2793,10 @@ function Canvas({
   };
   // a shot with no notes yet: Claude looks at it and writes them, so the search knows what to look for
   const askedFacts = useRef(new Set<string>());
-  const needFacts = (n: Node) => {
-    const f = n.shot ?? {};
-    if (!n.shot || !n.in || f.camera || f.light || askedFacts.current.has(n.in) || !setup?.agent.ready || locked) return;
-    askedFacts.current.add(n.in);
-    void queueFactsRef.current([n.in]);
+  // No longer runs by itself: selecting one shot started a Claude turn over every frame of its film, which read as
+  // Claude looking at all the pictures when you asked about one. "Fill shot facts with Claude" (section menu) does it.
+  const needFacts = (_n: Node) => {
+    void askedFacts;
   };
   const inlineInto = useRef(new Map<string, string>());
   const findSimilar = (n: Node) => {
@@ -2900,6 +2905,15 @@ function Canvas({
       return;
     }
     const pointedAt = about ?? target;
+    // One picture or shot asked about: show where Claude's picture will land while it thinks
+    const one = !about && nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") ? nodeSel[0] : undefined;
+    if (one && !locked) {
+      const h = Math.round(Math.max(260, Math.min(one.h, 520)));
+      const w = Math.round((h * one.w) / Math.max(1, one.h));
+      const film = one.in ? live.current.every.find((x) => x.id === one.in && filmOfSection(x, live.current.every)) : undefined;
+      const at = freeSpot(live.current.nodes.filter((x) => !x.in || x.type === "section"), film ? { x: film.x + film.w + 60, y: one.y, w, h } : { x: one.x + one.w + 60, y: one.y, w, h });
+      setThinking({ page: one.page ?? pageId, x: Math.round(at.x), y: Math.round(at.y), w, h });
+    }
     const context = contextFor({ board, boardName, page: pageId, pageName: current.name, pages, target: pointedAt, selected: about ? [about] : nodeSel, nodes, wires, named, look, autoRun, beats, ...(nextCard.model ? { model: nextCard.model, params: nextCard.params, count: nextCard.count } : {}) });
     setChat((c) => [...c, { role: "user", text }]);
     setRightTab("claude");
@@ -2949,6 +2963,7 @@ function Canvas({
     asking.current = null;
     setWriting(false);
     setLiveReply(null);
+    setThinking(null);
     const { make: makes, again: agains, edits, breakdown: links, sound: sounds, cosmos: fromCosmos, studio: cuts, title: cosmosTitle, text: shown } = readProposals(full);
     let changed = 0;
     // Claude's changes to Studio cuts: an open Studio loads each one as an undoable step, listed under Changes
@@ -3514,6 +3529,11 @@ function Canvas({
           .map((x) => (
             <Skeleton key={x.id} item={x} />
           ))}
+        {thinking && thinking.page === pageId ? (
+          <div className="node thinking-card sk-shine" style={{ left: thinking.x, top: thinking.y, width: thinking.w, height: thinking.h }}>
+            <span>Claude is on it</span>
+          </div>
+        ) : null}
         {guides.x !== undefined ? <div className="guide v" style={{ left: guides.x, width: 1 / k }} /> : null}
         {guides.y !== undefined ? <div className="guide h" style={{ top: guides.y, height: 1 / k }} /> : null}
       </div>
