@@ -33,10 +33,13 @@ How we judge the app: small, concrete things a person wants to do, and whether t
 | Keep the ones I want | Click to pick (numbered), Bring to the board: they land in one section of their own ("From Cosmos: like Shot 7"), and the board shows them | New today |
 | Let Claude choose the best | "Ask Claude for the best like this" (the old way, Claude looks and picks) | Works |
 
-## Open, not done yet
+## Fixed in the second round
 
-- Cosmos films come down whole; a 3-minute film takes a while. Could bring only a preview length.
-- A new film keeps the first film's tracks, so an empty "Film sound" lane can show.
-- When the Studio has stepped aside, Esc on the board does not bring it back (its tab in the dock does).
-- Claude making a film was tested through the same commands Claude uses; the dev copy's Claude sign-in has expired, so not with Claude itself.
-- Next stories to try: writing the narrative first (words, then shots that fit), a shortlist page per film idea, comparing two cuts side by side.
+- Long Cosmos films come in as their first 30 seconds (about 2 s instead of the whole download); the card says "The first 30 s of 54 s".
+- A new film (by hand or by Claude) shows only the sound lanes its shots brought: no empty "Film sound" lane.
+- Esc on the board brings the Studio back when it has stepped aside (a menu or the Cosmos panel on the board still takes Esc first).
+
+## Next stories to try
+
+- Writing the narrative first (words, then shots that fit), a shortlist page per film idea, comparing two cuts side by side.
+- Claude making a film end to end, once the Claude sign-in is fresh (the commands it uses are tested).

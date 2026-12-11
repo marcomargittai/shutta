@@ -638,6 +638,8 @@ export class Engine {
         this.ownSound(c);
         t = end(c);
       }
+      // a new film shows only the sound lanes its shots brought
+      this.edit.tracks = this.edit.tracks.filter((tr) => tr.kind !== "audio" || this.edit.clips.some((c) => c.track === tr.id));
     });
     this.seek(0);
     this.fit();

@@ -1538,7 +1538,16 @@ export function Studio({
     const onKey = (ev: KeyboardEvent) => {
       const e = eng.current;
       const tgt = ev.target instanceof Element ? ev.target : null;
-      if (!e || awayRef.current || tgt?.closest("input, textarea, select, [contenteditable]")) return;
+      if (!e || tgt?.closest("input, textarea, select, [contenteditable]")) return;
+      if (awayRef.current) {
+        // stepped aside for the board: Esc brings the Studio back (unless a menu or dialog on the board is open)
+        if (ev.key === "Escape" && !document.querySelector(".menu, [role=dialog]:not(.studio), .cz")) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          back();
+        }
+        return;
+      }
       const k = ev.key.toLowerCase();
       const cmd = ev.metaKey || ev.ctrlKey;
       let used = true;

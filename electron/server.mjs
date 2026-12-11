@@ -360,8 +360,10 @@ async function cosmosFilm(link) {
  * Cosmos shots onto the board: each element (by id) is saved in <data>/media/<board>/cosmos/ as it is on Cosmos
  * (still images as they are, moving ones as mp4), with who saved it and where it came from.
  */
+/** Seconds of a long Cosmos film that come onto the board. */
+const COSMOS_KEEP = 30;
 async function cosmosBring(data, board, ids) {
-  const query = "query ShuttaShot($elementId: ElementId!) { elementView(elementId: $elementId) { element { owner { username } source { url } generatedCaption { text } ... on MediaElementTile { media { __typename url width height ... on AnimatedImage { video { url } } } } } } }";
+  const query = "query ShuttaShot($elementId: ElementId!) { elementView(elementId: $elementId) { element { owner { username } source { url } generatedCaption { text } ... on MediaElementTile { media { __typename url width height ... on Video { duration } ... on AnimatedImage { video { url } } } } } } }";
   const dir = path.join(data, "media", board.replace(/[^\w-]+/g, ""), "cosmos");
   await mkdir(dir, { recursive: true });
   const out = [];
@@ -379,12 +381,20 @@ async function cosmosBring(data, board, ids) {
       if (!m?.url) throw new Error("not a picture");
       const moving = m.__typename !== "StaticImage";
       const from = m.video?.url ?? m.url;
-      const file = await fetch(from);
-      if (!file.ok) throw new Error(`download ${file.status}`);
-      const type = file.headers.get("content-type") ?? "";
-      const ext = moving && /mp4|video/.test(type + from) ? ".mp4" : /png/.test(type) ? ".png" : /webp/.test(type) ? ".webp" : /gif/.test(type) ? ".gif" : ".jpg";
-      await writeFile(path.join(dir, `${id}${ext}`), Buffer.from(await file.arrayBuffer()));
-      out.push({ id, src: `media/${board}/cosmos/${id}${ext}`, kind: ext === ".mp4" ? "video" : "image", w: m.width ?? 1, h: m.height ?? 1, url: `https://www.cosmos.so/e/${id}`, caption: el.generatedCaption?.text?.replace(/<\/?n>/g, "") ?? null, owner: el.owner?.username ?? null, source: el.source?.url ?? null });
+      let ext;
+      // a long film comes as its first part (a reference, not the whole film): ffmpeg reads only that much of it
+      const long = m.__typename === "Video" && Number(m.duration) > COSMOS_KEEP + 5;
+      if (long) {
+        ext = ".mp4";
+        await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-t", String(COSMOS_KEEP), "-i", from, "-c", "copy", "-movflags", "+faststart", "-y", path.join(dir, `${id}${ext}`)]);
+      } else {
+        const file = await fetch(from);
+        if (!file.ok) throw new Error(`download ${file.status}`);
+        const type = file.headers.get("content-type") ?? "";
+        ext = moving && /mp4|video/.test(type + from) ? ".mp4" : /png/.test(type) ? ".png" : /webp/.test(type) ? ".webp" : /gif/.test(type) ? ".gif" : ".jpg";
+        await writeFile(path.join(dir, `${id}${ext}`), Buffer.from(await file.arrayBuffer()));
+      }
+      out.push({ id, src: `media/${board}/cosmos/${id}${ext}`, kind: ext === ".mp4" ? "video" : "image", w: m.width ?? 1, h: m.height ?? 1, url: `https://www.cosmos.so/e/${id}`, caption: [long ? `The first ${COSMOS_KEEP} s of ${Math.round(m.duration)} s` : "", el.generatedCaption?.text?.replace(/<\/?n>/g, "") ?? ""].filter(Boolean).join(". ") || null, owner: el.owner?.username ?? null, source: el.source?.url ?? null });
     } catch (err) {
       out.push({ id, error: String(err.message ?? err) });
     }

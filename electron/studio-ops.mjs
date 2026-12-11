@@ -614,6 +614,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear`);
     }
   }
+  // a cut started empty (a new film) keeps only the sound lanes its shots brought
+  if (ops.some((o) => o?.op === "clear")) edit.tracks = edit.tracks.filter((t) => t.kind !== "audio" || edit.clips.some((c) => c.track === t.id));
   pack(edit);
   edit.touched = true;
   edit.length = Math.max(1, ...edit.clips.map(end));
