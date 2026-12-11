@@ -562,6 +562,8 @@ button.star.on, .ins-use.on { color: var(--accent); }
 .resizer::after { content: ""; position: absolute; left: 3px; top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line-strong); opacity: 0; transition: opacity 0.12s; }
 .resizer:hover::after, .resizer:active::after { opacity: 1; }
 .chat-setup-actions { display: flex; gap: 6px; }
+.chat-setup-code { flex: 1; min-width: 0; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; font-size: 12px; }
+.chat-setup-err { color: var(--danger, #e5484d); }
 
 /* Beats editor */
 .modal-card.beats { width: 460px; }

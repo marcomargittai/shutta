@@ -1447,7 +1447,7 @@ export class Engine {
       const base = { opacity: s.opacity, grade: c.grade, fx: c.fx, tf: s.tf };
       if (c.kind === "text") {
         const cv = textCanvas(c.text ?? { value: c.name }, w, h);
-        layers.push({ ...base, src: cv, sw: w, sh: h, fit: "contain", key: `text:${c.id}` });
+        layers.push({ ...base, src: cv, sw: w, sh: h, fit: "contain", key: `text:${c.id}`, ...(c.text?.ink === "invert" ? { blend: "invert" as const } : {}) });
         continue;
       }
       if (c.kind === "still") {

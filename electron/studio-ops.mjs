@@ -551,7 +551,7 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         break;
       }
       case "text": {
-        // a text card on a picture layer: at, dur, value; size (% of the frame's height), x and y (0..1), mono, color
+        // a text card on a picture layer: at, dur, value; size (% of the frame's height), x and y (0..1), mono, color, track (em), lead, font (a font file), ink: invert
         need(typeof o.value === "string" && o.value.trim(), "text needs a value");
         const at = qf(Math.max(0, num(o.at ?? 0, "at"))),
           dur = qf(Math.max(1 / FPS, num(o.dur ?? 2, "dur")));
@@ -559,7 +559,9 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         let t = o.track ? trackOf(o.track) : edit.tracks.find((x) => x.kind === "video" && !isMain({ track: x.id }) && !edit.clips.some((c) => c.track === x.id && c.start < at + dur && end(c) > at));
         if (!t) t = newTrack("video", "Text");
         const text = { value: o.value };
-        for (const k of ["size", "x", "y", "weight"]) if (o[k] != null) text[k] = num(o[k], k);
+        for (const k of ["size", "x", "y", "weight", "track", "lead"]) if (o[k] != null) text[k] = num(o[k], k);
+        if (o.font != null) text.font = String(o.font);
+        if (o.ink === "invert") text.ink = "invert";
         if (o.mono != null) text.mono = !!o.mono;
         if (o.color != null) text.color = String(o.color);
         if (o.align != null) text.align = o.align;

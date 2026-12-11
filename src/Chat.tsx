@@ -36,7 +36,7 @@ export function Chat({
   messages: ChatMessage[];
   live: { text: string; tools: { name: string; detail: string }[] } | null;
   writing: boolean;
-  ready: { ready: boolean; reason?: string; bin?: string } | null;
+  ready: { ready: boolean; reason?: string; bin?: string; signing?: boolean } | null;
   onGo: (id: string) => void;
   onClear: () => void;
   onClose: () => void;
@@ -89,7 +89,7 @@ export function Chat({
           <p className="ins-hint">Opening one puts the conversation you have now with these, so nothing is lost. Claude picks up where that one left off.</p>
         </div>
       ) : null}
-      {ready && !ready.ready ? <SetupClaude reason={ready.reason} bin={ready.bin} onCheck={onCheck} /> : null}
+      {ready && !ready.ready ? <SetupClaude reason={ready.reason} bin={ready.bin} pending={ready.signing} onCheck={onCheck} /> : null}
       <div className="chat-list">
         {messages.length || live ? null : (
           <p className="ins-hint">
@@ -151,6 +151,7 @@ function Message({ m, onGo, nodeOf, writing }: { m: ChatMessage; onGo: (id: stri
 export async function signInClaude(): Promise<boolean> {
   const r = await fetch("/api/agent/login", { method: "POST", headers: { "x-film-board": "1" } });
   if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "Could not start the sign-in");
+  window.dispatchEvent(new Event("claude-signing"));
   for (let i = 0; i < 150; i++) {
     await new Promise((ok) => setTimeout(ok, 2000));
     const s = (await fetch("/api/setup").then((x) => x.json()).catch(() => null)) as { agent?: { ready?: boolean } } | null;
@@ -159,9 +160,31 @@ export async function signInClaude(): Promise<boolean> {
   return false;
 }
 
-function SetupClaude({ reason, bin, onCheck }: { reason?: string; bin?: string; onCheck: () => void }) {
+function SetupClaude({ reason, bin, pending, onCheck }: { reason?: string; bin?: string; pending?: boolean; onCheck: () => void }) {
   const command = `"${bin ?? "claude"}" auth login`;
-  const [state, setState] = useState<"" | "waiting" | "failed">("");
+  const [state, setState] = useState<"" | "waiting" | "failed">(pending ? "waiting" : "");
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    const on = () => setState("waiting");
+    window.addEventListener("claude-signing", on);
+    return () => window.removeEventListener("claude-signing", on);
+  }, []);
+  const send = () => {
+    setSending(true);
+    setErr("");
+    void fetch("/api/agent/login/code", { method: "POST", headers: { "content-type": "application/json", "x-film-board": "1" }, body: JSON.stringify({ code: code.trim() }) })
+      .then(async (r) => {
+        const j = (await r.json().catch(() => ({}))) as { error?: string };
+        if (!r.ok) throw new Error(j.error ?? "That did not work");
+        setCode("");
+        setState("");
+        onCheck();
+      })
+      .catch((e) => setErr(String(e.message ?? e)))
+      .finally(() => setSending(false));
+  };
   const go = () => {
     setState("waiting");
     void signInClaude()
@@ -181,7 +204,26 @@ function SetupClaude({ reason, bin, onCheck }: { reason?: string; bin?: string; 
               {state === "waiting" ? "Waiting for the browser" : "Sign in with Claude"}
             </button>
           </div>
-          {state === "waiting" ? <p>The Claude sign-in page is open in your browser. Approve it there, then come back.</p> : null}
+          {state === "waiting" ? (
+            <>
+              <p>The Claude sign-in page is open in your browser. Approve it there. If the page shows a code, copy it and paste it here.</p>
+              <div className="chat-setup-actions">
+                <input
+                  className="chat-setup-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && code.trim() && !sending && send()}
+                  placeholder="Paste the code from the Claude page"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <button onClick={send} disabled={!code.trim() || sending}>
+                  {sending ? "Connecting" : "Connect"}
+                </button>
+              </div>
+              {err ? <p className="chat-setup-err">{err}</p> : null}
+            </>
+          ) : null}
           {state === "failed" ? (
             <>
               <p>That did not finish. You can also paste this in Terminal and follow the browser:</p>

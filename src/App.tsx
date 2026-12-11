@@ -3903,7 +3903,7 @@ function Canvas({
                   setChatOpen(true);
                   if (setup && !setup.agent.ready) {
                     // the chip says "Sign Claude in": it does, in the browser
-                    setReceipt("The Claude sign-in page is open in your browser. Approve it there.");
+                    setReceipt("The Claude sign-in page is open in your browser. Approve it there; if it shows a code, paste it in the Claude panel.");
                     void signInClaude()
                       .then((ok) => {
                         setReceipt(ok ? "Claude is connected" : "Claude is not signed in yet");

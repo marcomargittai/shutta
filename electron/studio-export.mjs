@@ -155,7 +155,9 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
 
   // Size from the first picture clip on the timeline.
   let [W, H] = [1080, 1920];
-  if (picture) {
+  const own = Array.isArray(edit.size) && edit.size[0] > 0 && edit.size[1] > 0 ? edit.size : null;
+  if (own) [W, H] = own[0] <= own[1] ? [1080, even((1080 * own[1]) / own[0])] : [even((1080 * own[0]) / own[1]), 1080];
+  else if (picture) {
     const { w, h } = await probe(picture);
     [W, H] = [w, h];
   } else if (pictures.length) {

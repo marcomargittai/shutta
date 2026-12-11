@@ -13,7 +13,7 @@ import type { Node } from "./types";
  * buttons; with a card attached they change that card, otherwise they are what the next card starts with.
  */
 
-export type Setup = { key: boolean; agent: { ready: boolean; reason?: string } };
+export type Setup = { key: boolean; agent: { ready: boolean; reason?: string; signing?: boolean } };
 export type Draft = { model?: string; params?: Record<string, string | number | boolean>; count?: number };
 
 /**

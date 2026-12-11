@@ -13,6 +13,7 @@
 //   POST /api/agent?board=<id>       { text, context } runs one message; streams JSON lines (text, tool, done, error)
 //   DELETE /api/agent?board=<id>     start a fresh conversation
 //   POST /api/agent/login            sign Claude Code in: opens the Claude sign-in page in the browser
+//   POST /api/agent/login/code { code }  finish it with the code the Claude page shows, pasted by the user
 //   GET  /api/setup                  { key: is the ElevenLabs key set, agent: is Claude Code ready }
 //   POST /api/sound  { film, shots }  a broken-down film's sound: loudness, quiet parts, words, per shot, and `study`
 //   POST /api/sound-study { film, shots }  only the sound design study (stems, hits, sync with the picture), per film and shot
@@ -751,6 +752,16 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           send({ type: "error", error: String(err.message ?? err) });
         }
         return res.end();
+      }
+    }
+    if (url.pathname === "/api/agent/login/code" && req.method === "POST" && !guest) {
+      try {
+        const { agentLoginCode } = await import("./agent.mjs");
+        const { code } = JSON.parse((await body(req)).toString("utf8"));
+        const ok = await agentLoginCode(code);
+        return reply(ok ? 200 : 400, ok ? { ok } : { error: "Claude did not accept that code. Press Sign in with Claude again and paste the new code." });
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
       }
     }
     if (url.pathname === "/api/agent/login" && req.method === "POST" && !guest) {

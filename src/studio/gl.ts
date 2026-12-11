@@ -50,6 +50,8 @@ export type Layer = {
   tf?: Transform;
   /** Text cards are drawn as they are (no cover crop). */
   fit?: "cover" | "contain";
+  /** "invert": drawn in negative ink, black over light picture and white over dark. */
+  blend?: "invert";
   /** A stable key for the texture: the same element keeps its texture. */
   key: string;
 };
@@ -68,6 +70,9 @@ uniform vec2 uvScale, uvOff;
 uniform float rot, opacity, time, aspect;
 uniform vec3 mgain, moff;
 uniform float exposure, temp, tint, contrast, saturation, lift, gamma, gain, fade, vignette, grain, blur, sharpen;
+uniform float ink;
+uniform sampler2D back;
+uniform vec2 backPx;
 uniform vec2 px;
 uniform vec4 knobs;
 float h(vec2 q){ return fract(sin(dot(q, vec2(12.9898,78.233))) * 43758.5453); }
@@ -116,6 +121,12 @@ void main(){
     c *= 1.0 - vignette * smoothstep(0.25, 0.95, length(d) * 1.1);
   }
   if (grain > 0.001) c += (h(v * 1000.0 + fract(time * 7.13)) - 0.5) * grain * 0.18;
+  if (ink > 0.5) {
+    // negative ink: dark where the picture behind is light, light where it is dark (read softly, a few pixels round)
+    vec3 bk = vec3(0.0);
+    for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) bk += texture(back, v + vec2(float(i), float(j)) * backPx * 2.5).rgb;
+    c = vec3(dot(bk / 25.0, vec3(0.299, 0.587, 0.114)) > 0.5 ? 18.0 / 255.0 : 244.0 / 255.0);
+  }
   o = vec4(clamp(c, 0.0, 1.0) * opacity * s.a, opacity * s.a);
 }`;
 
@@ -127,6 +138,7 @@ export class Picture {
   private progs = new Map<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> } | null>();
   private tex = new Map<string, { t: WebGLTexture; used: number }>();
   private buf: WebGLBuffer;
+  private back: WebGLTexture | null = null;
   /** The last code layer that would not compile, and why. */
   error = "";
 
@@ -161,7 +173,7 @@ export class Picture {
       out = { p, u: new Map() };
       this.error = "";
     } catch (e) {
-      this.error = String((e as Error).message).replace(/ERROR: 0:(\d+):/g, (_, n) => `line ${Number(n) - 17}:`).trim();
+      this.error = String((e as Error).message).replace(/ERROR: 0:(\d+):/g, (_, n) => `line ${Number(n) - 20}:`).trim();
       if (!fx) throw e;
     }
     this.progs.set(fx, out);
@@ -201,6 +213,23 @@ export class Picture {
         if (!pr.u.has(n)) pr.u.set(n, gl.getUniformLocation(pr.p, n));
         return pr.u.get(n)!;
       };
+      // negative ink reads what is drawn so far
+      gl.uniform1f(u("ink"), L.blend === "invert" ? 1 : 0);
+      if (L.blend === "invert") {
+        gl.activeTexture(gl.TEXTURE1);
+        if (!this.back) {
+          this.back = gl.createTexture()!;
+          gl.bindTexture(gl.TEXTURE_2D, this.back);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        } else gl.bindTexture(gl.TEXTURE_2D, this.back);
+        gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, W, H, 0);
+        gl.uniform1i(u("back"), 1);
+        gl.uniform2f(u("backPx"), 1 / W, 1 / H);
+        gl.activeTexture(gl.TEXTURE0);
+      }
       // texture
       let t = this.tex.get(L.key);
       if (!t) {
@@ -330,33 +359,77 @@ export const CODE_FX: CodeFx[] = [
 ];
 
 /** A text card as a picture: drawn with the board's own fonts, transparent around the words. */
-export type TextCard = { value: string; size?: number; weight?: number; color?: string; align?: "left" | "center" | "right"; x?: number; y?: number; mono?: boolean; caps?: boolean; bg?: string };
+/**
+ * A text card. `font`: a font file in the data folder (its own typeface, e.g. Chakra Petch); `track`: letter spacing
+ * in em; `lead`: line height in sizes (1.08 by default); `ink: "invert"`: each letter turns dark on light picture and
+ * light on dark (white text that flips what is behind it).
+ */
+export type TextCard = {
+  value: string;
+  size?: number;
+  weight?: number;
+  color?: string;
+  align?: "left" | "center" | "right";
+  x?: number;
+  y?: number;
+  mono?: boolean;
+  caps?: boolean;
+  bg?: string;
+  font?: string;
+  track?: number;
+  lead?: number;
+  ink?: "invert";
+};
 const textCache = new Map<string, HTMLCanvasElement>();
+const fonts = new Map<string, Promise<void> | true>();
+const familyOf = (path: string) => `F${[...path].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`;
+/** Load a text card's own font file (once); resolves when it can be drawn. */
+export function loadFont(path: string): Promise<void> {
+  const had = fonts.get(path);
+  if (had === true) return Promise.resolve();
+  if (had) return had;
+  const p = new FontFace(familyOf(path), `url(/files/${path.split("/").map(encodeURIComponent).join("/")})`)
+    .load()
+    .then((f) => {
+      document.fonts.add(f);
+      fonts.set(path, true);
+    })
+    .catch(() => {
+      fonts.set(path, true); // drawn with the fallback from now on
+    });
+  fonts.set(path, p);
+  return p;
+}
 export function textCanvas(t: TextCard, w: number, h: number) {
   const key = JSON.stringify([t, w, h]);
   let c = textCache.get(key);
   if (c) return c;
+  const pending = !!t.font && fonts.get(t.font) !== true;
+  if (pending) void loadFont(t.font!);
   c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const g = c.getContext("2d")!;
   const size = Math.round(((t.size ?? 8) / 100) * h);
-  g.font = `${t.weight ?? 600} ${size}px ${t.mono ? "'TV Mono', ui-monospace, monospace" : "Inter, system-ui, sans-serif"}`;
+  g.font = `${t.weight ?? 600} ${size}px ${t.font && !pending ? `${familyOf(t.font)}, ` : ""}${t.mono ? "'TV Mono', ui-monospace, monospace" : "Inter, system-ui, sans-serif"}`;
+  if (t.track) g.letterSpacing = `${t.track * size}px`;
+  const lead = t.lead ?? 1.08;
   g.textAlign = t.align ?? "center";
   g.textBaseline = "middle";
   const lines = (t.caps ?? !t.mono ? t.value.toUpperCase() : t.value).split("\n");
   const x = (t.x ?? 0.5) * w,
-    y0 = (t.y ?? 0.5) * h - ((lines.length - 1) * size * 1.08) / 2;
+    y0 = (t.y ?? 0.5) * h - ((lines.length - 1) * size * lead) / 2;
   if (t.bg) {
     const wd = Math.max(...lines.map((l) => g.measureText(l).width)) + size;
     g.fillStyle = t.bg;
     const bx = g.textAlign === "center" ? x - wd / 2 : g.textAlign === "right" ? x - wd + size / 2 : x - size / 2;
     g.beginPath();
-    g.roundRect(bx, y0 - size * 0.8, wd, lines.length * size * 1.08 + size * 0.6, size * 0.4);
+    g.roundRect(bx, y0 - size * 0.8, wd, lines.length * size * lead + size * 0.6, size * 0.4);
     g.fill();
   }
   g.fillStyle = t.color ?? "#ffffff";
-  lines.forEach((l, i) => g.fillText(l, x, y0 + i * size * 1.08));
+  lines.forEach((l, i) => g.fillText(l, x, y0 + i * size * lead));
+  if (pending) return c; // drawn again once its font is in
   if (textCache.size > 40) textCache.delete(textCache.keys().next().value!);
   textCache.set(key, c);
   return c;

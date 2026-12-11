@@ -94,6 +94,8 @@ export type Edit = {
   version: 1;
   film: string;
   length: number;
+  /** The frame, when the cut sets its own (a 4:5 film made of wider shots); else the first picture's shape. */
+  size?: [number, number];
   tracks: Track[];
   clips: Clip[];
   touched?: boolean;

@@ -60,7 +60,7 @@ export async function agentStatus() {
   });
   try {
     const s = JSON.parse(out);
-    return s.loggedIn ? { ready: true, bin } : { ready: false, reason: "login", bin };
+    return s.loggedIn ? { ready: true, bin } : { ready: false, reason: "login", bin, signing: !!signing?.url };
   } catch {
     return { ready: false, reason: "login", bin };
   }
@@ -98,6 +98,25 @@ export async function agentLogin(openUrl) {
     child.on("error", (e) => reject(e));
     setTimeout(() => !signing?.url && reject(new Error("Claude Code did not give a sign-in link")), 15000);
   });
+}
+
+/**
+ * Finish a sign-in with the code the Claude page shows ("Paste code here if prompted"): the user pastes it in Shutta,
+ * it goes to the waiting `claude auth login`. Resolves with whether Claude Code is signed in after it.
+ */
+export async function agentLoginCode(code) {
+  const c = String(code ?? "").trim();
+  if (!/^[\w#.~-]{10,600}$/.test(c)) throw new Error("That does not look like a sign-in code.");
+  if (!signing?.url) throw new Error("No sign-in is waiting. Press Sign in with Claude first, then paste the new code.");
+  const { child } = signing;
+  const done = new Promise((resolve) => {
+    const t = setTimeout(() => resolve(null), 30000);
+    child.on("close", (n) => (clearTimeout(t), resolve(n)));
+  });
+  child.stdin.write(c + "\n");
+  await done;
+  const s = await agentStatus();
+  return !!s.ready;
 }
 
 /**

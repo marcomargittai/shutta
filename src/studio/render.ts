@@ -6,10 +6,10 @@
  */
 import { breakdown, fastUrl } from "./media";
 import { fileUrl, FPS, mainOf, type Edit } from "./model";
-import { Picture, textCanvas, type Layer } from "./gl";
+import { loadFont, Picture, textCanvas, type Layer } from "./gl";
 import { plan } from "./scene";
 
-type Cut = Pick<Edit, "length" | "tracks" | "clips"> & { main?: string };
+type Cut = Pick<Edit, "length" | "tracks" | "clips" | "size"> & { main?: string };
 
 export const needsRender = (e: Cut) =>
   e.clips.some((c) => c.kind === "text" || (c.kind !== "audio" && (c.grade || c.fx || c.tf || c.tf2 || c.alpha || (c.speed && c.speed !== 1) || c.xin)));
@@ -23,6 +23,11 @@ const post = async (url: string, body: unknown) => {
 
 /** The size a cut is drawn at, in the viewer and the export alike: 1080 on the short side, in the first picture's shape. */
 export function sizeOf(e: Cut): [number, number] {
+  if (e.size && e.size[0] > 0 && e.size[1] > 0) {
+    const [w, h] = e.size;
+    const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
+    return w <= h ? [1080, even((1080 * h) / w)] : [even((1080 * w) / h), 1080];
+  }
   const order = new Map(e.tracks.map((t, i) => [t.id, i]));
   const first = e.clips.filter((c) => c.kind === "video" || c.kind === "still").sort((a, b) => a.start - b.start || (order.get(a.track) ?? 99) - (order.get(b.track) ?? 99))[0];
   const m = first && breakdown(first.film).manifest;
@@ -122,7 +127,10 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
         const c = s.c;
         const base = { opacity: s.opacity, grade: c.grade, fx: c.fx, tf: s.tf };
         if (s.white) layers.push({ src: white, sw: 2, sh: 2, opacity: s.opacity, key: "white" });
-        else if (c.kind === "text") layers.push({ ...base, src: textCanvas(c.text ?? { value: c.name }, W, H), sw: W, sh: H, fit: "contain", key: `text:${c.id}` });
+        else if (c.kind === "text") {
+          if (c.text?.font) await loadFont(c.text.font);
+          layers.push({ ...base, src: textCanvas(c.text ?? { value: c.name }, W, H), sw: W, sh: H, fit: "contain", key: `text:${c.id}`, ...(c.text?.ink === "invert" ? { blend: "invert" as const } : {}) });
+        }
         else if (c.kind === "still") {
           const im = await still(c.src);
           if (im.naturalWidth) layers.push({ ...base, src: im, sw: im.naturalWidth, sh: im.naturalHeight, key: `still:${c.src}` });
