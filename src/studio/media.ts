@@ -129,7 +129,8 @@ const ready = new Map<string, AudioBuffer | null>();
 const BUDGET_S = 900; // about 300 MB of decoded stereo sound
 /** The file to decode for a sound: a film's own sound comes from its small proxy. */
 export function soundFile(src: string, film: string, stem?: string) {
-  if (stem === "mix" || src === film) return breakdown(film).manifest?.proxy ?? film;
+  // the film's own sound: its light copy. A clip with a sound file of its own always plays that file.
+  if (src === film || (stem === "mix" && !src)) return breakdown(film).manifest?.proxy ?? film;
   return src;
 }
 export function bufferNow(file: string) {

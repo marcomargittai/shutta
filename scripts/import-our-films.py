@@ -124,7 +124,7 @@ def text_clip(track, start, dur, name, text, attach, **kw):
 
 
 def audio_clip(track, film, src, name, gain, start, dur, attach, inn=0.0, **kw):
-    return {"id": cid(), "track": track, "kind": "audio", "film": film, "src": src, "stem": "mix", "in": round(inn, 4), "dur": round(dur, 4), "start": round(start, 4), "name": name, "gain": round(gain, 5), "attach": attach, **kw}
+    return {"id": cid(), "track": track, "kind": "audio", "film": film, "src": src, "in": round(inn, 4), "dur": round(dur, 4), "start": round(start, 4), "name": name, "gain": round(gain, 5), "attach": attach, **kw}
 
 
 def runs(values, step):
