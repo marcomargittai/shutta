@@ -136,7 +136,7 @@ export class Picture {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private progs = new Map<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> } | null>();
-  private tex = new Map<string, { t: WebGLTexture; used: number }>();
+  private tex = new Map<string, { t: WebGLTexture; used: number; src?: TexImageSource }>();
   private buf: WebGLBuffer;
   private back: WebGLTexture | null = null;
   /** The last code layer that would not compile, and why. */
@@ -244,10 +244,17 @@ export class Picture {
       t.used = now;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, t.t);
-      try {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, L.src);
-      } catch {
-        continue;
+      // A picture that does not move (a still, a text card) is sent to the GPU once; a playing video every frame.
+      const still = typeof HTMLVideoElement === "undefined" || !(L.src instanceof HTMLVideoElement);
+      if (!still || t.src !== L.src) {
+        try {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, L.src);
+          // an image still loading is sent again until it has arrived
+          const ready = !(L.src instanceof HTMLImageElement) || (L.src.complete && L.src.naturalWidth > 0);
+          t.src = still && ready ? L.src : undefined;
+        } catch {
+          continue;
+        }
       }
       gl.uniform1i(u("tex"), 0);
       // fit: cover the frame (or fit inside it), then the clip's own scale and position

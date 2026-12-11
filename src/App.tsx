@@ -844,14 +844,14 @@ function Canvas({
       const top = topLevel(sel, all);
       if (top.length < 2) return;
       const target = how === "tidy" ? tidy(top) : align(top, how);
-      const moving = withChildren(new Set(top.map((n) => n.id)), all);
+      const moving = withChildren(new Set(top.map((n) => n.id)), live.current.every);
       const shift = new Map<string, { dx: number; dy: number }>();
       for (const n of top) {
         const t = target.get(n.id)!;
         shift.set(n.id, { dx: t.x - n.x, dy: t.y - n.y });
       }
       // Children move with their section.
-      const owner = (n: Node): Node | undefined => (shift.has(n.id) ? n : n.in ? owner(all.find((m) => m.id === n.in)!) : undefined);
+      const owner = (n: Node): Node | undefined => (shift.has(n.id) ? n : n.in ? owner(live.current.every.find((m) => m.id === n.in)!) : undefined);
       void commit((s) => ({
         ...s,
         nodes: s.nodes.map((n) => {
@@ -979,7 +979,8 @@ function Canvas({
     const sy = e.clientY;
     let all = live.current.nodes;
     let lead = node;
-    let moving = mode === "move" ? withChildren(sel, all) : new Set([node.id]);
+    // hidden parts (a film's whole-film player, sound lines) move with their section too, or they fall out of it
+    let moving = mode === "move" ? withChildren(sel, live.current.every) : new Set([node.id]);
     let clones: Node[] = [];
     if (mode === "move" && e.altKey) {
       // Alt-drag leaves the original and moves a copy, like Figma.
@@ -991,7 +992,7 @@ function Canvas({
       setNodes(all);
       setSelected(new Set([...sel].map((id) => ids.get(id)!)));
     }
-    const origin = new Map(all.map((n) => [n.id, { x: n.x, y: n.y, w: n.w, h: n.h }]));
+    const origin = new Map([...live.current.every.filter((n) => moving.has(n.id)), ...all].map((n) => [n.id, { x: n.x, y: n.y, w: n.w, h: n.h }]));
     const movingBox = bounds(all.filter((n) => moving.has(n.id) && !(n.in && moving.has(n.in))));
     const others = all.filter((n) => !moving.has(n.id) && n.type !== "section" && overlaps(n, { x: movingBox.x - 3000, y: movingBox.y - 3000, w: movingBox.w + 6000, h: movingBox.h + 6000 }));
     const ratio = node.h / node.w;
@@ -1297,7 +1298,7 @@ function Canvas({
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
-        const moving = withChildren(ids, all);
+        const moving = withChildren(ids, live.current.every);
         const n = nudge.current;
         n.dx += dx;
         n.dy += dy;

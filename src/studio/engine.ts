@@ -4,7 +4,7 @@
  * the top visible clip, shown by a pooled <video> on the film's low-resolution proxy, kept in sync with the sound clock.
  */
 import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, spriteOf, videoFor, pauseAll } from "./media";
-import { matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
+import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
 import { clamp, clipOf, end, FPS, fileUrl, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
 
@@ -1427,6 +1427,12 @@ export class Engine {
   private picture(t: number) {
     const gl = this.gl;
     if (!gl) return;
+    // every still of the cut is fetched and decoded as soon as the cut is open, not when the playhead reaches it
+    if (this.preloaded !== this.edit) {
+      this.preloaded = this.edit;
+      for (const c of this.edit.clips) if (c.kind === "still" && c.src) this.stillImg(c.src);
+      for (const c of this.edit.clips) if (c.kind === "text" && c.text?.font) void loadFont(c.text.font).then(() => this.dirty());
+    }
     const { w, h } = this.frame;
     gl.size(w, h);
     const keep = new Set<HTMLVideoElement>();
@@ -1924,14 +1930,17 @@ export class Engine {
       g.drawImage(im, (i % sp.cols) * sp.tw, Math.floor(i / sp.cols) * sp.th, sp.tw, sp.th, x, y, tw, h);
     }
   }
+  private preloaded: unknown = null;
   private stillImg(src: string) {
     let im = this.stills.get(src);
     if (!im) {
-      im = new Image();
-      im.crossOrigin = "anonymous";
-      im.src = fileUrl(src);
-      im.onload = () => this.dirty();
-      this.stills.set(src, im);
+      const img = new Image();
+      im = img;
+      img.crossOrigin = "anonymous";
+      img.decoding = "async";
+      img.src = fileUrl(src);
+      void img.decode().then(() => this.dirty(), () => this.dirty());
+      this.stills.set(src, img);
     }
     return im.complete && im.naturalWidth ? im : null;
   }

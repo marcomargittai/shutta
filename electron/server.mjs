@@ -1179,9 +1179,13 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
   });
   // Pictures and clips being made finish on their own, whatever the window shows (or with no window at all).
   const stopFollowing = followTakes(data);
+  // Every film an edit uses gets its smooth playback copy and breakdown ready ahead of time, so opening it in the
+  // Studio is instant. Films already done are skipped at once; the rest queue quietly in the background.
+  const warm = setTimeout(() => void prepareEditFilms(data).catch(() => {}), 4000);
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     close() {
+      clearTimeout(warm);
       stopFollowing();
       stopBreakdowns();
       watcher.close();
@@ -1189,4 +1193,26 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       server.close();
     },
   };
+}
+
+/** Queue the breakdown of every video file any Studio edit uses (studio/<board>/*.json): the film and each clip's source. */
+async function prepareEditFilms(data) {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const root = path.join(data, "studio");
+  const films = new Set();
+  for (const board of await readdir(root).catch(() => [])) {
+    for (const f of await readdir(path.join(root, board)).catch(() => [])) {
+      if (!f.endsWith(".json")) continue;
+      try {
+        const e = JSON.parse(await readFile(path.join(root, board, f), "utf8"));
+        if (typeof e.film === "string" && /\.(mp4|mov|m4v|webm)$/i.test(e.film)) films.add(e.film);
+        for (const c of e.clips ?? []) if (c.kind === "video" && typeof c.src === "string" && !c.alpha) films.add(c.src);
+      } catch {}
+    }
+  }
+  for (const rel of films) {
+    const full = path.resolve(data, rel);
+    if (!full.startsWith(path.resolve(data) + path.sep)) continue;
+    await startBreakdown(data, full).catch(() => {});
+  }
 }
