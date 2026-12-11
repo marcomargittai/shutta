@@ -145,6 +145,15 @@ export const Icon = {
       <path d="M4 5h12v8H9l-4 3v-3H4z" strokeLinejoin="round" />
     </svg>
   ),
+  /** auto layout: cards in a wrap, with the arrow of the flow */
+  flow: (
+    <svg {...s}>
+      <rect x="3.5" y="3.5" width="5" height="5" rx="1" />
+      <rect x="11.5" y="3.5" width="5" height="5" rx="1" />
+      <rect x="3.5" y="11.5" width="5" height="5" rx="1" />
+      <path d="M12 14h4m-1.6-1.6L16 14l-1.6 1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
   tidy: (
     <svg {...s}>
       <rect x="3.5" y="3.5" width="5" height="5" rx="1" />

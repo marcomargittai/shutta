@@ -10,7 +10,7 @@ type Tile = { id: string; kind: "image" | "video"; thumb: string; video: string 
  * Click shots to pick them, bring the picks next to the shot you started from. Any result can start a new search
  * ("More like this" on its corner), and the trail of shots you came through stays at the top to step back.
  */
-export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown>; onClose: () => void }) {
+export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown>; onClose: () => void; /** in the details panel, not a drawer: no close, scrolls with the panel */ inline?: boolean }) {
   const [trail, setTrail] = useState<{ id?: string; q: string; thumb?: string }[]>([{ id: seed.id, q: seed.q }]);
   const [q, setQ] = useState(seed.q);
   const [kind, setKind] = useState<Kind>(seed.kind);
@@ -28,7 +28,7 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
     setQ(seed.q);
     setKind(seed.kind);
     setPicked([]);
-  }, [seed]);
+  }, [seed.id, seed.q, seed.kind]); // eslint-disable-line
 
   const load = async (more = false) => {
     if (!here.id && !here.q.trim()) return setItems([]);
@@ -54,7 +54,21 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
     void load();
   }, [here.id, here.q, kind]); // eslint-disable-line
 
+  // the next page loads when the end of the results comes into view (a drawer or the details panel, whichever scrolls)
+  const end = useRef<HTMLDivElement>(null);
+  const more = useRef(() => {});
+  more.current = () => next && !busy && void load(true);
   useEffect(() => {
+    const el = end.current;
+    // in the details panel more comes on a click, so what is below stays in reach
+    if (!el || inline) return;
+    const io = new IntersectionObserver((es) => es.some((x) => x.isIntersecting) && more.current(), { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (inline) return;
     const k = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
@@ -63,7 +77,7 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
     };
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
-  }, [onClose]);
+  }, [onClose, inline]);
 
   const like = (t: Tile) => {
     setTrail((tr) => [...tr, { id: t.id, q: "", thumb: t.thumb }]);
@@ -91,15 +105,17 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
   }
 
   return (
-    <aside className="cz" role="dialog" aria-label="More like this, on Cosmos" onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <aside className={inline ? "cz inline" : "cz"} role={inline ? undefined : "dialog"} aria-label="More like this, on Cosmos" onPointerDown={(e) => e.stopPropagation()} onWheel={inline ? undefined : (e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <header className="cz-head">
         <div className="cz-title">
           <b>More like this</b>
-          <span className="mono">Cosmos · {seed.label}</span>
+          <span className="mono">Cosmos{inline ? "" : ` · ${seed.label}`}</span>
         </div>
-        <button className="cz-x" onClick={onClose} aria-label="Close" title="Close  Esc">
-          ×
-        </button>
+        {inline ? null : (
+          <button className="cz-x" onClick={onClose} aria-label="Close" title="Close  Esc">
+            ×
+          </button>
+        )}
       </header>
       {trail.length > 1 ? (
         <nav className="cz-trail" aria-label="Where you came from">
@@ -132,13 +148,7 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
           ))}
         </div>
       </form>
-      <div
-        className="cz-grid"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (next && !busy && el.scrollTop + el.clientHeight > el.scrollHeight - 400) void load(true);
-        }}
-      >
+      <div className="cz-grid">
         {err ? <p className="cz-note">{err}</p> : null}
         {!busy && !err && !items.length ? <p className="cz-note">Nothing found. Try other words.</p> : null}
         <div className="cz-cols">
@@ -178,8 +188,14 @@ export function CosmosPanel({ seed, onBring, onClose }: { seed: CosmosSeed; onBr
           ))}
         </div>
         {busy ? <p className="cz-note mono">Looking…</p> : null}
+        <div ref={end} style={{ height: 1 }} />
+        {inline && next && !busy && items.length ? (
+          <button className="cz-more" onClick={() => void load(true)}>
+            Show more
+          </button>
+        ) : null}
       </div>
-      <footer className="cz-foot">
+      <footer className={picked.length || !inline ? "cz-foot" : "cz-foot quiet"}>
         <span className="mono">{picked.length ? `${picked.length} picked` : "Click shots to pick them"}</span>
         <button className="cz-bring" disabled={!picked.length || bringing} onClick={() => void bring(picked)}>
           {bringing ? "Bringing…" : "Bring to the board"}

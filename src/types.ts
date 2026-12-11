@@ -137,6 +137,8 @@ export type Node = {
   cast?: Record<string, string>;
   /** video: the whole film of a breakdown, played with controls and shared with its sound timeline. */
   whole?: boolean;
+  /** section: a film's shots in auto layout (on unless false; only for a film's section). */
+  flow?: boolean;
   /** The whole film: where its cuts are (seconds), marked on its scrub bar. */
   cuts?: number[];
   /** sound: the film's measured sound. */

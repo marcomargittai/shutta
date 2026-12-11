@@ -88,7 +88,7 @@ export type Clip = {
 export type Alt = Pick<Clip, "kind" | "film" | "src" | "stem" | "in" | "dur" | "name">;
 
 /** One change to an edit, newest last: who made it (you by hand, or Claude through /api/studio/ops) and what. */
-export type Change = { at: number; by: "you" | "claude"; label: string };
+export type Change = { at: number; by: "you" | "claude" | "board"; label: string };
 
 export type Edit = {
   version: 1;

@@ -9,7 +9,7 @@ import { exportCut, sizeOf } from "./render";
 import "./studio.css";
 
 /** A video to open; `at` (seconds in the film) opens it on that shot; `make` starts a new film from shots on the board. */
-export type StudioVideo = { id: string; film: string; name: string; at?: number; make?: { name: string; shots: { film: string; in: number; dur: number; name: string; thumb?: string }[] } };
+export type StudioVideo = { id: string; film: string; name: string; at?: number; /** shot number → its notes from the board (what it shows), for search */ facts?: Record<number, string>; make?: { name: string; shots: { film: string; in: number; dur: number; name: string; thumb?: string }[] } };
 export const PIECE_MIME = "application/x-shutta-piece";
 /** The piece being dragged right now (dataTransfer cannot be read while dragging over). */
 export let dragging: Piece | null = null;
@@ -284,13 +284,23 @@ function movePiece(film: string, mv: NonNullable<Deeper["moves"]>[number]): Piec
   const name = mv.kind.replace(/^./, (x) => x.toUpperCase());
   return { kind: "move", film, name: `${name} · shot ${mv.shot + 1}`, in: 0, dur: 0, src: "", move: mv.kind === "still" ? {} : { tf: a, tf2: b } };
 }
-const FilmEntry = memo(FilmEntryImpl, (a, b) => a.v === b.v && a.open === b.open && a.current === b.current && a.sig === b.sig && a.show === b.show);
-function FilmEntryImpl({ v, open: opened, current, show, onToggle, onAdd, onOpen }: { v: StudioVideo; open: boolean; current: boolean; sig: string; show: Show; onToggle: () => void; onAdd: (p: Piece) => void; onOpen: () => void }) {
+const FilmEntry = memo(FilmEntryImpl, (a, b) => a.v === b.v && a.open === b.open && a.current === b.current && a.sig === b.sig && a.show === b.show && a.q === b.q);
+/** Every word of the search is somewhere in the text. */
+const hasWords = (text: string, q: string) => {
+  const t = text.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w));
+};
+function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle, onAdd, onOpen }: { v: StudioVideo; open: boolean; current: boolean; sig: string; show: Show; q?: string; onToggle: () => void; onAdd: (p: Piece) => void; onOpen: () => void }) {
   const b = breakdown(v.film);
   const m = b.manifest;
-  const { shots, frames, stems, hits } = useMemo(() => piecesOf(v.film, m), [v.film, m]);
+  const all = useMemo(() => piecesOf(v.film, m), [v.film, m]);
+  // a search that found shots by what they show (not the film's name): only those shots
+  const byFacts = !!q.trim() && !hasWords(v.name, q);
+  const show: Show = byFacts ? "shots" : show0;
+  const { frames, stems, hits } = all;
+  const shots = byFacts ? all.shots.map((p, i) => ({ ...p, n: i + 1 })).filter((p) => hasWords(v.facts?.[p.n] ?? "", q)) : all.shots.map((p, i) => ({ ...p, n: i + 1 }));
   const [allHits, setAllHits] = useState(false);
-  const st = b.state === "done" ? `${shots.length} SHOTS · ${stems.length} STEMS` : b.state === "error" ? "FAILED" : b.state === "idle" ? "NOT BROKEN DOWN YET" : `${(STAGES[stageIndex(b)]?.[1] ?? "Working").toUpperCase()} ${Math.round((b.progress ?? 0) * 100)}%`;
+  const st = b.state === "done" ? `${shots.length} ${shots.length === 1 ? "SHOT" : "SHOTS"} · ${stems.length} ${stems.length === 1 ? "STEM" : "STEMS"}` : b.state === "error" ? "FAILED" : b.state === "idle" ? "NOT BROKEN DOWN YET" : `${(STAGES[stageIndex(b)]?.[1] ?? "Working").toUpperCase()} ${Math.round((b.progress ?? 0) * 100)}%`;
   const film: Piece = { kind: "film", film: v.film, name: v.name, in: 0, dur: m?.dur ?? 0, src: v.film };
   // a filter shows that kind of piece of every film that has been broken down, without opening each one
   const open = opened || (show !== "all" && !!m);
@@ -332,11 +342,11 @@ function FilmEntryImpl({ v, open: opened, current, show, onToggle, onAdd, onOpen
             </h4>
             {shots.length ? (
               <div className="st-grid">
-                {shots.map((p, i) => (
-                  <span key={i} className="st-piece shot" {...dragProps(p, onAdd)}>
+                {shots.map(({ n, ...p }) => (
+                  <span key={n} className="st-piece shot" {...dragProps(p, onAdd)} title={v.facts?.[n] ? `Shot ${n}: ${v.facts[n]}` : undefined}>
                     <Thumb m={m} a={p.in} b={p.in + p.dur} src={p.thumb} />
                     <span className="mono">
-                      {i + 1} · {p.dur.toFixed(1)}S
+                      {n} · {p.dur.toFixed(1)}S
                     </span>
                   </span>
                 ))}
@@ -544,7 +554,7 @@ function History({ edit }: { edit: Edit | null }) {
       <ol>
         {h.map((c, i) => (
           <li key={i} className={c.by}>
-            <span className="mono">{c.by === "claude" ? "CLAUDE" : "YOU"}</span>
+            <span className="mono">{c.by === "claude" ? "CLAUDE" : c.by === "board" ? "BOARD" : "YOU"}</span>
             <span>{c.label}</span>
             <span className="mono">{ago(c.at)}</span>
           </li>
@@ -1200,6 +1210,9 @@ export function Studio({
   const [scope, setScope] = useState<"board" | "open">("board");
   const [menu, setMenu] = useState<MenuState>(null);
   const [toastMsg, setToast] = useState("");
+  const [toastAct, setToastAct] = useState<{ label: string; run: () => void } | null>(null);
+  const [exporting, setExporting] = useState<number | null>(null);
+  const stopExport = useRef<AbortController | null>(null);
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   const hold = useRef<{ key: string; prev: Tool; at: number } | null>(null);
@@ -1246,10 +1259,11 @@ export function Studio({
   tabRef.current = tabs;
   const tab = tabs.find((t) => t.id === cur) ?? tabs[0];
   const toastT = useRef(0);
-  const toast = useCallback((s: string) => {
+  const toast = useCallback((s: string, act?: { label: string; run: () => void }) => {
     setToast(s);
+    setToastAct(act ?? null);
     clearTimeout(toastT.current);
-    toastT.current = window.setTimeout(() => setToast(""), 2200);
+    toastT.current = window.setTimeout(() => (setToast(""), setToastAct(null)), act ? 6000 : 2200);
   }, []);
 
   // open another video while the Studio is open: it becomes a tab
@@ -1409,7 +1423,7 @@ export function Studio({
           if (!next?.clips || txt === sent.current.get(path)) return;
           sent.current.set(path, txt);
           const last = next.history?.[next.history.length - 1];
-          const who = last?.by === "claude" ? `Claude: ${last.label}` : "The edit changed on disk";
+          const who = last?.by === "claude" ? `Claude: ${last.label}` : last?.by === "board" ? `On the board: ${last.label.replace(/ on the board$/, "")}` : "The edit changed on disk";
           const en = eng.current;
           const live = tabRef.current.find((x) => x.id === cur);
           if (en && live && live.id === t.id && engTab.current === t.id) {
@@ -1547,6 +1561,13 @@ export function Studio({
     const onKey = (ev: KeyboardEvent) => {
       const e = eng.current;
       const tgt = ev.target instanceof Element ? ev.target : null;
+      if (e && ev.key === "Escape" && tgt?.closest(".st-side, .st-lib") && tgt.closest("input, textarea, select")) {
+        // Esc in a field lets go of it (the keys work again); a second Esc closes as usual
+        ev.preventDefault();
+        ev.stopPropagation();
+        (tgt as HTMLElement).blur();
+        return;
+      }
       if (!e || tgt?.closest("input, textarea, select, [contenteditable]")) return;
       if (awayRef.current) {
         // stepped aside for the board: Esc brings the Studio back (unless a menu or dialog on the board is open)
@@ -1580,7 +1601,11 @@ export function Studio({
         if (!picked) toast("Click a shot or sound in the library first, then Q W E or D");
         else e.place(picked, ({ q: "attach", w: "insert", e: "append", d: "replace" } as const)[k as "q" | "w" | "e" | "d"]);
       } else if (k === "i" || k === "o") e.mark(k === "i" ? "in" : "out");
-      else if (k === "t") e.addText();
+      else if (k === "t") {
+        ev.preventDefault();
+        e.addText();
+        typeWords();
+      }
       else if ((k === "arrowup" || k === "arrowdown") && e.sel.size === 1) used = e.flipAlt([...e.sel][0], k === "arrowup" ? -1 : 1);
       else if (k === "l" && ev.shiftKey) (e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), setRev((r) => r + 1);
       else if (k === "n") (e.snap = !e.snap), setRev((r) => r + 1), toast(e.snap ? "Snapping on" : "Snapping off");
@@ -1761,6 +1786,16 @@ export function Studio({
 
   // spring-loaded tabs: hold a dragged piece over a tab to switch to it
   const spring = useRef(0);
+  /** A new text card: the cursor goes into its words, all selected, so typing replaces them. */
+  const typeWords = () => {
+    let n = 0;
+    const go = () => {
+      const el = document.querySelector<HTMLTextAreaElement>(".studio .st-textin");
+      if (el) return el.focus(), el.select();
+      if (++n < 20) requestAnimationFrame(go);
+    };
+    requestAnimationFrame(go);
+  };
   const goBoard = (auto = false) => {
     eng.current?.pause();
     awayAuto.current = auto;
@@ -1900,14 +1935,18 @@ export function Studio({
     if (!e) return;
     e.pause();
     setBusy("Exporting the film");
+    setExporting(0);
+    const ab = (stopExport.current = new AbortController());
     try {
-      const j = await exportCut(board, `${tab.name} edit`, { ...e.edit, length: e.length, main: e.main }, (f) => setBusy(`Exporting the film · ${Math.round(f * 100)}%`));
+      const j = await exportCut(board, `${tab.name} edit`, { ...e.edit, length: e.length, main: e.main }, (f) => (setExporting(f), setBusy(`Exporting the film · ${Math.round(f * 100)}%`)), ab.signal);
       onBoard({ kind: "clip", film: j.src, name: `${tab.name} edit`, in: 0, dur: e.length, src: j.src });
-      toast("Exported: the film is on the board");
+      toast("Exported, and on the board", { label: "Show in Finder", run: () => void fetch(`/api/reveal?path=${encodeURIComponent(j.src)}`, { method: "POST" }) });
     } catch (err) {
-      toast(String((err as Error).message ?? err));
+      toast(ab.signal.aborted ? "Export stopped" : String((err as Error).message ?? err));
     } finally {
       setBusy("");
+      setExporting(null);
+      stopExport.current = null;
     }
   };
 
@@ -1962,7 +2001,7 @@ export function Studio({
     const re = () => setRev((r) => r + 1);
     const sel = [...e.sel].map(e.clip).filter((c): c is Clip => !!c);
     const out: Cmd[] = [
-      { label: "Add text at the playhead", key: "T", run: () => e.addText() },
+      { label: "Add text at the playhead", key: "T", run: () => (e.addText(), typeWords()) },
       { label: "Captions from the words", run: () => e.captions(linesOfCut()) },
     ];
     const pic = sel.filter((c) => c.kind !== "audio");
@@ -2126,7 +2165,7 @@ export function Studio({
   // the open film first, then the other open tabs, then the rest of the board
   const rank = (v: StudioVideo) => (v.film === tab.film ? 0 : tabs.some((t) => t.film === v.film) ? 1 : 2);
   const order = useRef<string[]>([]);
-  let shown = videos.filter((v) => (!q || v.name.toLowerCase().includes(q.toLowerCase())) && (scope === "board" || tabs.some((t) => t.film === v.film)) && (show === "all" || !!breakdown(v.film).manifest));
+  let shown = videos.filter((v) => (!q.trim() || hasWords(v.name, q) || Object.values(v.facts ?? {}).some((f) => hasWords(f, q))) && (scope === "board" || tabs.some((t) => t.film === v.film)) && (show === "all" || !!breakdown(v.film).manifest));
   if (dragging && order.current.length) {
     // never reshuffle the list under the cursor while a piece is in the air
     const at = new Map(order.current.map((id, i) => [id, i]));
@@ -2207,9 +2246,15 @@ export function Studio({
           <button className="st-ib st-modebtn" onClick={() => onMode(mode === "full" ? "pop" : "full")} title={mode === "full" ? "As a window over the board" : "Full size"} aria-label="Switch window size">
             <I n={mode === "full" ? "pop" : "full"} />
           </button>
-          <button className="st-pill" onClick={() => void exportFilm()} disabled={!!busy}>
-            <I n="down" /> Export
-          </button>
+          {exporting != null ? (
+            <button className="st-pill" onClick={() => stopExport.current?.abort()} title="Stop the export">
+              Stop · {Math.round(exporting * 100)}%
+            </button>
+          ) : (
+            <button className="st-pill" onClick={() => void exportFilm()} disabled={!!busy}>
+              <I n="down" /> Export
+            </button>
+          )}
         </header>
 
         <aside className="st-lib">
@@ -2283,6 +2328,7 @@ export function Studio({
                 </div>
               </div>
             ) : null}
+            {show !== "cuts" && q.trim() && !shown.length ? <p className="st-hint">Nothing for “{q.trim()}”. Search finds film names and what a shot shows (its notes on the board).</p> : null}
             {show !== "cuts" && shown.map((v) => (
               <FilmEntry
                 key={v.id}
@@ -2290,6 +2336,7 @@ export function Studio({
                 current={v.film === tab.film}
                 open={expanded.has(v.film)}
                 show={show}
+                q={q}
                 sig={bsig(v.film)}
                 onToggle={() => setExpanded((s) => (s.has(v.film) ? new Set([...s].filter((x) => x !== v.film)) : new Set([...s, v.film])))}
                 onAdd={addAtHead}
@@ -2369,11 +2416,11 @@ export function Studio({
                 [
                   ["select", "cursor", "Select  V"],
                   ["blade", "blade", "Blade: click a clip to cut it  B"],
-                  ["range", "range", "Range: drag over the timeline to mark a part  R (I and O at the playhead)"],
+                  ["range", "range", "Range: drag over the timeline to mark a part, or I and O at the playhead  R"],
                   ["hand", "hand", "Hand: drag to move around  H"],
                 ] as [Tool, string, string][]
               ).map(([t, icon, title]) => (
-                <button key={t} className={`st-ib${e?.tool === t ? " on" : ""}`} onClick={() => e && ((e.tool = t), setRev((r) => r + 1))} title={`${title}. Hold the key to use it for a moment`} aria-label={title}>
+                <button key={t} className={`st-ib${e?.tool === t ? " on" : ""}`} onClick={() => e && ((e.tool = t), setRev((r) => r + 1))} title={(([l, k]) => `${l} (hold the key to use it for a moment)  ${k}`)(title.split(/ {2}/))} aria-label={title.split(/ {2}/)[0]}>
                   <I n={icon} />
                 </button>
               ))}
@@ -2431,7 +2478,12 @@ export function Studio({
             <canvas ref={canvas} tabIndex={0} aria-label="Timeline" />
           </div>
         </div>
-        {toastMsg ? <div className="st-toast">{toastMsg}</div> : null}
+        {toastMsg ? (
+          <div className={`st-toast${toastAct ? " act" : ""}`}>
+            {toastMsg}
+            {toastAct ? <button onClick={() => (toastAct.run(), setToast(""), setToastAct(null))}>{toastAct.label}</button> : null}
+          </div>
+        ) : null}
         {palette && e ? <Palette head={paletteHead()} cmds={commands()} onAsk={onAsk ? askClaude : undefined} onClose={() => setPalette(false)} /> : null}
         {keys ? (
           <div className="st-keys" onClick={() => setKeys(false)}>

@@ -14,6 +14,11 @@ import {
   topLevel,
   withChildren,
   withSections,
+  flowFilms,
+  hiddenOnBoard,
+  filmOfSection,
+  framesInOrder,
+  orderFrames,
   type AlignMode,
 } from "./geometry";
 import { Icon } from "./icons";
@@ -28,6 +33,7 @@ import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, us
 import type { Person } from "./live";
 import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type View, type Wire } from "./types";
 import { onFileChange } from "./live";
+import { boardFollowsCut, cutFollowsBoard, readCut } from "./filmSync";
 import { AssetsContext, type Asset } from "./Mentions";
 import { Sidebar } from "./Sidebar";
 import { exportFiles, Strip } from "./Strip";
@@ -417,6 +423,12 @@ function Canvas({
   const pickTake = useRef((_id: string) => {});
   const fillFacts = useRef(async (_id: string, _fresh?: boolean) => {});
   const queueFactsRef = useRef(async (_ids: string[]) => {});
+  /** Film sections the board just changed: their cuts follow (set below, once the board's helpers exist). */
+  const cutsFollowRef = useRef((_ids: string[], _out: Node[]) => {});
+  const followCutsRef = useRef((_before: Node[]) => {});
+  const followCuts = (before: Node[]) => setTimeout(() => followCutsRef.current(before), 30);
+  /** Shot cards no longer in their film's cut: they wait at the end of the section, dimmed. */
+  const [outOfCut, setOutOfCut] = useState<Set<string>>(new Set());
   const breakDownRef = useRef(async (_link: string, _at?: { x: number; y: number }, _page?: string) => {});
   const toggleChat = useRef(() => {});
   const askRef = useRef(async (_text: string, _about?: Node, _evenLocked?: boolean) => {});
@@ -491,13 +503,18 @@ function Canvas({
   const pageId = current.id;
   const locked = !!current.locked;
   // a film's sound is data for Claude and the shot facts, and a timeline in the Studio: the board shows pictures only
-  const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId && n.type !== "sound"), [nodes, pages, pageId]);
+  const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId && !hiddenOnBoard(n, nodes)), [nodes, pages, pageId]);
   /** The film a node stands for in the Studio: a video, or a breakdown shot (its section's whole film). */
   const studioVideoOf = (n: Node | undefined): StudioVideo | null => {
     if (!n) return null;
     const isFilm = (p?: string) => !!p && !p.startsWith("/") && /\.(mp4|mov|m4v|webm)$/i.test(p);
     const label = (x: Node) => x.name || (x.in ? nodes.find((k) => k.id === x.in)?.title : "") || x.caption?.split("\n")[0]?.slice(0, 48) || x.src!.split("/").pop()!.replace(/\.[^.]+$/, "");
     if (n.type === "video" && isFilm(n.src)) return { id: n.id, film: n.src!, name: label(n) };
+    // a film's section: its timeline
+    if (n.type === "section") {
+      const whole = filmOfSection(n, nodes);
+      return whole && isFilm(whole.src) ? { id: whole.id, film: whole.src!, name: n.title || label(whole) } : null;
+    }
     if ((n.type === "image" && n.shot && n.in) || (n.type === "sound" && n.in)) {
       const whole = nodes.find((k) => k.in === n.in && k.type === "video" && k.whole && isFilm(k.src));
       const at = Number(n.shot?.start);
@@ -546,7 +563,13 @@ function Canvas({
       const v = studioVideoOf(n);
       if (v && !seen.has(v.film)) {
         seen.add(v.film);
-        out.push(v);
+        // the shot cards' notes, so the Studio's search finds "brick wall" or "night"
+        const facts: Record<number, string> = {};
+        for (const s of nodes) {
+          const k = s.type === "image" && s.shot && s.in === n.in ? /-shot-(\d+)$/.exec(s.id) : null;
+          if (k) facts[Number(k[1])] = [s.title, ...Object.values(s.shot as Record<string, unknown>).filter((x) => typeof x === "string")].filter(Boolean).join(" · ");
+        }
+        out.push(Object.keys(facts).length ? { ...v, facts } : v);
       }
     }
     return out;
@@ -603,6 +626,9 @@ function Canvas({
         setNodes(d.nodes);
         setWires(d.wires ?? []);
         setLoaded(true);
+        // film sections in auto layout: a board laid out before it (with the big player) closes up once, undoable
+        const placed = withSections(d.nodes);
+        if (flowFilms(placed) !== placed && !guest) void commit((st) => ({ ...st }));
         const focus = localStorage.getItem(`focus:${board}`);
         if (focus) {
           localStorage.removeItem(`focus:${board}`);
@@ -649,7 +675,7 @@ function Canvas({
             const before: State = { nodes: file.nodes, wires: file.wires ?? [], pages: file.pages, name: file.name, length: file.length, beats: file.beats };
             const next = change(before);
             const have = new Set(next.nodes.map((n) => n.id));
-            const after: State = { ...next, nodes: withSections(next.nodes), wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)) };
+            const after: State = { ...next, nodes: withSections(flowFilms(withSections(next.nodes))), wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)) };
             const step = diff(before, after);
             if (empty(step)) return;
             file.nodes = after.nodes;
@@ -1008,7 +1034,8 @@ function Canvas({
         dy += snapped.dy;
         setGuides(snapped.guides);
       }
-      setNodes((list) => apply(list));
+      // a film section being resized: its shots reflow as you drag
+      setNodes((list) => (mode === "resize" && node.type === "section" ? flowFilms(apply(list), new Set([node.id])) : apply(list)));
     };
     // While resizing, the cursor stays the handle's cursor even off the handle.
     const cursors: Record<string, string> = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize" };
@@ -1045,7 +1072,36 @@ function Canvas({
       }
       if (!moved) return;
       const finalClones = apply(clones);
-      void commit((s) => ({ ...s, nodes: clones.length ? [...s.nodes, ...finalClones] : apply(s.nodes) }));
+      // a film section resized: its shots reflow before the save decides what is inside what
+      const flowNow = (list: Node[]) => (mode === "resize" && node.type === "section" ? flowFilms(list, new Set([node.id])) : list);
+      // shot cards moved within, into or out of a film's section: that film's cut follows (taking one out asks first)
+      const films = new Set<string>();
+      const out: Node[] = [];
+      if (mode === "move") {
+        // the whole board (the hidden film players say which sections are films)
+        const every = live.current.every;
+        const after = withSections(clones.length ? [...every, ...finalClones] : apply(every));
+        const filmSec = (sid?: string) => (sid && filmOfSection(after.find((n) => n.id === sid) ?? ({} as Node), after) ? sid : undefined);
+        for (const id of moving) {
+          const b = all.find((n) => n.id === id),
+            a = after.find((n) => n.id === id);
+          if (!b || !a || b.type !== "image" || !b.shot || (b.in && moving.has(b.in))) continue;
+          const was = clones.length ? undefined : filmSec(b.in),
+            now = filmSec(a.in);
+          if (was) films.add(was);
+          if (now) films.add(now);
+          if (was && was !== now) out.push(b);
+        }
+        if (out.length) {
+          const from = all.find((n) => n.id === out[0].in);
+          const what = out.length === 1 ? (out[0].caption?.split(" ·")[0] ?? "this shot") : `these ${out.length} shots`;
+          if (!window.confirm(`Take ${what} out of "${from?.title ?? "the film"}"?\n\nIt leaves the film's timeline too.`)) {
+            setNodes((list) => list.map((n) => (origin.has(n.id) && moving.has(n.id) ? { ...n, ...origin.get(n.id)! } : n)));
+            return;
+          }
+        }
+      }
+      void commit((s) => ({ ...s, nodes: clones.length ? [...s.nodes, ...finalClones] : flowNow(apply(s.nodes)) })).then(() => films.size && cutsFollowRef.current([...films], out));
     };
     void lead;
     window.addEventListener("pointermove", move);
@@ -1152,14 +1208,19 @@ function Canvas({
         setSelected(new Set());
         // A section goes with everything in it, like a frame in Figma.
         const gone = withChildren(ids, all);
-        void commit((s) => ({ nodes: s.nodes.filter((n) => !gone.has(n.id)), wires: s.wires.filter((w) => !wireIds.has(w.id)) }));
+        // shots deleted from a film (not the whole film): they leave its timeline too, so ask first
+        const every = live.current.every;
+        const fromFilm = every.filter((n) => gone.has(n.id) && n.type === "image" && n.shot && n.in && !gone.has(n.in) && filmOfSection(every.find((s) => s.id === n.in) ?? ({} as Node), every));
+        if (fromFilm.length && !window.confirm(`Delete ${fromFilm.length === 1 ? (fromFilm[0].caption?.split(" ·")[0] ?? "this shot") : `${fromFilm.length} shots`}?\n\nIt leaves the film's timeline too.`)) return;
+        void commit((s) => ({ nodes: s.nodes.filter((n) => !gone.has(n.id)), wires: s.wires.filter((w) => !wireIds.has(w.id)) })).then(() => followCuts(every));
       } else if (mod && letter === "z") {
         done();
         flushNudge();
         const from = e.shiftKey ? redo : undo;
         const step = from.current.pop();
         // Each step is reversed by restoring its "before" side; that reversal is itself recorded on the other stack.
-        if (step) void commit(applyStep(step, 1), e.shiftKey ? "redo" : "undo");
+        const every = live.current.every;
+        if (step) void commit(applyStep(step, 1), e.shiftKey ? "redo" : "undo").then(() => followCuts(every));
       } else if (mod && letter === "a") {
         done();
         setSelected(new Set(all.filter((n) => !n.in).map((n) => n.id)));
@@ -2701,20 +2762,38 @@ function Canvas({
   const lastCosmos = useRef("");
   /** This browse's own section (empty until its first shots land). */
   const browseInto = useRef("");
-  const moreLike = (n: Node) => {
+  /** Where a Cosmos search for shots like n starts: its Cosmos id, else what it shows in words (its notes). */
+  const seedOf = (n: Node): CosmosSeed => {
     const id = n.url?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
     const f = n.shot ?? {};
-    const words = [f.camera, f.light, typeof f.text === "string" ? f.text : "", n.shot ? "" : n.caption?.split("\n")[0], n.shot ? "" : n.title]
-      .filter((x): x is string => typeof x === "string" && !!x.trim() && !/^(none|no|n\/a|-)$/i.test(x.trim()))
-      .join(" ")
-      .replace(/[.,;:]+/g, " ")
-      .split(/\s+/)
-      .slice(0, 14)
-      .join(" ");
+    const pick = (xs: unknown[]) =>
+      xs
+        .filter((x): x is string => typeof x === "string" && !!x.trim() && !/^(none|no|n\/a|-)$/i.test(x.trim()) && !/^shot \d+/i.test(x.trim()))
+        .join(" ")
+        .replace(/[.,;:"“”]+/g, " ")
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 14)
+        .join(" ");
+    let words = pick([f.camera, f.light, f.text, n.shot ? "" : n.caption?.split("\n")[0], n.shot ? "" : n.title]);
+    // no notes yet: what the shot is about (what it does, its words), then its film's name
+    if (!words && n.shot) words = pick([f.role, f.beat, f.needs]) || pick([nodes.find((s) => s.id === n.in)?.title?.replace(/\|.*$/, "")]);
     const label = n.name || n.title || n.caption?.split("\n")[0]?.slice(0, 40) || (n.shot ? "this shot" : "this picture");
-    browseInto.current = "";
-    setCosmos({ seed: { id, q: words, kind: n.type === "video" || n.shot ? "video" : "all", label }, from: n });
+    return { id, q: words, kind: n.type === "video" || n.shot ? "video" : "all", label };
   };
+  const moreLike = (n: Node) => {
+    browseInto.current = "";
+    setCosmos({ seed: seedOf(n), from: n });
+  };
+  // a shot with no notes yet: Claude looks at it and writes them, so the search knows what to look for
+  const askedFacts = useRef(new Set<string>());
+  const needFacts = (n: Node) => {
+    const f = n.shot ?? {};
+    if (!n.shot || !n.in || f.camera || f.light || askedFacts.current.has(n.in) || !setup?.agent.ready || locked) return;
+    askedFacts.current.add(n.in);
+    void queueFactsRef.current([n.in]);
+  };
+  const inlineInto = useRef(new Map<string, string>());
   const findSimilar = (n: Node) => {
     const onCosmos = n.url?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
     void ask(
@@ -3058,6 +3137,78 @@ function Canvas({
     }
   };
   queueFactsRef.current = queueFacts;
+
+  /* ----- A film's section and its cut are one film ----- */
+
+  /** After an undo or a delete: the film sections whose shots changed, and their cuts follow. */
+  followCutsRef.current = (before: Node[]) => {
+    const after = live.current.every;
+    const b = new Map(before.map((n) => [n.id, n]));
+    const a = new Map(after.map((n) => [n.id, n]));
+    const film = (list: Map<string, Node>, all: Node[], id?: string) => (id && list.get(id) && filmOfSection(list.get(id)!, all) ? id : undefined);
+    const films = new Set<string>();
+    const out: Node[] = [];
+    for (const id of new Set([...b.keys(), ...a.keys()])) {
+      const x = b.get(id),
+        y = a.get(id);
+      const n = x ?? y!;
+      if (n.type !== "image" || !n.shot || (x && y && x.in === y.in && x.x === y.x && x.y === y.y)) continue;
+      const was = film(b, before, x?.in),
+        now = film(a, after, y?.in);
+      if (was) films.add(was);
+      if (now) films.add(now);
+      if (was && was !== now) out.push(x!);
+    }
+    if (films.size) cutsFollowRef.current([...films], out);
+  };
+  const cardsOf = (sec: Node, all: Node[]) => framesInOrder(sec, all).filter((n) => n.type === "image" && n.shot);
+  cutsFollowRef.current = (ids, out) => {
+    if (guest) return;
+    const all = live.current.every;
+    for (const id of new Set(ids)) {
+      const sec = all.find((n) => n.id === id);
+      const whole = sec && filmOfSection(sec, all);
+      if (!sec || !whole?.src) continue;
+      void cutFollowsBoard(board, whole, cardsOf(sec, all), out.filter((n) => n.in === id)).catch(() => {});
+    }
+  };
+  /** A cut changed on disk (the Studio, Claude): its section follows. Our own board changes only update the dimming. */
+  const boardFollow = async (wholeId: string) => {
+    const all = live.current.every;
+    const whole = all.find((n) => n.id === wholeId && n.whole);
+    const sec = whole?.in ? all.find((n) => n.id === whole.in) : undefined;
+    if (!whole?.src || !sec || !filmOfSection(sec, all)) return;
+    const e = await readCut(board, whole.id, whole.src);
+    if (!e) return;
+    const cards = cardsOf(sec, all);
+    const r = boardFollowsCut(all, sec, cards, e as never, uid);
+    if (!r) return;
+    setOutOfCut((was) => {
+      const next = new Set([...was].filter((x) => !cards.some((n) => n.id === x)));
+      for (const x of r.dim) next.add(x);
+      return next;
+    });
+    if (!r.changed || e.history?.at(-1)?.by === "board" || locked) return;
+    const added = r.nodes.filter((n) => !all.some((x) => x.id === n.id));
+    await commit((st) => {
+      const list = [...st.nodes, ...added.filter((n) => !st.nodes.some((x) => x.id === n.id))];
+      return { ...st, nodes: sec.flow === false ? list : orderFrames(list, sec.id, r.order) };
+    });
+  };
+  const boardFollowRef = useRef(boardFollow);
+  boardFollowRef.current = boardFollow;
+  useEffect(() => {
+    if (!loaded || guest) return;
+    // on opening the board: which shots each touched cut has left out
+    void fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)
+      .then((r) => r.json())
+      .then((d: { edits?: { id: string; touched: boolean }[] }) => d.edits?.filter((x) => x.touched && !x.id.includes("~")).forEach((x) => void boardFollowRef.current(x.id)))
+      .catch(() => {});
+    return onFileChange((p) => {
+      const m = p.match(/^studio\/([^/]+)\/([^/~]+)\.json$/);
+      if (m && m[1] === board) void boardFollowRef.current(m[2]);
+    });
+  }, [board, loaded]); // eslint-disable-line
   pickTake.current = (id: string) => {
     const block = blockOf(id) ?? sectionOfNode(everyId.get(id));
     if (!block || locked) return;
@@ -3283,7 +3434,14 @@ function Canvas({
         if ((e.target as Element).closest(".bar button, .zoom-chip button, .sidebar button, .inspector button, .strip button")) e.preventDefault();
       }}
       onDoubleClick={(e) => {
-        const hitId = (e.target as Element).closest("[data-id]")?.getAttribute("data-id");
+        let hitId = (e.target as Element).closest("[data-id]")?.getAttribute("data-id");
+        if (!hitId && (e.target === e.currentTarget || (e.target as Element).classList.contains("world"))) {
+          // a section's empty inside lets clicks through: the smallest film section under the pointer
+          const p = toWorld(e.clientX, e.clientY);
+          hitId = shown
+            .filter((n) => n.type === "section" && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && filmOfSection(n, nodes))
+            .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id;
+        }
         const sv = hitId ? studioVideoOf(nodes.find((n) => n.id === hitId)) : null;
         if (sv && !(e.target as Element).closest("textarea, input, .player")) return void setStudio(sv);
         if (locked) return;
@@ -3331,7 +3489,7 @@ function Canvas({
             selected={selected.has(n.id)}
             handle={one === n.id && editing !== n.id && !locked}
             editing={editing === n.id}
-            dim={!!matches && !matches.has(n.id) && n.type !== "section"}
+            dim={(!!matches && !matches.has(n.id) && n.type !== "section") || outOfCut.has(n.id)}
             flash={flash.has(n.id)}
             picked={picks.has(n.id)}
             inputs={n.type === "generate" ? (cardInfo.get(n.id)?.inputs ?? 0) : 0}
@@ -3389,6 +3547,17 @@ function Canvas({
           onPick={() => nodeSel[0] && pickTake.current(nodeSel[0].id)}
           section={nodeSel.length === 1 && nodeSel[0].type === "section" ? nodeSel[0].id : undefined}
           onArrangeSection={(id) => arrangeOne(id)}
+          flow={nodeSel.length === 1 && nodeSel[0].type === "section" && filmOfSection(nodeSel[0], nodes) ? nodeSel[0].flow !== false : undefined}
+          onFlow={() => {
+            const sec = nodeSel[0];
+            if (!sec) return;
+            const on = sec.flow === false;
+            void commit((st) => {
+              const list = st.nodes.map((n) => (n.id === sec.id ? { ...n, flow: on ? undefined : false } : n));
+              return { ...st, nodes: on ? orderFrames(list, sec.id) : list };
+            });
+            setReceipt(on ? "Auto layout on: the shots line up in the film's order" : "Auto layout off: place the shots where you like");
+          }}
           onAgain={() => madeTarget && void again(madeTarget)}
           onFinder={() => nodeSel[0]?.src && void fetch(`/api/reveal?path=${encodeURIComponent(nodeSel[0].src)}`, { method: "POST" })}
           onDelete={() => {
@@ -3621,6 +3790,20 @@ function Canvas({
               onAgain={(prompt) => one && everyId.get(one)?.made && void again(everyId.get(one)!, prompt)}
               onVersion={(i) => one && showVersion(everyId.get(one)!, i)}
               onMoreLike={moreLike}
+              cosmos={(() => {
+                const n = nodeSel.length === 1 ? nodeSel[0] : undefined;
+                if (!n || !(n.type === "image" || n.type === "video") || !n.src || n.whole || n.status) return undefined;
+                needFacts(n);
+                return {
+                  seed: seedOf(n),
+                  onBring: async (ids: string[]) => {
+                    // picks from this shot's panel land in one section of their own ("From Cosmos: like Shot 7")
+                    const label = seedOf(n).label;
+                    const got = await bringCosmos(ids.map((id) => ({ id })), undefined, `like ${label}`, inlineInto.current.get(n.id));
+                    if (got) inlineInto.current.set(n.id, lastCosmos.current);
+                  },
+                };
+              })()}
               onFinder={() => one && everyId.get(one)?.src && void fetch(`/api/reveal?path=${encodeURIComponent(everyId.get(one)!.src!)}`, { method: "POST" })}
               focusComment={focusComment}
               onPatch={(id, patch) => void patchNodes(new Set([id]), () => patch)}
@@ -4009,6 +4192,8 @@ function SelectionBar({
   onPick,
   section,
   onArrangeSection,
+  flow,
+  onFlow,
   made,
   onAgain,
   onFinder,
@@ -4033,6 +4218,9 @@ function SelectionBar({
   /** One section: Arrange lays it out, a different way each click. */
   section?: string;
   onArrangeSection: (id: string) => void;
+  /** A film's section: auto layout on or off (undefined when it is not a film). */
+  flow?: boolean;
+  onFlow: () => void;
   /** One made picture: more versions, and its file in Finder. */
   made: boolean;
   onAgain: () => void;
@@ -4058,9 +4246,18 @@ function SelectionBar({
     <div className="bar selbar" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
       {section ? (
         !locked ? (
-          <button className="icon" title="Arrange: press again for another layout" onClick={() => onArrangeSection(section)}>
-            {Icon.tidy}
-          </button>
+          <>
+            {flow !== undefined ? (
+              <button className={flow ? "icon on" : "icon"} title={flow ? "Auto layout is on: the shots follow the film's order and the section's width. Click to place them freely" : "Auto layout is off. Click to line the shots up in the film's order"} onClick={onFlow}>
+                {Icon.flow}
+              </button>
+            ) : null}
+            {!flow ? (
+              <button className="icon" title="Arrange: press again for another layout" onClick={() => onArrangeSection(section)}>
+                {Icon.tidy}
+              </button>
+            ) : null}
+          </>
         ) : null
       ) : count === 1 ? (
         <>

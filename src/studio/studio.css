@@ -223,6 +223,8 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 .st-cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 body.st-dragging .st-cv::after { content: ""; position: absolute; inset: 0 0 0 172px; pointer-events: none; box-shadow: inset 0 0 0 2px var(--ink); border-radius: 0 0 var(--r-l, 14px) 0; opacity: .3; }
 
+.st-toast.act { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; }
+.st-toast.act button { border: 0; border-radius: 999px; background: var(--on-ink); color: var(--ink); font: 600 11px/1 Inter, system-ui, sans-serif; text-transform: uppercase; padding: 7px 12px; cursor: pointer; }
 .st-toast { position: absolute; left: 50%; bottom: calc(var(--tl) + 18px); transform: translateX(-50%); background: var(--ink); color: var(--on-ink); padding: 8px 14px; border-radius: 999px; font-size: 12px; pointer-events: none; z-index: 20; white-space: nowrap; animation: st-rise .18s var(--ease, ease) both; }
 .st-keys { position: absolute; inset: 0; background: var(--scrim); display: grid; place-items: center; z-index: 30; }
 .st-card { background: var(--surface); border-radius: var(--r-l, 14px); padding: 20px 22px; min-width: 380px; box-shadow: var(--shadow-2); }
@@ -310,7 +312,8 @@ body.st-dragging .st-cv::after { content: ""; position: absolute; inset: 0 0 0 1
 .st-chip.named b { font: 500 11.5px/1.2 Inter, system-ui, sans-serif; }
 .st-chip.named .mono { font-size: 9px; opacity: 0.55; }
 .st-movekit { padding: 4px 12px 10px; }
-.st-lib-head .st-seg { flex-wrap: wrap; }
+/* eight kinds: two even rows of four, not a ragged wrap */
+.st-lib-head .st-seg { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 14px; }
 
 /* the top edge while a piece is in the air: up here and the board is under the cursor */
 .st-up { display: none; }

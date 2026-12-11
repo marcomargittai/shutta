@@ -968,7 +968,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           const e = await load(id, film);
           if (!e) return reply(404, { error: "No edit for that id yet: send film too, to start from the film's own cut" });
           await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t) });
-          e.history = [...(e.history ?? []), { at: Date.now(), by: by === "you" ? "you" : "claude", label: String(label || ops.map((o) => o.op).join(", ")).slice(0, 140) }].slice(-200);
+          e.history = [...(e.history ?? []), { at: Date.now(), by: by === "you" || by === "board" ? by : "claude", label: String(label || ops.map((o) => o.op).join(", ")).slice(0, 140) }].slice(-200);
           const full = fileOf(id);
           await mkdir(dir, { recursive: true });
           const tmp = `${full}.${process.pid}.${++saves}.tmp`;

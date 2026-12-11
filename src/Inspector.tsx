@@ -6,6 +6,7 @@ import { MODELS, modelOf } from "./make";
 import { useMentionPicker } from "./Mentions";
 import { STUDY_KEYS, studyLines } from "./soundStudy";
 import type { Comment, Node } from "./types";
+import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 
 /** The facts a shot breakdown can hold, in groups. start and seconds show as one line; words and level are measured. */
 const FACTS = ["start", "seconds", "beat", "camera", "light", "cut", "sound", "voice", "text", "needs", "role"];
@@ -40,6 +41,7 @@ export function Inspector({
   onVersion,
   onFinder,
   onMoreLike,
+  cosmos,
   tabs,
   onPatch,
   onComment,
@@ -71,6 +73,8 @@ export function Inspector({
   onFinder: () => void;
   /** More like this, on Cosmos. */
   onMoreLike?: (n: Node) => void;
+  /** A shot or picture: Cosmos shots like it lead the panel. */
+  cosmos?: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown> };
   tabs?: React.ReactNode;
   onPatch: (id: string, patch: Partial<Node>) => void;
   onComment: (id: string, change: (c: Comment[]) => Comment[]) => void;
@@ -173,7 +177,22 @@ export function Inspector({
         <Preview node={n} />
       )}
       {n.type === "image" || n.type === "video" ? (
-        <MediaPanel n={n} isShot={isShot} block={block} locked={locked} everyId={everyId} onPatch={onPatch} onPick={onPick} onSelect={onSelect} onAgain={onAgain} onVersion={onVersion} onFinder={onFinder} onWritePrompt={onWritePrompt} onMake={onMake} />
+        <MediaPanel
+          n={n}
+          isShot={isShot}
+          block={block}
+          locked={locked}
+          everyId={everyId}
+          onPatch={onPatch}
+          onPick={onPick}
+          onSelect={onSelect}
+          onAgain={onAgain}
+          onVersion={onVersion}
+          onFinder={onFinder}
+          onWritePrompt={onWritePrompt}
+          onMake={onMake}
+          more={cosmos ? <CosmosPanel key={`${n.id}:${cosmos.seed.q}:${cosmos.seed.id ?? ""}`} inline seed={cosmos.seed} onBring={cosmos.onBring} onClose={() => {}} /> : null}
+        />
       ) : n.type !== "section" ? (
         <div className="ins-row">
           <button className={n.liked ? "on" : ""} onClick={() => onPatch(n.id, { liked: !n.liked })} title="Star  L">
@@ -294,7 +313,7 @@ export function Inspector({
           {n.error ? <p className="ins-hint">{n.error}</p> : null}
         </>
       ) : null}
-      {(n.type === "image" || n.type === "video") && n.src && onMoreLike ? (
+      {(n.type === "image" || n.type === "video") && n.src && onMoreLike && !cosmos ? (
         <button className="ins-more" onClick={() => onMoreLike(n)}>
           More like this
         </button>
@@ -482,7 +501,9 @@ function MediaPanel({
   onFinder,
   onWritePrompt,
   onMake,
+  more,
 }: {
+  more?: React.ReactNode;
   n: Node;
   isShot: boolean;
   block?: Node;
@@ -498,6 +519,7 @@ function MediaPanel({
   onMake: (prompt: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(() => localStorage.getItem("ins-notes") === "open");
   const versions = n.versions ?? [];
   const at = n.shown ?? 0;
   const prompt = versions[at]?.prompt ?? n.made?.prompt ?? n.prompt ?? "";
@@ -542,7 +564,18 @@ function MediaPanel({
       ) : null}
 
       {isShot ? (
-        <>
+        <details
+          className="ins-notes"
+          open={notesOpen}
+          onToggle={(e) => {
+            const o = (e.currentTarget as HTMLDetailsElement).open;
+            localStorage.setItem("ins-notes", o ? "open" : "");
+            setNotesOpen(o);
+          }}
+        >
+          <summary>
+            Notes <span className="mono">for Claude · {Object.keys(shot).filter((k) => !["start", "seconds", "level"].includes(k) && String(shot[k]).trim() && String(shot[k]) !== "None").length} filled</span>
+          </summary>
           {n.factsBy === "claude" ? (
             <div className="ins-check">
               <span>Claude filled this in</span>
@@ -581,8 +614,9 @@ function MediaPanel({
             </details>
           ) : null}
           <Motion n={n} locked={locked} everyId={everyId} onPatch={onPatch} onCopy={onMake} onSelect={onSelect} />
-        </>
+        </details>
       ) : null}
+      {more}
 
       {!isShot && (n.made || prompt) ? (
         <>

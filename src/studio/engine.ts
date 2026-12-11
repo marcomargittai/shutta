@@ -294,9 +294,13 @@ export class Engine {
   }
   /** Add a text card at the playhead on a picture layer above the main line. */
   addText(value = "Your words") {
-    const t = this.head;
+    // it starts just before the playhead, past its fade-in: you see the words where you pressed T
+    const t = Math.max(0, this.head - 0.15);
     this.change(() => {
-      let tr = this.edit.tracks.find((x) => x.kind === "video" && x.id !== this.main && !this.edit.clips.some((c) => c.track === x.id && c.start < t + 2 && end(c) > t));
+      // words go with words: a free track that holds text (or nothing yet), never one of pictures
+      const free = (id: string) => !this.edit.clips.some((c) => c.track === id && c.start < t + 2 && end(c) > t);
+      const wordsOnly = (id: string) => this.edit.clips.every((c) => c.track !== id || c.kind === "text");
+      let tr = this.edit.tracks.find((x) => x.kind === "video" && x.id !== this.main && wordsOnly(x.id) && this.edit.clips.some((c) => c.track === x.id) && free(x.id)) ?? this.edit.tracks.find((x) => x.kind === "video" && x.id !== this.main && wordsOnly(x.id) && free(x.id));
       if (!tr) {
         tr = { id: `v${Date.now().toString(36)}`, kind: "video", name: "Text", mute: false, solo: false, gain: 1 } as typeof this.edit.tracks[number];
         (this.edit.main ??= this.main), this.edit.tracks.unshift(tr);

@@ -252,3 +252,97 @@ export function arrangeSection(section: Node, all: Node[], layout: number) {
   }
   return { pos, w: Math.max(240, box.right - section.x + PAD), h: Math.max(160, box.bottom - section.y + PAD), mode };
 }
+
+/* ---------- A film's section: its shots in auto layout ---------- */
+
+const FLOW = { pad: 40, top: 40, gx: 24, gy: 64 };
+
+/** The film a section stands for: its whole-film video, when it also holds shots. */
+export function filmOfSection(sec: Node, all: Node[]) {
+  if (sec.type !== "section") return undefined;
+  const kids = all.filter((n) => n.in === sec.id);
+  const whole = kids.find((n) => n.type === "video" && n.whole && n.src);
+  return whole && kids.some((n) => n.type === "image" && n.shot) ? whole : undefined;
+}
+
+/** Not drawn on the board: a film section's whole-film player and every sound line (their data stays). */
+export const hiddenOnBoard = (n: Node, all: Node[]) =>
+  n.type === "sound" || (n.type === "video" && !!n.whole && !!n.in && !!all.find((s) => s.id === n.in && filmOfSection(s, all)));
+
+/** The frames of a film section in order: rows from top to bottom (by centre), then left to right. */
+export function framesInOrder(sec: Node, all: Node[]) {
+  const frames = all.filter((n) => n.in === sec.id && (n.type === "image" || (n.type === "video" && !n.whole)));
+  if (!frames.length) return frames;
+  const hs = frames.map((n) => n.h).sort((a, b) => a - b);
+  const pitch = hs[hs.length >> 1] + FLOW.gy;
+  const top = Math.min(...frames.map((n) => n.y + n.h / 2));
+  return frames.sort((a, b) => Math.round((a.y + a.h / 2 - top) / pitch) - Math.round((b.y + b.h / 2 - top) / pitch) || a.x + a.w / 2 - (b.x + b.w / 2));
+}
+
+/**
+ * Auto layout for every film section that has it on: notes and links in a row on top, then the shots in a wrap grid
+ * (each at its own size, in order), the section as tall as that. The width is yours; the hidden player sits in a corner.
+ * `only` limits it to some sections (a live resize).
+ */
+export function flowFilms(all: Node[], only?: Set<string>): Node[] {
+  const moved = new Map<string, Partial<Node>>();
+  for (const sec of all) {
+    if (sec.type !== "section" || sec.flow === false || (only && !only.has(sec.id))) continue;
+    const whole = filmOfSection(sec, all);
+    if (!whole) continue;
+    const kids = all.filter((n) => n.in === sec.id);
+    const frames = framesInOrder(sec, all);
+    const head = kids.filter((n) => !frames.includes(n) && !hiddenOnBoard(n, all)).sort((a, b) => a.y - b.y || a.x - b.x);
+    const widest = Math.max(240, ...frames.map((n) => n.w), ...head.map((n) => n.w));
+    const w = Math.max(sec.w, widest + 2 * FLOW.pad);
+    const left = sec.x + FLOW.pad,
+      right = sec.x + w - FLOW.pad;
+    let y = sec.y + FLOW.top;
+    const place = (list: Node[], gy: number) => {
+      let x = left,
+        rowH = 0;
+      for (const n of list) {
+        if (x > left && x + n.w > right) (y += rowH + gy), (x = left), (rowH = 0);
+        if (n.x !== x || n.y !== y) moved.set(n.id, { ...moved.get(n.id), x, y });
+        // a section inside moves with everything in it
+        if (n.type === "section") for (const k of withChildren(new Set([n.id]), all)) if (k !== n.id) {
+          const c = all.find((q) => q.id === k)!;
+          moved.set(k, { x: c.x + x - n.x, y: c.y + y - n.y });
+        }
+        x += n.w + FLOW.gx;
+        rowH = Math.max(rowH, n.h);
+      }
+      if (list.length) y += rowH + gy;
+    };
+    place(head, FLOW.gx);
+    place(frames, FLOW.gy);
+    // the hidden player and sound lines: small, in the top corner, so they always stay inside
+    for (const n of kids)
+      if (hiddenOnBoard(n, all)) {
+        const hw = n.type === "video" ? { w: 16, h: Math.max(1, Math.round((16 * n.h) / Math.max(1, n.w))) } : { w: 1, h: 1 };
+        if (n.x !== left || n.y !== sec.y + FLOW.top || n.w !== hw.w || n.h !== hw.h) moved.set(n.id, { x: left, y: sec.y + FLOW.top, ...hw });
+      }
+    const h = Math.max(160, y - FLOW.gy + FLOW.gy / 2 + FLOW.pad - sec.y - 20);
+    if (h !== sec.h || w !== sec.w) moved.set(sec.id, { w, h });
+  }
+  return moved.size ? all.map((n) => (moved.has(n.id) ? { ...n, ...moved.get(n.id) } : n)) : all;
+}
+
+/**
+ * Put a film section's frames in this order (ids first, in that order; the rest after, as they are), then lay it out.
+ * With no ids: the film's own order (its shots by where they start in it).
+ */
+export function orderFrames(all: Node[], secId: string, ids?: string[]): Node[] {
+  const sec = all.find((n) => n.id === secId);
+  if (!sec) return all;
+  const frames = framesInOrder(sec, all);
+  const rank = (n: Node) => {
+    const i = ids ? ids.indexOf(n.id) : -1;
+    return ids ? (i < 0 ? 1e9 + frames.indexOf(n) : i) : Number.isFinite(Number(n.shot?.start)) && /-shot-\d+$/.test(n.id) ? Number(n.shot!.start) : 1e9 + frames.indexOf(n);
+  };
+  const sorted = [...frames].sort((a, b) => rank(a) - rank(b));
+  // one long row in that order: the layout wraps it
+  const y = sec.y + 40;
+  const pos = new Map(sorted.map((n, i) => [n.id, { x: sec.x + 40 + i * 100000, y }]));
+  return flowFilms(all.map((n) => (pos.has(n.id) ? { ...n, ...pos.get(n.id)! } : n)), new Set([secId]));
+}

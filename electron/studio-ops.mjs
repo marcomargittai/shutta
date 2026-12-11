@@ -592,6 +592,23 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         if (o.gainDb != null) t.gain = 10 ** (num(o.gainDb, "gainDb") / 20);
         break;
       }
+      case "order": {
+        // the main line in this order (from the board: shots dragged into a new order); the rest keep theirs, after
+        need(Array.isArray(o.ids) && o.ids.length, "order needs ids");
+        const m = mainOf(edit);
+        const ms = edit.clips.filter((c) => c.track === m).sort((a, b) => a.start - b.start);
+        const rank = (c) => (o.ids.indexOf(c.id) < 0 ? 1e9 + ms.indexOf(c) : o.ids.indexOf(c.id));
+        const want = [...ms].sort((a, b) => rank(a) - rank(b));
+        const was = new Map(ms.map((c) => [c.id, c.start]));
+        let t = 0;
+        for (const c of want) {
+          const d = t - was.get(c.id);
+          c.start = t;
+          for (const k of edit.clips) if (k.attach === c.id && k.track !== m) k.start = Math.max(0, k.start + d);
+          t += c.dur;
+        }
+        break;
+      }
       case "name": {
         // the cut's own name (a new film: "Morning run, v1")
         need(typeof o.name === "string" && o.name.trim(), "name");
@@ -611,7 +628,7 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         break;
       }
       default:
-        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear`);
+        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear, order`);
     }
   }
   // a cut started empty (a new film) keeps only the sound lanes its shots brought

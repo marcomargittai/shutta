@@ -321,7 +321,7 @@ div.sb-board { padding: 2px 4px 2px 10px; }
 .tip {
   position: fixed; z-index: 50; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
   background: var(--ink); color: var(--on-ink); font-size: 11px; line-height: 1; padding: 6px 8px; border-radius: 6px;
-  box-shadow: var(--shadow-1); display: flex; gap: 8px; animation: menu-in 0.1s ease-out;
+  box-shadow: var(--shadow-1); display: flex; gap: 8px; animation: menu-in 0.1s ease-out; max-width: calc(100vw - 16px);
 }
 .tip.below { transform: translate(-50%, 0); }
 .tip kbd { font: inherit; color: color-mix(in srgb, var(--on-ink) 60%, var(--ink)); }
@@ -1129,3 +1129,21 @@ button.primary.wide { padding: 9px 16px; }
 .cz-bring:disabled { opacity: .35; cursor: default; }
 @media (max-width: 520px) { .cz { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; height: 78vh; } }
 .ins-more { align-self: flex-start; height: 34px; padding: 0 16px; margin: 4px 0; border-radius: 999px; border: 0; background: var(--ink); color: var(--on-ink); font: 600 11px/1 var(--font-sans); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; }
+
+/* More like this, inside the details panel: it leads, and scrolls with the panel */
+.cz.inline { position: static; inset: auto; width: auto; height: auto; max-height: none; margin: 6px -14px 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; animation: none; z-index: auto; }
+.cz.inline .cz-head { padding: 6px 14px 4px; }
+.cz.inline .cz-search { padding: 0 14px 8px; border-bottom: 0; }
+.cz.inline .cz-grid { overflow: visible; padding: 0 14px; }
+.cz.inline .cz-foot { position: sticky; bottom: -14px; background: var(--surface); padding: 10px 14px; }
+.cz-foot.quiet { display: none; }
+/* a shot's notes: there for Claude (and for you when you want them), folded away */
+.ins-notes { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
+.ins-notes > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; padding: 8px 0; font-weight: 500; list-style: none; }
+.ins-notes > summary::-webkit-details-marker { display: none; }
+.ins-notes > summary .mono { color: var(--faint); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.ins-notes > summary::after { content: "+"; margin-left: auto; color: var(--faint); }
+.ins-notes[open] > summary::after { content: "−"; }
+.cz-more { display: block; margin: 10px auto 4px; border: 0; background: var(--surface-2); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: 600 11px/1 var(--font-sans, Inter, system-ui, sans-serif); text-transform: uppercase; cursor: pointer; }
+.ins-notes + .cz.inline { margin-top: 0; }
+.ins-notes { margin-top: 6px; border-bottom: 1px solid var(--line); }
