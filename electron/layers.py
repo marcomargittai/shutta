@@ -62,11 +62,65 @@ rest = sum(sources[i] for i, n in enumerate(names) if n != "vocals").numpy()
 save(voice, model.samplerate, os.path.join(out, "voice.m4a"))
 save(rest, model.samplerate, os.path.join(out, "rest.m4a"))
 
+# The four stems, kept for sound-study.py (mono, 22.05 kHz), so the film is split only once.
+try:
+    import wave
+
+    os.makedirs(os.path.join(out, "stems"), exist_ok=True)
+    for i, name in enumerate(names):
+        mono = sources[i].numpy().mean(axis=0)
+        n = int(len(mono) * 22050 / model.samplerate)
+        pcm = np.interp(np.arange(n) * model.samplerate / 22050, np.arange(len(mono)), mono)
+        w = wave.open(os.path.join(out, "stems", name + ".wav"), "wb")
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(22050)
+        w.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+        w.close()
+except Exception as err:  # the study splits the film itself when these are missing
+    print(f"layers: stems not kept: {err}", file=sys.stderr)
+
+
+def no_names(why):
+    """Without the tagger (its label list or its model missing), the layers still come back, with nothing named."""
+    print(f"layers: {why}, so no sound is named", file=sys.stderr)
+    print(
+        json.dumps(
+            {
+                "voice": {"src": os.path.join(out, "voice.m4a"), "env": envelope(voice, model.samplerate)},
+                "rest": {"src": os.path.join(out, "rest.m4a"), "env": envelope(rest, model.samplerate)},
+                "music": [],
+                "effects": [],
+            }
+        )
+    )
+    sys.exit(0)
+
+
 # 2. Name the sounds in the rest.
+# panns_inference reads its label list from ~/panns_data/class_labels_indices.csv the moment it is imported, and runs
+# wget to download it when it is missing (there is no wget on this Mac). Copy it from a copy that is here instead.
+home_csv = os.path.join(os.path.expanduser("~"), "panns_data", "class_labels_indices.csv")
+if not (os.path.isfile(home_csv) and os.path.getsize(home_csv) > 1000):
+    candidates = [
+        # <userData>/audio-env/bin/python -> <userData>/audio-models (the app's own copy)
+        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(sys.executable))), "audio-models", "panns_data", "class_labels_indices.csv"),
+        os.path.join(os.environ.get("FILM_BOARD_USER_HOME", os.path.expanduser("~")), "Library", "Application Support", "Film Board", "audio-models", "panns_data", "class_labels_indices.csv"),
+    ]
+    found = next((c for c in candidates if os.path.isfile(c) and os.path.getsize(c) > 1000), None)
+    if not found:
+        no_names("the sound tagger's label list is missing")
+    import shutil
+
+    os.makedirs(os.path.dirname(home_csv), exist_ok=True)
+    shutil.copyfile(found, home_csv)
+CHECKPOINT = os.path.join(os.path.expanduser("~"), "panns_data", "Cnn14_DecisionLevelMax.pth")
+if not (os.path.isfile(CHECKPOINT) and os.path.getsize(CHECKPOINT) > 3e8):
+    no_names("the sound tagger's model is missing")  # panns would try to download it
 from panns_inference import SoundEventDetection
 from panns_inference import labels as LABELS
 
-sed = SoundEventDetection(checkpoint_path=os.path.join(os.path.expanduser("~"), "panns_data", "Cnn14_DecisionLevelMax.pth"), device="cpu")
+sed = SoundEventDetection(checkpoint_path=CHECKPOINT, device="cpu")
 mono32 = load(os.path.join(out, "rest.m4a"), 32000).mean(axis=0)
 frames = sed.inference(mono32[None, :])[0]  # (frames, 527), 100 per second
 fps = 100.0

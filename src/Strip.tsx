@@ -13,7 +13,8 @@ const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStar
 const PX = 70; // pixels per second in the strip
 
 /** One grey per beat, dark to light in the project's order, so the strip shows the film's shape at a glance. */
-const shade = (i: number, n: number) => (i < 0 ? "#333" : `hsl(0 0% ${Math.round(28 + (n > 1 ? (i / (n - 1)) * 56 : 40))}%)`);
+/** Beats as ink tones, from strong (first) to faint (last); they follow the light or dark theme. */
+const shade = (i: number, n: number) => (i < 0 ? "var(--line-strong)" : `color-mix(in srgb, var(--ink) ${Math.round(85 - (n > 1 ? (i / (n - 1)) * 60 : 30))}%, var(--surface))`);
 
 export function Strip({
   blocks,

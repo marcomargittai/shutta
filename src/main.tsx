@@ -1,5 +1,9 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { applyTheme } from "./theme";
+
+// Light or dark before anything draws, so the wrong theme never flashes.
+applyTheme();
 
 // Every request from the window to its own server says so (the server refuses changes without it).
 const plain = window.fetch.bind(window);

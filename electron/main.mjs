@@ -20,6 +20,9 @@ const dev = !app.isPackaged;
 // app's hidden folder in Library keeps the old name, Film Board: its sound tools only work where they were installed.
 const folder = "Film Board";
 app.setPath("userData", path.join(app.getPath("appData"), folder));
+// FILM_BOARD_PROFILE=<name> runs this copy with its own hidden folder (and its own single-instance lock), so a dev
+// build can run next to the installed app. The sound tools stay shared (see setAudioEnv below).
+if (process.env.FILM_BOARD_PROFILE) app.setPath("userData", path.join(app.getPath("appData"), process.env.FILM_BOARD_PROFILE));
 const data = process.env.FILM_BOARD_DATA || path.join(app.getPath("documents"), "Shutta");
 const oldData = path.join(app.getPath("documents"), "Film Board");
 

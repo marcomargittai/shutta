@@ -1,4 +1,5 @@
 import catalog from "./models.json";
+import { studyLines } from "./soundStudy";
 import type { Node, Wire } from "./types";
 
 /**
@@ -84,6 +85,58 @@ export function refsOf(card: Node, wires: Wire[], byId: Map<string, Node>, named
   return { refs, used };
 }
 
+/**
+ * The project's look: the section marked `look`, its pictures (liked first, skipped ones left out) and its notes.
+ * Pictures in sections inside it count too.
+ */
+export function lookOf(nodes: Node[]) {
+  const section = nodes.find((n) => n.type === "section" && n.look);
+  if (!section) return undefined;
+  const inside = new Set([section.id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const n of nodes) if (n.in && inside.has(n.in) && !inside.has(n.id)) (inside.add(n.id), (grew = true));
+  }
+  const kids = nodes.filter((n) => n.id !== section.id && inside.has(n.id));
+  const pictures = kids.filter((n) => n.type === "image" && n.src && !n.skipped).sort((a, b) => Number(!!b.liked) - Number(!!a.liked));
+  const note = kids
+    .filter((n) => n.type === "note" || n.type === "text")
+    .map((n) => (n.text ?? "").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 1200);
+  return { section, pictures, note };
+}
+
+/** How many look pictures go with a request, at most. */
+export const LOOK_PICTURES = 3;
+
+/**
+ * A request with the project's look added: up to three look pictures after its own references (as style only) and
+ * the look's note after its prompt. Pictures only, and only for models that take reference pictures; clips get their
+ * look from the still they start from. Returns what was added so the version can show it.
+ */
+export function withLook(modelId: string, refs: Ref[], prompt: string, used: string[], nodes: Node[]): { refs: Ref[]; prompt: string; look: string[] } {
+  const m = modelOf(modelId);
+  const look = lookOf(nodes);
+  if (!m || m.kind !== "image" || m.utility || !look) return { refs, prompt, look: [] };
+  const role = (m.refs ?? []).find((r) => r === "images" || r === "reference_images");
+  const extra = role ? look.pictures.filter((n) => !used.includes(n.id)).slice(0, LOOK_PICTURES) : [];
+  if (!extra.length && !look.note) return { refs, prompt, look: [] };
+  const lines = [prompt.trim()];
+  if (extra.length) {
+    const first = refs.length + 1;
+    const which = extra.length === 1 ? `Reference image ${first} is` : `Reference images ${first} to ${first + extra.length - 1} are`;
+    lines.push(`${which} the look only: match their light, colour, grade, contrast, grain and lens. Do not copy their subject, people or layout.`);
+  }
+  if (look.note) lines.push(`The look: ${look.note.replace(/^\s*(the )?look\s*\n/i, "")}`);
+  return {
+    refs: [...refs, ...extra.map((n): Ref => ({ role: role!, ...(n.generation ? { generation: n.generation } : { path: n.src }) }))],
+    prompt: lines.join("\n\n"),
+    look: extra.map((n) => n.id),
+  };
+}
+
 /** Takes laid out for a run: one row right of the card, below any earlier rows of the same card. */
 export function placeRun(card: Node, earlier: Node[], count: number, aspect: number, kind: "image" | "video", run: string, page: string) {
   const h = 320;
@@ -154,6 +207,10 @@ export function contextFor(opts: { board: string; boardName: string; page: strin
     if (n.type === "section") return `section ${n.id} "${n.title ?? ""}"${n.beat ? `, beat ${n.beat}` : ""}${n.seconds ? `, ${n.seconds} s` : ""}`;
     if (n.type === "generate") return `prompt card ${n.id}: model ${n.model ?? "none"}, settings ${JSON.stringify(n.params ?? {})}, takes per run ${n.count ?? 4}\n  prompt: ${n.text ?? ""}`;
     if (n.type === "note") return `note: ${(n.text ?? "").slice(0, 600)}`;
+    if (n.type === "sound" && n.audio) {
+      const a = n.audio;
+      return `sound strip ${n.id}: the film's measured sound, ${a.duration} s, ${a.words.length} words said${a.layers ? `, named effects: ${[...new Set(a.layers.effects.map((e) => e.label))].slice(0, 8).join(", ") || "none"}, music parts: ${[...new Set(a.layers.music.map((e) => e.label))].slice(0, 8).join(", ") || "none"}` : ""}${a.study ? `\n  sound design, measured:\n  ${studyLines(a.study).join("\n  ")}` : ""}`;
+    }
     if (n.type === "audio") return `made sound ${n.id} (${n.say?.kind ?? "sound"}): "${n.say?.text ?? ""}"${n.src ? `, file ${n.src}` : ", being made"}`;
     if ((n.type === "image" || n.type === "video") && n.made) {
       const verdict = [n.liked && "liked", (n.comments ?? []).map((c) => `comment "${c.text}"`).join(", ")].filter(Boolean).join(", ");
@@ -162,7 +219,7 @@ export function contextFor(opts: { board: string; boardName: string; page: strin
     if (n.type === "image" || n.type === "video") {
       const verdict = [n.liked && "liked", n.skipped && "skipped", (n.comments ?? []).map((c) => `comment "${c.text}"`).join(", ")].filter(Boolean).join(", ");
       const sh = n.shot;
-      const heard = sh && "level" in sh ? `, sound measured: loudness ${sh.level}/100${sh.words ? `, words said: "${sh.words}"` : ", no words"}${sh.sounds ? `, sounds heard (named by a tagger, best guesses): ${sh.sounds}` : ""}` : "";
+      const heard = sh && "level" in sh ? `, sound measured: loudness ${sh.level}/100${sh.words ? `, words said: "${sh.words}"` : ", no words"}${sh.sounds ? `, sounds heard (named by a tagger, best guesses): ${sh.sounds}` : ""}${sh.hit ? `, at its cut: ${sh.hit}` : ""}${sh.stems ? `, stem mix: ${sh.stems}` : ""}${sh.db !== undefined ? `, ${sh.db} dB against the film's loudest moment` : ""}${sh.sync ? `, with the picture: ${sh.sync}` : ""}` : "";
       const at = sh && "start" in sh ? `, shot at ${sh.start} s for ${sh.seconds} s` : "";
       return `${pic(n)}${at}${heard}${motion(n)}${n.from ? `, a take of ${n.from}${n.prompt ? ` made with: ${n.prompt.slice(0, 300)}` : ""}` : ""}${verdict ? ` (${verdict})` : ""}`;
     }
@@ -241,15 +298,17 @@ export type AgainProposal = { id: string; prompt?: string };
 export type SoundProposal = { kind: "voice" | "effect" | "music"; text: string; seconds?: number; voice?: string; target?: string; title?: string };
 
 /** A Cosmos shot Claude picked: brought onto the board as a picture (or a clip, for moving ones). */
-export type CosmosProposal = { id: string; name?: string; why?: string };
+export type CosmosProposal = { id: string; name?: string; why?: string; target?: string };
 
-export function readProposals(text: string): { cards: CardProposal[]; make: MakeProposal[]; again: AgainProposal[]; edits: BoardEdits; breakdown: string[]; sound: SoundProposal[]; cosmos: CosmosProposal[]; title?: string; text: string } {
+/** Claude's change to a Studio cut: operations for POST /api/studio/ops (see electron/studio-ops.mjs). */
+export type StudioProposal = { id: string; film?: string; label?: string; ops: Record<string, unknown>[] };
+export function readProposals(text: string): { cards: CardProposal[]; make: MakeProposal[]; again: AgainProposal[]; edits: BoardEdits; breakdown: string[]; sound: SoundProposal[]; cosmos: CosmosProposal[]; studio: StudioProposal[]; title?: string; text: string } {
   const blocks = [...text.matchAll(/```film-board\s*([\s\S]*?)```/g)];
   const shown = text.replace(/```film-board[\s\S]*?(```|$)/g, "").trim();
   const last = blocks[blocks.length - 1];
-  if (!last) return { cards: [], make: [], again: [], edits: {}, breakdown: [], sound: [], cosmos: [], text: shown };
+  if (!last) return { cards: [], make: [], again: [], edits: {}, breakdown: [], sound: [], cosmos: [], studio: [], text: shown };
   try {
-    const parsed = JSON.parse(last[1]) as { cards?: CardProposal[]; make?: MakeProposal[]; again?: AgainProposal[]; breakdown?: (string | { url?: string })[]; sound?: SoundProposal[]; cosmos?: (CosmosProposal | string | number)[]; cosmosTitle?: string } & BoardEdits;
+    const parsed = JSON.parse(last[1]) as { cards?: CardProposal[]; make?: MakeProposal[]; again?: AgainProposal[]; breakdown?: (string | { url?: string })[]; sound?: SoundProposal[]; cosmos?: (CosmosProposal | string | number)[]; cosmosTitle?: string; studio?: StudioProposal[] } & BoardEdits;
     const list = <T,>(x: unknown, max: number) => (Array.isArray(x) ? (x as T[]).slice(0, max) : undefined);
     // Older answers proposed cards; they become pictures the same way.
     const fromCards = (list<CardProposal>(parsed.cards, 6) ?? []).map((c): MakeProposal => ({ prompt: c.prompt ?? "", model: c.model, kind: c.kind, params: c.params, count: c.count, target: c.target, title: c.title, from: [...(c.refs ?? []).map((r) => r.id), ...(c.from ? [c.from] : [])] }));
@@ -262,10 +321,11 @@ export function readProposals(text: string): { cards: CardProposal[]; make: Make
       breakdown: (list<string | { url?: string }>(parsed.breakdown, 5) ?? []).map((b) => (typeof b === "string" ? b : (b?.url ?? ""))).filter((u) => /^https?:\/\/[^\s]+$/.test(u)),
       sound: (list<SoundProposal>(parsed.sound, 8) ?? []).filter((x) => x && typeof x.text === "string" && x.text.trim() && ["voice", "effect", "music"].includes(x.kind)),
       cosmos: (list<CosmosProposal | string | number>(parsed.cosmos, 24) ?? []).map((c) => (typeof c === "object" && c ? { ...c, id: String(c.id ?? "").replace(/\D+/g, "") } : { id: String(c).replace(/\D+/g, "") })).filter((c) => c.id),
+      studio: (list<StudioProposal>(parsed.studio, 6) ?? []).filter((x) => x && typeof x.id === "string" && Array.isArray(x.ops) && x.ops.length),
       title: typeof parsed.cosmosTitle === "string" ? parsed.cosmosTitle.slice(0, 80) : undefined,
       text: shown,
     };
   } catch {
-    return { cards: [], make: [], again: [], edits: {}, breakdown: [], sound: [], cosmos: [], text: shown };
+    return { cards: [], make: [], again: [], edits: {}, breakdown: [], sound: [], cosmos: [], studio: [], text: shown };
   }
 }

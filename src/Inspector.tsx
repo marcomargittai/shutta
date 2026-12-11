@@ -4,6 +4,7 @@ import { src } from "./Item";
 import { Player, clock } from "./Player";
 import { MODELS, modelOf } from "./make";
 import { useMentionPicker } from "./Mentions";
+import { STUDY_KEYS, studyLines } from "./soundStudy";
 import type { Comment, Node } from "./types";
 
 /** The facts a shot breakdown can hold, in groups. start and seconds show as one line; words and level are measured. */
@@ -11,11 +12,13 @@ const FACTS = ["start", "seconds", "beat", "camera", "light", "cut", "sound", "v
 const GROUPS: { name: string; keys: string[]; open?: boolean }[] = [
   { name: "Story", keys: ["beat", "role", "text"], open: true },
   { name: "Picture", keys: ["camera", "light"], open: true },
-  { name: "Sound", keys: ["voice", "sound", "sounds"], open: true },
+  { name: "Sound", keys: ["voice", "sound", "sounds", ...STUDY_KEYS], open: true },
   { name: "Edit", keys: ["cut"] },
   { name: "To make it", keys: ["needs"] },
 ];
-const LABEL: Record<string, string> = { text: "On screen", cut: "How it cuts", role: "What it does", needs: "Needs", sounds: "Heard" };
+const LABEL: Record<string, string> = { text: "On screen", cut: "How it cuts", role: "What it does", needs: "Needs", sounds: "Heard", hit: "At the cut", stems: "Stems", db: "dB vs peak", sync: "With picture" };
+/** Measured by the sound study: shown, never edited by hand. */
+const MEASURED = new Set<string>(STUDY_KEYS);
 const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
 const cleanName = (v: string) => v.trim().replace(/^@+/, "").replace(/\s+/g, "-").replace(/[^\w-]/g, "").toLowerCase();
 
@@ -178,6 +181,22 @@ export function Inspector({
           </button>
         </div>
       ) : null}
+
+      {(() => {
+        // A breakdown's sound design, measured: on its section and on its sound strip.
+        const study = n.type === "sound" ? n.audio?.study : n.type === "section" ? kids.find((k) => k.type === "sound" && k.audio?.study)?.audio?.study : undefined;
+        if (!study) return null;
+        return (
+          <details className="ins-group" open={n.type === "sound"}>
+            <summary>Sound design</summary>
+            {studyLines(study).map((line, i) => (
+              <p key={i} className="ins-measured ins-study">
+                {line}
+              </p>
+            ))}
+          </details>
+        );
+      })()}
 
       {n.type === "section" ? (
         <>
@@ -531,11 +550,15 @@ function MediaPanel({
                 {g.name}
               </summary>
               {g.keys
-                .filter((k) => !locked || (shot[k] !== undefined && String(shot[k]).trim() && String(shot[k]) !== "None"))
+                .filter((k) => ((!locked && !MEASURED.has(k)) || (shot[k] !== undefined && String(shot[k]).trim() && String(shot[k]) !== "None")))
                 .map((k) => (
                 <div key={k} className="ins-fact">
                   <span className="ins-fact-k">{LABEL[k] ?? cap(k)}</span>
-                  <Text value={shot[k] === undefined ? "" : String(shot[k])} locked={locked} onSave={(v) => saveFact(k, v)} />
+                  {MEASURED.has(k) ? (
+                    <span className="ins-measured">{k === "db" ? `${String(shot[k])} dB` : String(shot[k])}</span>
+                  ) : (
+                    <Text value={shot[k] === undefined ? "" : String(shot[k])} locked={locked} onSave={(v) => saveFact(k, v)} />
+                  )}
                 </div>
               ))}
             </details>

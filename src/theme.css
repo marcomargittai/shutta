@@ -1,0 +1,133 @@
+/*
+ * Shutta design tokens. Light and dark, greyscale only, no accent colour.
+ * Every colour in board.css comes from here. Docs: docs/design-system.md.
+ * <html data-theme="light|dark"> is set by src/theme.ts before the first render.
+ */
+
+@font-face { font-family: "TV Sans"; src: url("./fonts/Inter-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "TV Mono"; src: url("./fonts/PPSupplyMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+
+:root {
+  /* Type */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-head: "TV Sans", "Inter", -apple-system, sans-serif;
+  --font-mono: "TV Mono", ui-monospace, "SF Mono", monospace;
+  --track-head: 0.04em;
+  --track-mono: 0.06em;
+
+  /* Shape */
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 14px;
+  --r-pill: 999px;
+
+  /* Motion */
+  --ease: cubic-bezier(0.16, 1, 0.28, 1);
+
+  /* Over pictures and film: the same in both modes. */
+  --media-black: #000;
+  --on-media: #fff;
+  --on-media-soft: rgba(255, 255, 255, 0.55);
+  --on-media-line: rgba(255, 255, 255, 0.22);
+  --media-chip: rgba(10, 10, 10, 0.72);
+  --media-chip-hover: rgba(10, 10, 10, 0.86);
+}
+
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --ground: #efefef;
+  --surface: #ffffff;
+  --surface-2: #f4f4f4;
+  --surface-3: #ebebeb;
+  --line: rgba(0, 0, 0, 0.09);
+  --line-strong: rgba(0, 0, 0, 0.18);
+  --ink: #0a0a0a;
+  --ink-body: #3a3a3a;
+  --ink-muted: #6b6b6b;
+  --ink-faint: #9a9a9a;
+  --on-ink: #ffffff;
+  --select: var(--ink);
+  --scrim: rgba(0, 0, 0, 0.32);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 18px rgba(0, 0, 0, 0.07);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.06), 0 18px 44px rgba(0, 0, 0, 0.12);
+  --danger: #c23a4e;
+  --danger-soft: rgba(194, 58, 78, 0.08);
+  --danger-line: rgba(194, 58, 78, 0.35);
+
+  /* Wells behind pictures while they load, shimmer, waveforms, quiet tints. */
+  --well: #e6e6e6;
+  --shimmer-a: #ececec;
+  --shimmer-b: #dcdcdc;
+  --tint: rgba(0, 0, 0, 0.025);
+  --tint-2: rgba(0, 0, 0, 0.05);
+  --wave: #b9b9b9;
+  --wave-played: #5a5a5a;
+  --panel-glass: rgba(255, 255, 255, 0.92);
+
+  /* Sound timeline stems: muted, readable in both modes. */
+  --stem-voice: #6d7f95;
+  --stem-drums: #a07a82;
+  --stem-bass: #74907a;
+  --stem-other: #8a849c;
+  --stem-pic: #8c8c8c;
+
+  /* People working together: told apart by tone, kept soft. */
+  --peer-1: #c98a9a; --peer-2: #9d8fc0; --peer-3: #86a98f; --peer-4: #7fa0bd;
+  --peer-5: #b3a77c; --peer-6: #b07c8c; --peer-7: #8a8fbf; --peer-8: #7fb0aa;
+  --on-peer: #0a0a0a;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0c0c0c;
+  --surface: #161616;
+  --surface-2: #1f1f1f;
+  --surface-3: #2a2a2a;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --ink: #f2f2f2;
+  --ink-body: #c4c4c4;
+  --ink-muted: #8e8e8e;
+  --ink-faint: #5e5e5e;
+  --on-ink: #0a0a0a;
+  --select: var(--ink);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --shadow-1: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 18px 44px rgba(0, 0, 0, 0.55);
+  --danger: #ff6b7f;
+  --danger-soft: rgba(255, 107, 127, 0.08);
+  --danger-line: rgba(255, 107, 127, 0.3);
+
+  --well: #141414;
+  --shimmer-a: #161616;
+  --shimmer-b: #242424;
+  --tint: rgba(255, 255, 255, 0.025);
+  --tint-2: rgba(255, 255, 255, 0.05);
+  --wave: #4a4a48;
+  --wave-played: #9a9a98;
+  --panel-glass: rgba(22, 22, 22, 0.94);
+
+  --stem-voice: #8fa3bb;
+  --stem-drums: #bf9aa2;
+  --stem-bass: #93b098;
+  --stem-other: #a7a1ba;
+  --stem-pic: #a0a0a0;
+
+  --peer-1: #e0a3b2; --peer-2: #b6a9d8; --peer-3: #9ec3a7; --peer-4: #9bbad6;
+  --peer-5: #ccc196; --peer-6: #c999a8; --peer-7: #a6abd6; --peer-8: #9acac4;
+  --on-peer: #0a0a0a;
+}
+
+/* Old names, kept so nothing breaks. New code uses the tokens above. */
+:root {
+  --bg: var(--ground);
+  --card: var(--surface);
+  --card-line: var(--line);
+  --panel: var(--surface);
+  --text: var(--ink);
+  --mute: var(--ink-muted);
+  --faint: var(--ink-faint);
+  --accent: var(--ink);
+  --hover: var(--surface-3);
+  --active: color-mix(in srgb, var(--ink) 9%, var(--surface));
+}

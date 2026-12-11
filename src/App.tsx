@@ -19,14 +19,19 @@ import { Icon } from "./icons";
 import { Inspector } from "./Inspector";
 import { Item, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
+import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
+import { exportCut } from "./studio/render";
+import { ThemeToggle } from "./theme";
+import type { Piece } from "./studio/model";
 import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, usePeople, type Me } from "./Together";
 import type { Person } from "./live";
-import { DEFAULT_BEATS, STRUCTURES, type Audio, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type View, type Wire } from "./types";
+import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type View, type Wire } from "./types";
 import { onFileChange } from "./live";
 import { AssetsContext, type Asset } from "./Mentions";
 import { Sidebar } from "./Sidebar";
 import { exportFiles, Strip } from "./Strip";
 import { Chat, type ChatMessage, type PastChat } from "./Chat";
+import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
 import { Composer, type Draft, type Setup } from "./Composer";
 import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
 import { Viewer } from "./Viewer";
@@ -302,7 +307,7 @@ function soundsIn(heard: { layers?: Audio["layers"] }, start: number, seconds: n
 }
 
 /** What the board measured in a film's sound (see soundOf in electron/server.mjs). */
-type Heard = { duration: number; env: number[]; quiet: [number, number][]; words: { t: number; d: number; text: string }[]; cuts: number[]; perShot: { level: number; words: string }[]; layers?: Audio["layers"] };
+type Heard = { duration: number; env: number[]; quiet: [number, number][]; words: { t: number; d: number; text: string }[]; cuts: number[]; perShot: { level: number; words: string }[]; layers?: Audio["layers"]; study?: (SoundStudy & { shots: ShotStudy[] }) | null };
 
 const slug = (name: string) =>
   name
@@ -371,6 +376,8 @@ function Canvas({
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [liveReply, setLiveReply] = useState<{ text: string; tools: { name: string; detail: string }[] } | null>(null);
   const [writing, setWriting] = useState(false);
+  const writingNow = useRef(false);
+  writingNow.current = writing;
   const [receipt, setReceipt] = useState("");
   const [autoRun, setAutoRun] = useState(() => localStorage.getItem("autorun") !== "off");
   // Claude always gets the project's look notes; there is nothing to switch.
@@ -385,6 +392,10 @@ function Canvas({
   });
   const [composerFocus, setComposerFocus] = useState(0);
   const [viewer, setViewer] = useState<{ items: Node[]; start: number; compare?: [Node, Node] } | null>(null);
+  // Studio: a video broken down into a timeline (src/studio). Large overlay or a window over the board.
+  const [studio, setStudio] = useState<StudioVideo | null>(null);
+  const openStudio = useRef<(n: Node) => boolean>(() => false);
+  const [studioMode, setStudioMode] = useState<"full" | "pop">(() => (localStorage.getItem("studio-mode") === "pop" ? "pop" : "full"));
   const [keyOpen, setKeyOpen] = useState(false);
   const [dockH, setDockH] = useState(0);
   const asking = useRef<AbortController | null>(null);
@@ -393,6 +404,7 @@ function Canvas({
   const playPause = useRef(() => {});
   const pickTake = useRef((_id: string) => {});
   const fillFacts = useRef(async (_id: string, _fresh?: boolean) => {});
+  const queueFactsRef = useRef(async (_ids: string[]) => {});
   const breakDownRef = useRef(async (_link: string, _at?: { x: number; y: number }, _page?: string) => {});
   const toggleChat = useRef(() => {});
   const askRef = useRef(async (_text: string, _about?: Node, _evenLocked?: boolean) => {});
@@ -467,6 +479,36 @@ function Canvas({
   const pageId = current.id;
   const locked = !!current.locked;
   const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId), [nodes, pages, pageId]);
+  /** The film a node stands for in the Studio: a video, or a breakdown shot (its section's whole film). */
+  const studioVideoOf = (n: Node | undefined): StudioVideo | null => {
+    if (!n) return null;
+    const isFilm = (p?: string) => !!p && !p.startsWith("/") && /\.(mp4|mov|m4v|webm)$/i.test(p);
+    const label = (x: Node) => x.name || (x.in ? nodes.find((k) => k.id === x.in)?.title : "") || x.caption?.split("\n")[0]?.slice(0, 48) || x.src!.split("/").pop()!.replace(/\.[^.]+$/, "");
+    if (n.type === "video" && isFilm(n.src)) return { id: n.id, film: n.src!, name: label(n) };
+    if ((n.type === "image" && n.shot && n.in) || (n.type === "sound" && n.in)) {
+      const whole = nodes.find((k) => k.in === n.in && k.type === "video" && k.whole && isFilm(k.src));
+      if (whole) return { id: whole.id, film: whole.src!, name: label(whole) };
+    }
+    return null;
+  };
+  openStudio.current = (n) => {
+    const v = studioVideoOf(n);
+    if (v) setStudio(v);
+    return !!v;
+  };
+  const studioVideos = useMemo(() => {
+    const seen = new Set<string>();
+    const out: StudioVideo[] = [];
+    for (const n of nodes) {
+      if (n.type !== "video") continue;
+      const v = studioVideoOf(n);
+      if (v && !seen.has(v.film)) {
+        seen.add(v.film);
+        out.push(v);
+      }
+    }
+    return out;
+  }, [nodes]); // eslint-disable-line
   // Handlers see only the current page (`nodes`); `every` is the whole board.
   const open = { menu: !!menu, zoom: zoomMenu, help, search: search.open };
   const live = useRef({ nodes: shown, every: nodes, wires, view, selected, editing, tool, page: pageId, locked, open });
@@ -1530,6 +1572,7 @@ function Canvas({
       `Shot lengths in order: ${lens.map((l) => l.toFixed(1)).join(", ")}.`,
       audio ? `Loudness by quarter (0 to 100): ${[0, 1, 2, 3].map(quarter).join(", ")}. Loudest moment at ${loudest?.toFixed(1)} s. Quiet stretches: ${audio.quiet.map(([a, b]) => `${a.toFixed(1)}-${b.toFixed(1)} s`).join(", ") || "none"}.` : "",
       audio ? `Voice: ${audio.words.length} words${firstWord !== undefined ? `, first word at ${firstWord.toFixed(1)} s, last at ${audio.words[audio.words.length - 1].t.toFixed(1)} s` : ""}.` : "",
+      audio?.study ? `Sound design, measured:\n${studyLines(audio.study).join("\n")}` : "",
       audio?.layers ? `Named sounds: ${audio.layers.effects.length} effects (${[...new Set(audio.layers.effects.map((e) => e.label))].slice(0, 8).join(", ")}), music parts: ${[...new Set(audio.layers.music.map((e) => e.label))].join(", ") || "none named"}.` : "",
     ]
       .filter(Boolean)
@@ -1745,7 +1788,7 @@ function Canvas({
       y += filmH + 24;
       if (d.sound) {
         made.push(soundNode({ ...d.sound, film: d.film }, page, id, x0 + 40, y, inner));
-        y += (d.sound.layers ? 230 : 170) + 24;
+        y += SOUND_LINE + 24;
       }
       made.push(
         ...d.frames.map((f, i): Node => ({
@@ -1759,7 +1802,7 @@ function Canvas({
           h: H,
           src: f.src,
           caption: `Shot ${i + 1} · ${clock(f.start)}`,
-          shot: { start: f.start, seconds: f.seconds, ...(d.sound ? { level: d.sound.perShot[i].level, words: d.sound.perShot[i].words, ...(d.sound.layers ? { sounds: soundsIn(d.sound, f.start, f.seconds) } : {}) } : {}) },
+          shot: { start: f.start, seconds: f.seconds, ...(d.sound ? { level: d.sound.perShot[i].level, words: d.sound.perShot[i].words, ...(d.sound.layers ? { sounds: soundsIn(d.sound, f.start, f.seconds) } : {}), ...shotFacts(d.sound.study?.shots, f.start) } : {}) },
         })),
       );
       made[0].h = y + Math.ceil(d.frames.length / per) * (H + 64) + 20 - y0;
@@ -1769,10 +1812,8 @@ function Canvas({
       await commit((st) => ({ ...st, pages: newPage && !(st.pages ?? []).some((p) => p.id === where.id) ? [...(st.pages ?? pages), where] : st.pages, nodes: placeIn([...st.nodes, ...fresh], id, null) }));
       done();
       if (live.current.page === where.id) setTimeout(() => goSection(id), 60);
-      if (setup?.agent.ready) {
-        await new Promise((ok) => setTimeout(ok, 300));
-        await fillFacts.current(id, true);
-      }
+      // in the queue, so two films broken down at once do not ask Claude at the same time
+      if (setup?.agent.ready) void queueFactsRef.current([id]);
     } catch (err) {
       const message = String((err as Error).message ?? err);
       // The placeholder says what went wrong for a moment, then goes.
@@ -1802,7 +1843,8 @@ function Canvas({
     await breakDown(link, { x: sec.x, y: sec.y });
   };
 
-  /** The sound strip of a breakdown: its measured sound, the width of the film's frames. */
+  /** The sound of a breakdown: measured (words, loudness, the sound design study) for Claude and the shot facts, but
+   *  one line on the board. Its stems, hits and mix are pieces in the Studio (double-click the line). */
   const soundNode = (heard: Heard & { film?: string }, page: string, section: string, x: number, y: number, w: number): Node => ({
     id: uid("sound"),
     type: "sound",
@@ -1811,8 +1853,8 @@ function Canvas({
     x,
     y,
     w,
-    h: heard.layers ? 230 : 170,
-    audio: { film: heard.film, duration: heard.duration, env: heard.env, quiet: heard.quiet, words: heard.words, cuts: heard.cuts, layers: heard.layers ?? null },
+    h: SOUND_LINE,
+    audio: { film: heard.film, duration: heard.duration, env: heard.env, quiet: heard.quiet, words: heard.words, cuts: heard.cuts, layers: heard.layers ?? null, ...(heard.study ? { study: forBoard(heard.study) } : {}) },
   });
 
   /** A film broken down before sound was: measure it now, put the strip under its frames, give each shot its words. */
@@ -1845,7 +1887,7 @@ function Canvas({
               .map((n) => (before && grow && n.in === sectionId && n.y > before.y ? { ...n, y: n.y + grow } : n))
               .map((n) =>
                 facts.has(n.id)
-                  ? { ...n, shot: { ...(n.shot ?? {}), level: facts.get(n.id)!.level, words: facts.get(n.id)!.words, ...(heard.layers ? { sounds: soundsIn(heard, Number(n.shot!.start), Number(n.shot!.seconds)) } : {}) } }
+                  ? { ...n, shot: { ...(n.shot ?? {}), level: facts.get(n.id)!.level, words: facts.get(n.id)!.words, ...(heard.layers ? { sounds: soundsIn(heard, Number(n.shot!.start), Number(n.shot!.seconds)) } : {}), ...shotFacts(heard.study?.shots, Number(n.shot!.start)) } }
                   : n,
               ),
             strip,
@@ -1858,11 +1900,46 @@ function Canvas({
       if (setup?.agent.ready) {
         await new Promise((ok) => setTimeout(ok, 300));
         await askRef.current(
-          "The sound of this film was just measured: each shot now has level (0 to 100) and words (what is said in it). Update only sound and voice for every shot from these: quote the words in voice (or say none), and in sound say how it moves against the shots around it (builds, drops, goes quiet, hits on the cut). Leave every other fact as it is. Then add one short note to the section on how the sound carries this film and what to borrow.",
+          "The sound of this film was just measured: each shot now has level (0 to 100), words (what is said in it) and, where the sound design was measured, hit (what the sound does on its cut), stems (its mix of drums, bass, other and voice), db (its level against the film's loudest moment) and sync (the hits in it and how the sound answers its flashes and punches); the film's sound strip holds the film's sound design. Update only sound and voice for every shot from these: quote the words in voice (or say none), and in sound say how it moves against the shots around it (builds, drops, goes quiet, hits on the cut, which stem carries it). Leave every other fact as it is. Then add one short note to the section on how the sound carries this film and what to borrow.",
           sec,
           true,
         );
       }
+    } catch (err) {
+      setBusyNote("");
+      setError(String((err as Error).message ?? err));
+    }
+  };
+
+  /**
+   * Only the sound design of a film already broken down (stems, hits, how the sound answers the picture): onto its sound
+   * strip (audio.study) and its shots (hit, stems, db, sync). Nothing else changes. Without a strip, the whole listen.
+   */
+  const studySound = async (sectionId: string) => {
+    const all = live.current.every;
+    const sec = all.find((n) => n.id === sectionId);
+    const strip = all.find((n) => n.type === "sound" && n.in === sectionId);
+    if (!strip?.audio) return listen(sectionId);
+    const shots = all.filter((n) => n.in === sectionId && n.type === "image" && n.shot && /-shot-\d+$/.test(n.id) && n.src).sort((a, b) => Number(a.shot!.start) - Number(b.shot!.start));
+    if (!sec || !shots.length) return;
+    const film = strip.audio.film ?? shots[0].src!.replace(/\/[^/]+$/, ".mp4");
+    setBusyNote(`Measuring the sound design of ${sec.title ?? "the film"}: stems, hits and how the sound answers the picture.`);
+    try {
+      const r = await fetch("/api/sound-study", { method: "POST", body: JSON.stringify({ film, shots: shots.map((n) => ({ start: Number(n.shot!.start), seconds: Number(n.shot!.seconds) })) }) });
+      const study = (await r.json()) as SoundStudy & { shots: ShotStudy[]; error?: string };
+      if (!r.ok || study.error) throw new Error(study.error ?? "Could not measure the sound design");
+      const ids = new Set(shots.map((n) => n.id));
+      await commit((st) => ({
+        ...st,
+        nodes: st.nodes.map((n) =>
+          n.id === strip.id && n.audio
+            ? { ...n, audio: { ...n.audio, study: forBoard(study) } }
+            : ids.has(n.id)
+              ? { ...n, shot: { ...(n.shot ?? {}), ...shotFacts(study.shots, Number(n.shot!.start)) } }
+              : n,
+        ),
+      }));
+      setBusyNote("");
     } catch (err) {
       setBusyNote("");
       setError(String((err as Error).message ?? err));
@@ -2412,7 +2489,7 @@ function Canvas({
       // Shot facts: merged into what is there, marked as Claude's until the user accepts them. Where a shot sits in its
       // film (start, seconds) and the measured words and loudness are never Claude's to change.
       if (u.shot && typeof u.shot === "object") {
-        const clean = Object.fromEntries(Object.entries(u.shot).filter(([k, v]) => !["start", "seconds", "words", "level", "sounds"].includes(k) && (typeof v === "string" || typeof v === "number"))) as Record<string, string | number>;
+        const clean = Object.fromEntries(Object.entries(u.shot).filter(([k, v]) => ![...["start", "seconds", "words", "level", "sounds"], ...STUDY_KEYS].includes(k) && (typeof v === "string" || typeof v === "number"))) as Record<string, string | number>;
         p.shot = { ...(n.shot ?? {}), ...clean };
         p.factsBy = "claude";
       }
@@ -2727,8 +2804,16 @@ function Canvas({
     asking.current = null;
     setWriting(false);
     setLiveReply(null);
-    const { make: makes, again: agains, edits, breakdown: links, sound: sounds, cosmos: fromCosmos, title: cosmosTitle, text: shown } = readProposals(full);
+    const { make: makes, again: agains, edits, breakdown: links, sound: sounds, cosmos: fromCosmos, studio: cuts, title: cosmosTitle, text: shown } = readProposals(full);
     let changed = 0;
+    // Claude's changes to Studio cuts: an open Studio loads each one as an undoable step, listed under Changes
+    if (!error)
+      for (const c of cuts)
+        void fetch(`/api/studio/ops?board=${encodeURIComponent(board)}`, { method: "POST", headers: { "content-type": "application/json", "x-film-board": "1" }, body: JSON.stringify({ ...c, label: c.label || "Edited the cut", by: "claude" }) })
+          .then(async (r) => {
+            if (!r.ok) setError(`Claude's edit did not go through: ${((await r.json().catch(() => ({}))) as { error?: string }).error ?? r.status}`);
+          })
+          .catch(() => {});
     let pictures: Node[] = [];
     // A locked page can be asked about; nothing on it is changed or made.
     // Board changes protect locked pages themselves (applyEdits), so they go through from any page.
@@ -2784,6 +2869,72 @@ function Canvas({
 
   askRef.current = ask;
 
+  /** A piece of a breakdown (a shot, frame, stem, hit or a Studio clip) becomes its own item on the board. */
+  const pieceToBoard = async (p: Piece, at?: { x: number; y: number }) => {
+    if (locked) return setError("This page is locked: open another page to put pieces on the board.");
+    const c0 = at ?? centre();
+    const pos = { x: Math.round(c0.x), y: Math.round(c0.y) };
+    const caption = `${p.name} · from ${p.film.split("/").pop()!.replace(/\.[^.]+$/, "")}`;
+    const sizeOf = (url: string) =>
+      new Promise<{ w: number; h: number }>((ok) => {
+        const v = /\.(mp4|mov|webm)$/i.test(url) ? document.createElement("video") : new Image();
+        const done = (w: number, h: number) => ok(w && h ? { w, h } : { w: 9, h: 16 });
+        if (v instanceof HTMLVideoElement) {
+          v.preload = "metadata";
+          v.onloadedmetadata = () => done(v.videoWidth, v.videoHeight);
+          v.onerror = () => done(0, 0);
+          v.src = fileSrc(url);
+        } else {
+          v.onload = () => done(v.naturalWidth, v.naturalHeight);
+          v.onerror = () => done(0, 0);
+          v.src = fileSrc(url);
+        }
+      });
+    const place = async (type: "image" | "video", file: string) => {
+      const sz = await sizeOf(file);
+      const w = 240;
+      add([{ type, x: pos.x, y: pos.y, w, h: Math.round((w * sz.h) / sz.w), src: file, caption }]);
+    };
+    const audioNode = (file: string) => add([{ type: "audio", x: pos.x, y: pos.y, w: 320, h: 76, src: file, caption }]);
+    const cut = async (edit: unknown) => (await exportCut(board, p.name, edit as Parameters<typeof exportCut>[2], (f) => setBusyNote(`Putting ${p.name} on the board · ${Math.round(f * 100)}%`))).src;
+    setBusyNote(`Putting ${p.name} on the board`);
+    try {
+      const isSound = p.kind === "stem" || p.kind === "hit" || (p.kind === "clip" && !!p.stem);
+      if (p.kind === "cut" && p.edit) await place("video", await cut(p.edit));
+      else if (p.kind === "clip" && p.film === p.src && /\/made\//.test(p.src)) await (/\.m4a$/i.test(p.src) ? audioNode(p.src) : place("video", p.src));
+      else if (p.kind === "frame") {
+        let file = p.src;
+        if (!file || !/\.(jpe?g|png|webp)$/i.test(file)) {
+          const r = await fetch("/api/still", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ film: p.film, t: p.in }) });
+          const j = (await r.json()) as { src?: string; error?: string };
+          if (!r.ok || !j.src) throw new Error(j.error || "Could not grab that frame");
+          file = j.src;
+        }
+        await place("image", file);
+      } else if (p.kind === "stem" && p.stem !== "mix") audioNode(p.src);
+      else if (isSound)
+        audioNode(await cut({ length: p.dur, tracks: [{ id: "a", kind: "audio" }], clips: [{ id: "c", track: "a", kind: "audio", src: p.src, in: p.in, start: 0, dur: p.dur, fadeOut: Math.min(0.02, p.dur / 4) }] }));
+      else if (/\.(jpe?g|png|webp)$/i.test(p.src)) await place("image", p.src);
+      else
+        await place(
+          "video",
+          await cut({
+            length: p.dur,
+            tracks: [{ id: "v", kind: "video" }, { id: "a", kind: "audio" }],
+            clips: [
+              { id: "v1", track: "v", kind: "video", src: p.src, in: p.in, start: 0, dur: p.dur },
+              { id: "a1", track: "a", kind: "audio", src: p.src, in: p.in, start: 0, dur: p.dur },
+            ],
+          }),
+        );
+      setBusyNote(`${p.name} is on the board`);
+    } catch (err) {
+      setError(String((err as Error).message ?? err));
+      setBusyNote("");
+    }
+    setTimeout(() => setBusyNote(""), 2500);
+  };
+
   // A take, up close: Space opens it (two are compared), arrows step through its card's takes.
   openViewer.current = () => {
     const media = nodeSel.filter((n) => (n.type === "image" || n.type === "video") && n.src && !n.status);
@@ -2801,11 +2952,46 @@ function Canvas({
     if (locked && !fresh) return setError("Unlock this page first: filling the facts changes the shots.");
     setSelected(new Set([id]));
     await ask(
-      "Fill in the shot facts for every shot in this section. Look at each shot's frame (and the film's notes) and give each one camera, light, cut, sound, voice, text, beat, role and needs, short and concrete, plus a picture prompt (prompt) and a movement prompt (motion) for it. The movement prompt says how the camera and what is in the shot move over its seconds (push in, handheld drift, whip pan, the subject turns and walks out of frame, speed, what changes by the end), written for an image-to-video model, the way the original does it. Where the sound was measured (loudness and the words said), base sound and voice on it: quote the words in voice, and say how the sound moves (builds, drops, goes quiet, hits on the cut). Keep start and seconds as they are. Then add one note to the section on what this ad does well and what to borrow for our films.",
+      "Fill in the shot facts for every shot in this section. Look at each shot's frame (and the film's notes) and give each one camera, light, cut, sound, voice, text, beat, role and needs, short and concrete, plus a picture prompt (prompt) and a movement prompt (motion) for it. The movement prompt says how the camera and what is in the shot move over its seconds (push in, handheld drift, whip pan, the subject turns and walks out of frame, speed, what changes by the end), written for an image-to-video model, the way the original does it. Where the sound was measured (loudness, the words said, and the sound design: the hit at each cut, the stem mix, the level against the film's loudest moment, how the sound answers flashes and punches, and the film's tempo, key, hits and ending on its sound strip), base sound and voice on it: quote the words in voice, and say how the sound moves (builds, drops, goes quiet, hits on the cut, which stem carries it). Keep start and seconds as they are. Then add one note to the section on what this ad does well and what to borrow for our films.",
       sec,
       fresh,
     );
   };
+  /** Breakdowns whose shots have no facts yet (broken down while Claude was not set up, or cut short). */
+  const missingFacts = (all: Node[]) =>
+    all
+      .filter((sec) => sec.type === "section")
+      .map((sec) => {
+        const shots = all.filter((n) => n.in === sec.id && n.shot && /-shot-\d+$/.test(n.id));
+        return { sec, shots: shots.length, missing: shots.filter((n) => !String(n.shot?.prompt ?? "").trim() || !String(n.shot?.camera ?? "").trim()).length };
+      })
+      .filter((x) => x.shots && x.missing);
+  /** One film at a time: Claude fills a whole breakdown in one turn, and a second turn would wait for the first anyway. */
+  const factsQueue = useRef<string[]>([]);
+  const factsRunning = useRef(false);
+  const queueFacts = async (ids: string[]) => {
+    for (const id of ids) if (!factsQueue.current.includes(id)) factsQueue.current.push(id);
+    if (factsRunning.current) return;
+    factsRunning.current = true;
+    let i = 0;
+    try {
+      while (factsQueue.current.length) {
+        const id = factsQueue.current.shift()!;
+        i++;
+        while (writingNow.current) await new Promise((ok) => setTimeout(ok, 600));
+        const sec = live.current.every.find((n) => n.id === id);
+        if (!sec) continue;
+        setBusyNote(`Shot facts: ${sec.title || "a film"} (${i} of ${i + factsQueue.current.length})`);
+        await fillFacts.current(id, true);
+        await new Promise((ok) => setTimeout(ok, 400));
+        while (writingNow.current) await new Promise((ok) => setTimeout(ok, 600));
+      }
+    } finally {
+      factsRunning.current = false;
+      setBusyNote("");
+    }
+  };
+  queueFactsRef.current = queueFacts;
   pickTake.current = (id: string) => {
     const block = blockOf(id) ?? sectionOfNode(everyId.get(id));
     if (!block || locked) return;
@@ -2822,6 +3008,7 @@ function Canvas({
       connect: (e, n) => latest.current.startConnect(e, n),
       edit: (n) => {
         setSelected(new Set([n.id]));
+        if (openStudio.current(n)) return;
         if (!latest.current.locked) setEditing(n.id);
       },
       save: (n, patch) => {
@@ -3029,6 +3216,9 @@ function Canvas({
         if ((e.target as Element).closest(".bar button, .zoom-chip button, .sidebar button, .inspector button, .strip button")) e.preventDefault();
       }}
       onDoubleClick={(e) => {
+        const hitId = (e.target as Element).closest("[data-id]")?.getAttribute("data-id");
+        const sv = hitId ? studioVideoOf(nodes.find((n) => n.id === hitId)) : null;
+        if (sv && !(e.target as Element).closest("textarea, input, .player")) return void setStudio(sv);
         if (locked) return;
         if (e.target !== e.currentTarget && !(e.target as Element).classList.contains("world")) return;
         const at = toWorld(e.clientX, e.clientY);
@@ -3044,6 +3234,12 @@ function Canvas({
       onDrop={(e) => {
         e.preventDefault();
         if (locked) return;
+        if (e.dataTransfer.types.includes(PIECE_MIME)) {
+          try {
+            void pieceToBoard(JSON.parse(e.dataTransfer.getData(PIECE_MIME)) as Piece, toWorld(e.clientX, e.clientY));
+          } catch {}
+          return;
+        }
         void addFiles([...e.dataTransfer.files], toWorld(e.clientX, e.clientY));
       }}
     >
@@ -3298,6 +3494,7 @@ function Canvas({
           {ui ? (
             <div className="together" style={{ right: rightEdge + (!rightOpen ? 46 : 0) }} onPointerDown={(e) => e.stopPropagation()}>
               <People people={people} me={me} onGo={goToPerson} />
+              <ThemeToggle />
               {!guest ? (
                 <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project">
                   {Icon.share}
@@ -3478,6 +3675,26 @@ function Canvas({
           onClose={() => setViewer(null)}
         />
       ) : null}
+      {studio ? (
+        <Studio
+          board={board}
+          videos={studioVideos}
+          open={studio}
+          mode={studioMode}
+          onMode={(m) => {
+            setStudioMode(m);
+            localStorage.setItem("studio-mode", m);
+          }}
+          onClose={() => setStudio(null)}
+          onBoard={(p, at) => void pieceToBoard(p, at)}
+          onAsk={(text, cut) =>
+            void ask(
+              `${text}\n\n(Studio: this is about the cut open in the Studio. Its edit file is ${cut.path} (id ${cut.id}, film ${cut.film}): read it first, then change it with "studio" in your block. Give the change a short plain label.)`,
+            )
+          }
+          themeToggle={<ThemeToggle className="st-ib" />}
+        />
+      ) : null}
       {beatsOpen ? (
         <BeatsDialog
           beats={beats}
@@ -3541,8 +3758,9 @@ function Canvas({
                   ...(nodeSel.length === 1 && nodeSel[0].type === "section" && nodes.some((n) => n.in === nodeSel[0].id && n.shot)
                     ? ([
                         "-",
-                        ["Fill shot facts with Claude", "", writing ? null : () => void fillFacts.current(nodeSel[0].id, true)],
+                        ["Fill shot facts with Claude", "", writing ? null : () => void queueFacts([nodeSel[0].id])],
                         [nodes.some((n) => n.in === nodeSel[0].id && n.type === "sound") ? "Listen again" : "Break down the sound", "", () => void listen(nodeSel[0].id)],
+                        ...(nodes.some((n) => n.in === nodeSel[0].id && n.type === "sound") ? ([["Measure the sound design", "", () => void studySound(nodeSel[0].id)]] as MenuRow[]) : []),
                         ["Break it down again (every shot)", "", writing ? null : () => void breakDownAgain(nodeSel[0].id)],
                         "-",
                         ["Make a recipe", "", writing ? null : () => makeRecipe(nodeSel[0].id)],
@@ -3551,6 +3769,9 @@ function Canvas({
                     : []),
                   ...(nodeSel.length >= 2 && nodeSel.every((n) => n.type === "section" && nodes.some((k) => k.in === n.id && k.shot && /-shot-\d+$/.test(k.id)))
                     ? (["-", ["Compare these films", "", writing ? null : () => compareFilms(nodeSel.map((n) => n.id))]] as MenuRow[])
+                    : []),
+                  ...(nodeSel.length === 1 && studioVideoOf(nodeSel[0])
+                    ? (["-", ["Open in the Studio", "", () => setStudio(studioVideoOf(nodeSel[0]))]] as MenuRow[])
                     : []),
                   ...(nodeSel.length === 1 && nodeSel[0].type === "link" && nodeSel[0].url
                     ? (["-", ["Break this film down into shots", "", () => void breakDown(nodeSel[0].url!)]] as MenuRow[])
@@ -3575,6 +3796,12 @@ function Canvas({
                   ["Delete", "⌫", locked ? null : () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }))],
                 ]
               : [
+                  ...((() => {
+                    const miss = missingFacts(live.current.every);
+                    return miss.length
+                      ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))], "-"] as MenuRow[])
+                      : [];
+                  })()),
                   [
                     "Paste here",
                     "⌘V",
@@ -3640,7 +3867,7 @@ function dotGrid(v: View) {
   const r = dpr > 1 ? 0.8 : 1;
   return {
     backgroundImage:
-      layers.map((l) => `radial-gradient(circle at ${r}px ${r}px, rgba(255,255,255,${l.alpha.toFixed(3)}) ${r}px, transparent ${r + 0.5}px)`).join(", ") ||
+      layers.map((l) => `radial-gradient(circle at ${r}px ${r}px, color-mix(in srgb, var(--ink) ${(l.alpha * 100).toFixed(1)}%, transparent) ${r}px, transparent ${r + 0.5}px)`).join(", ") ||
       "none",
     backgroundSize: layers.map((l) => `${l.gap}px ${l.gap}px`).join(", "),
     backgroundPosition: layers.map(() => `${v.x - 0.8}px ${v.y - 0.8}px`).join(", "),

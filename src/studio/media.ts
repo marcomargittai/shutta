@@ -1,0 +1,245 @@
+/**
+ * Studio media, kept cheap: breakdowns are asked for once and polled only while they run; waveforms come from the
+ * server's peaks (no decoding to draw); sound is decoded only when it is about to play, and the oldest decoded sound
+ * is dropped past a budget; at most a few <video> elements are alive at once, all on the low-resolution proxy.
+ */
+import { fileUrl, type Breakdown, type Manifest } from "./model";
+
+/**
+ * Video and sprites load from the other local name of this Mac (localhost vs 127.0.0.1): the browser opens only six
+ * connections per host, and the board behind keeps those busy with its pictures, so the Studio gets its own lane.
+ */
+const alt = location.hostname === "127.0.0.1" ? "localhost" : location.hostname === "localhost" ? "127.0.0.1" : "";
+export const fastUrl = (p: string) => (alt && !/^(blob:|https?:)/.test(p) ? `${location.protocol}//${alt}:${location.port}${fileUrl(p)}` : fileUrl(p));
+
+// ---------- breakdowns ----------
+/** The server's manifest, in the shape the Studio uses (paths as plain strings, names on shots and stems). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalize(b: any): Breakdown {
+  const m = b?.manifest;
+  if (!m) return { ...b, manifest: undefined };
+  const out: Manifest = {
+    ...m,
+    proxy: typeof m.proxy === "object" && m.proxy ? m.proxy.src : m.proxy,
+    peaks: typeof m.peaks === "object" && m.peaks ? m.peaks.src : m.peaks,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    shots: m.shots?.map((s: any) => ({ ...s, thumb: s.thumb ?? s.src })),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    stems: m.stems?.map((s: any) => ({ ...s, name: s.name ?? s.label })),
+  };
+  return { ...b, manifest: out };
+}
+const store = new Map<string, Breakdown>();
+const subs = new Set<() => void>();
+const polling = new Map<string, number>();
+let version = 0;
+const notify = () => {
+  version++;
+  subs.forEach((f) => f());
+};
+export const breakdownVersion = () => version;
+export function onBreakdowns(f: () => void) {
+  subs.add(f);
+  return () => void subs.delete(f);
+}
+export const breakdown = (film: string): Breakdown => store.get(film) ?? { state: "idle" };
+
+/** Start (or reuse) a film's breakdown and follow it until it is done. Safe to call often. */
+export function ensureBreakdown(film: string) {
+  if (polling.has(film) || store.get(film)?.state === "done") return;
+  polling.set(film, 0);
+  let wait = 600;
+  const tick = async (first: boolean) => {
+    try {
+      const r = await fetch(`/api/breakdown?film=${encodeURIComponent(film)}`, { method: first ? "POST" : "GET" });
+      const b = normalize((await r.json()) as Breakdown & { error?: string });
+      if (!r.ok && !b.state) throw new Error(b.error || `The breakdown failed (${r.status})`);
+      const prev = store.get(film);
+      if (JSON.stringify(prev) !== JSON.stringify(b)) {
+        store.set(film, b);
+        if (b.manifest?.peaks && b.manifest.peaks !== prev?.manifest?.peaks) peaksCache.delete(film);
+        if (b.manifest?.stems?.length !== prev?.manifest?.stems?.length) peaksCache.delete(film);
+        notify();
+      }
+      if (b.state === "done" || b.state === "error") return void polling.delete(film);
+    } catch (err) {
+      store.set(film, { ...breakdown(film), state: "error", error: String((err as Error).message ?? err) });
+      notify();
+      return void polling.delete(film);
+    }
+    wait = Math.min(2500, wait * 1.25);
+    polling.set(film, window.setTimeout(() => void tick(false), wait));
+  };
+  void tick(true);
+}
+export function retryBreakdown(film: string) {
+  store.delete(film);
+  window.clearTimeout(polling.get(film));
+  polling.delete(film);
+  ensureBreakdown(film);
+}
+
+// ---------- peaks (waveforms without decoding) ----------
+type Peaks = { rate: number; [stem: string]: number[] | number };
+const peaksCache = new Map<string, Promise<Peaks | null>>();
+const peaksReady = new Map<string, Peaks | null>();
+export function peaksOf(film: string): Peaks | null | undefined {
+  const m = breakdown(film).manifest;
+  if (!m?.peaks) return undefined;
+  if (!peaksCache.has(film)) {
+    const p = fetch(fileUrl(m.peaks) + `?v=${m.stems?.length ?? 0}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    peaksCache.set(film, p);
+    void p.then((v) => {
+      peaksReady.set(film, v);
+      notify();
+    });
+  }
+  return peaksReady.get(film);
+}
+/** Loudness 0..1 of a stem of a film at source time t (from the peaks), for drawing and for snapping by peak. */
+export function peakAt(film: string, stem: string | undefined, t: number) {
+  const p = peaksOf(film);
+  const arr = p?.[stem === "vocals" ? "voice" : stem || "mix"] ?? p?.mix;
+  if (!p || !Array.isArray(arr)) return 0;
+  const i = Math.floor(t * p.rate);
+  return i >= 0 && i < arr.length ? arr[i] / 255 : 0;
+}
+/** The loudest moment of a stem between a and b (source seconds). */
+export function loudest(film: string, stem: string | undefined, a: number, b: number) {
+  const p = peaksOf(film);
+  const arr = p?.[stem === "vocals" ? "voice" : stem || "mix"] ?? p?.mix;
+  if (!p || !Array.isArray(arr)) return null;
+  let best = -1,
+    at = a;
+  for (let i = Math.max(0, Math.floor(a * p.rate)); i < Math.min(arr.length, Math.ceil(b * p.rate)); i++)
+    if (arr[i] > best) {
+      best = arr[i];
+      at = i / p.rate;
+    }
+  return best > 20 ? at : null;
+}
+
+// ---------- sound: decoded lazily, within a budget ----------
+let ctx: AudioContext | null = null;
+export const audio = () => (ctx ??= new AudioContext({ latencyHint: "interactive" }));
+const bufs = new Map<string, Promise<AudioBuffer | null>>();
+const ready = new Map<string, AudioBuffer | null>();
+const BUDGET_S = 900; // about 300 MB of decoded stereo sound
+/** The file to decode for a sound: a film's own sound comes from its small proxy. */
+export function soundFile(src: string, film: string, stem?: string) {
+  if (stem === "mix" || src === film) return breakdown(film).manifest?.proxy ?? film;
+  return src;
+}
+export function bufferNow(file: string) {
+  const b = ready.get(file);
+  if (b) {
+    ready.delete(file);
+    ready.set(file, b); // most recently used last
+  }
+  return b;
+}
+export function loadBuffer(file: string): Promise<AudioBuffer | null> {
+  let p = bufs.get(file);
+  if (!p) {
+    p = fetch(fileUrl(file))
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((a) => audio().decodeAudioData(a))
+      .catch(() => null);
+    bufs.set(file, p);
+    void p.then((b) => {
+      ready.set(file, b);
+      let total = 0;
+      for (const v of ready.values()) total += v?.duration ?? 0;
+      for (const [k, v] of ready) {
+        if (total <= BUDGET_S || k === file) break;
+        total -= v?.duration ?? 0;
+        ready.delete(k);
+        bufs.delete(k);
+      }
+      notify();
+    });
+  }
+  return p;
+}
+
+// ---------- sprites ----------
+const sprites = new Map<string, HTMLImageElement>();
+export function spriteOf(m?: Manifest): HTMLImageElement | null {
+  if (!m?.sprite) return null;
+  let im = sprites.get(m.sprite.src);
+  if (!im) {
+    im = new Image();
+    im.decoding = "async";
+    im.crossOrigin = "anonymous";
+    im.src = fastUrl(m.sprite.src);
+    im.onload = notify;
+    sprites.set(m.sprite.src, im);
+  }
+  return im.complete && im.naturalWidth ? im : null;
+}
+
+// ---------- video elements: a small pool on the proxies ----------
+const POOL = 8;
+/** Called when a video has a new frame to show while paused (a seek finished, a file loaded). */
+let frameListener: () => void = () => {};
+export const onVideoFrame = (f: () => void) => (frameListener = f);
+type Slot = { el: HTMLVideoElement; key: string; used: number };
+const pool: Slot[] = [];
+let host: HTMLElement | null = null;
+export function setVideoHost(el: HTMLElement | null) {
+  host = el;
+  for (const s of pool) if (el && s.el.parentElement !== el) el.appendChild(s.el);
+}
+/** A video element showing `file`; `slot` lets two clips of one film preload side by side. */
+export function videoFor(file: string, slot: number | string = 0): HTMLVideoElement {
+  const key = `${file}#${slot}`;
+  let s = pool.find((x) => x.key === key);
+  if (!s) {
+    if (pool.length >= POOL) {
+      s = pool.reduce((a, b) => (a.used < b.used ? a : b));
+      s.el.pause();
+    } else {
+      const el = document.createElement("video");
+      el.muted = true;
+      el.playsInline = true;
+      el.preload = "auto";
+      el.crossOrigin = "anonymous";
+      el.className = "st-vid";
+      el.addEventListener("seeked", () => frameListener());
+      el.addEventListener("loadeddata", () => frameListener());
+      s = { el, key: "", used: 0 };
+      pool.push(s);
+      host?.appendChild(el);
+    }
+    s.key = key;
+    s.el.src = fastUrl(file);
+  }
+  s.used = performance.now();
+  return s.el;
+}
+export function showOnly(el: HTMLElement | null) {
+  for (const s of pool) {
+    const on = s.el === el;
+    if (s.el.classList.contains("on") !== on) s.el.classList.toggle("on", on);
+    if (!on && !s.el.paused) s.el.pause();
+  }
+}
+/** Pause every pooled video that is not drawn right now. */
+export function pauseExcept(keep: Set<HTMLVideoElement>) {
+  for (const s of pool) if (!keep.has(s.el) && !s.el.paused) s.el.pause();
+}
+export function pauseAll() {
+  for (const s of pool) s.el.pause();
+}
+export function releaseVideos() {
+  for (const s of pool) {
+    s.el.pause();
+    s.el.removeAttribute("src");
+    s.el.load();
+    s.el.remove();
+  }
+  pool.length = 0;
+}
+export const liveVideos = () => pool.length;

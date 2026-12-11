@@ -41,7 +41,9 @@
       }
     },
     "asarUnpack": [
-      "electron/layers.py"
+      "electron/layers.py",
+      "electron/sound-study.py",
+      "electron/breakdown.py"
     ]
   },
   "devDependencies": {

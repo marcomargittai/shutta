@@ -18,7 +18,65 @@ export type Audio = {
   cuts: number[];
   /** The sound in layers: the voice and the rest as their own files, the music's parts and each effect, named. */
   layers?: { voice: { src: string; env: number[] }; rest: { src: string; env: number[] }; music: SoundEvent[]; effects: SoundEvent[] } | null;
+  /** The sound design, measured per film (electron/sound-study.py). The per-shot part goes onto the shots' facts. */
+  study?: SoundStudy | null;
 };
+/**
+ * A moment where the picture jumps (a cut, a flash of brightness, a zoom or scale punch) and what the sound does
+ * within 100 ms of it: a hit or not, how many dB the mix rises, which stem carries it (drums, bass, other, voice).
+ */
+export type SyncEvent = { t: number; kind: "cut" | "flash" | "punch"; detail?: string | null; hit: boolean; db: number; stem: string | null };
+/** A film's sound design, measured. dB values are against the film's loudest moment; shares are % of the energy. */
+export type SoundStudy = {
+  version: number;
+  dur: number;
+  /** Energy share per stem (drums, bass, other, voice), in %. */
+  share_pct: Record<string, number>;
+  /** Loudness in tenths of the film, dB against its loudest tenth. */
+  arc_db: number[];
+  range_db: number;
+  hits: number;
+  hits_per_s: number;
+  /** Every hit: [time, dB rise, the stem that carries it]. */
+  hit_list: [number, number, string | null][];
+  cuts: number;
+  cuts_with_hit_pct: number;
+  hits_on_cuts_pct: number;
+  /** How much of the film has music (bass and other) running under it, in %. */
+  music_under_pct: number;
+  bpm: number | null;
+  key: string | null;
+  key_conf: number;
+  /** Quiet dips: [start, length, how loud what follows is (dB against the peak)]. */
+  dips: [number, number, number | null][];
+  /** Risers: [start, length]. */
+  risers: [number, number][];
+  last_big_hit_from_end: number | null;
+  last_hit_ring_s: number | null;
+  tail_db: number;
+  end_dominant: string;
+  /** Band balance, dB against the whole mix: sub, low, lowmid, mid, pres, air. */
+  bands: Record<string, number>;
+  fps: number;
+  sync: {
+    events: number;
+    cuts: number;
+    cuts_with_hit_pct: number | null;
+    flashes: number;
+    flashes_with_hit_pct: number | null;
+    punches: number;
+    punches_with_hit_pct: number | null;
+    /** Flashes and punches together. */
+    visual_with_hit_pct: number | null;
+    /** Of all the sound's hits, how many land on something the picture does. */
+    hits_on_picture_pct: number | null;
+    hit_db_avg: number | null;
+    hit_stems: Record<string, number>;
+  };
+  events: SyncEvent[];
+};
+/** One shot's sound, measured: level against the film's peak, stem mix in %, the hit at its cut, what happens inside. */
+export type ShotStudy = { start: number; seconds: number; db: number | null; mix: Record<string, number>; cut: { hit: boolean; db: number; stem: string | null } | null; hits: number; events: SyncEvent[] };
 /** One named sound in a film: where it starts, how long, what it is, how sure the tagger is (0 to 1). */
 export type SoundEvent = { t: number; d: number; label: string; kind: "music" | "effect"; score: number };
 
@@ -41,6 +99,11 @@ export type Node = {
   text?: string;
   /** text */
   size?: number;
+  /**
+   * section: this section is the project's look. Its pictures (liked first, up to three) go with every picture made
+   * in the project as style references, and its notes are added to every prompt. One per board.
+   */
+  look?: boolean;
   /** section: the beat this block plays, one of the project's beats (BoardFile.beats). A section with a beat is a block. */
   beat?: Beat;
   /** image, video */
@@ -104,7 +167,7 @@ export type Node = {
    * its versions. `shown` is the version on screen; `src` and `generation` always mirror it, so everything else
    * (the film strip, picks, references) just uses the node.
    */
-  made?: { prompt: string; model: string; kind: "image" | "video"; params?: Record<string, string | number | boolean>; refs?: string[] };
+  made?: { prompt: string; model: string; kind: "image" | "video"; params?: Record<string, string | number | boolean>; refs?: string[]; look?: false };
   versions?: Version[];
   shown?: number;
 };
@@ -120,6 +183,8 @@ export type Version = {
   prompt?: string;
   w?: number;
   h?: number;
+  /** The look pictures that went with this version (see Node.look), when the project's look was used. */
+  look?: string[];
 };
 
 /** A connector between two nodes, drawn as a thin line. Into a generate card it means "use this". */
@@ -190,3 +255,6 @@ export type View = { x: number; y: number; k: number };
 export type Tool = "move" | "hand" | "note" | "text" | "section" | "connect" | "generate";
 
 export type Box = { x: number; y: number; w: number; h: number };
+
+/** A breakdown's sound on the board is one line this tall; its stems, hits and mix live in the Studio. */
+export const SOUND_LINE = 52;

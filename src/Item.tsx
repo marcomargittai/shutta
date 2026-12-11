@@ -3,7 +3,8 @@ import { Icon } from "./icons";
 import { modelOf } from "./make";
 import { useMentionPicker } from "./Mentions";
 import { Player, clock, playerFor, setSolo, usePlayhead, useScrubKeys, useSolo, useStepped, useUnderPlayhead } from "./Player";
-import type { Node, NodeType, SoundEvent, Version } from "./types";
+import { studyBrief } from "./soundStudy";
+import { SOUND_LINE, type Node, type NodeType, type SoundEvent, type Version } from "./types";
 
 export const src = (p: string) => (p.startsWith("/") ? p : `/files/${p}`);
 
@@ -90,7 +91,8 @@ export const Item = memo(function Item(p: Props) {
     .join(" ");
   const dbl = (e: MouseEvent) => {
     e.stopPropagation();
-    if (node.type !== "sound") on.edit(node);
+    // a full sound strip is for scrubbing; the one-line sound opens the film in the Studio
+    if (node.type !== "sound" || node.h <= SOUND_LINE + 8) on.edit(node);
   };
   const handles = p.handle ? (
     <>
@@ -165,8 +167,26 @@ export const Item = memo(function Item(p: Props) {
         </div>
       ) : null}
       {node.type === "audio" ? <AudioCard node={node} /> : null}
-      {node.type === "sound" && node.audio ? <SoundStrip audio={node.audio} width={node.w - 24} /> : null}
-      {node.type === "video" && node.whole && node.src ? <Player film={node.src} cuts={node.cuts ?? []} share bare /> : null}
+      {node.type === "sound" && node.audio ? (
+        node.h <= SOUND_LINE + 8 ? (
+          <div className="sound-line" title="Double-click to open the film in the Studio: stems, hits and the mix">
+            <span className="mono">SOUND</span>
+            <span>
+              {node.audio.duration ? `${node.audio.duration.toFixed(1)} s` : ""}
+              {node.audio.words?.length ? ` · ${node.audio.words.length} words` : ""}
+              {node.audio.layers ? " · split into voice and music" : ""}
+            </span>
+            <span className="mono">DOUBLE-CLICK FOR STEMS AND HITS</span>
+          </div>
+        ) : (
+          <SoundStrip audio={node.audio} width={node.w - 24} />
+        )
+      ) : null}
+      {node.type === "video" && node.whole && node.src ? (
+        <RangeMark film={node.src} name={node.caption || node.title || "Film"} time={() => playerFor(node.src!).currentTime} length={() => playerFor(node.src!).duration}>
+          <Player film={node.src} cuts={node.cuts ?? []} share bare />
+        </RangeMark>
+      ) : null}
       {node.type === "video" && !node.whole && !node.made && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} near={p.near} /> : null}
       {node.type === "link" && !p.editing ? (
         <div className="link-body">
@@ -462,6 +482,7 @@ function SoundStrip({ audio, width }: { audio: NonNullable<Node["audio"]>; width
           {said ? <span className="tl-said">“{said.text}”</span> : null}
           {heard.length ? <span className="tl-heard">{heard.map((e) => e.label).join(" · ")}</span> : null}
         </span>
+        {audio.study ? <span className="tl-study" title="The sound design, measured. Select the strip or its section for the whole study.">{studyBrief(audio.study)}</span> : null}
       </div>
       <div
         className="tl-body"
@@ -537,6 +558,22 @@ function SoundStrip({ audio, width }: { audio: NonNullable<Node["audio"]>; width
             </Lane>
           </>
         ) : null}
+        {audio.study ? (
+          // How the sound answers the picture: every cut, flash and punch, lit when a sound hit lands on it.
+          <Lane name="Sync" solo={false}>
+            {audio.study.hit_list.map(([at, db, stem], i) => (
+              <span key={`h${i}`} className="tl-hit" style={{ left: pct(at) }} title={`Sound hit · ${clock(at)} · +${db} dB${stem ? ` on ${stem}` : ""}`} />
+            ))}
+            {audio.study.events.map((e, i) => (
+              <span
+                key={i}
+                className={`tl-sync ${e.kind}${e.hit ? " hit" : ""}`}
+                style={{ left: pct(e.t) }}
+                title={`${e.kind === "punch" ? `Punch (${e.detail})` : e.kind === "flash" ? "Flash" : e.detail ? "Hard change" : "Cut"} · ${clock(e.t)} · ${e.hit ? `hit +${e.db} dB${e.stem ? ` on ${e.stem}` : ""}` : "no hit"}`}
+              />
+            ))}
+          </Lane>
+        ) : null}
         {t !== null ? (
           <span className="tl-playhead" style={{ left: `calc(${(64 / width) * 100}% + ${(t / D) * (track / width) * 100}%)` }} />
         ) : null}
@@ -590,7 +627,69 @@ function Video({ path, near }: { path: string; near: boolean }) {
   }, [play]);
   return (
     <div className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
-      <video ref={ref} src={src(path)} muted loop playsInline preload="metadata" />
+      <RangeMark film={path} name={path.split("/").pop()!.replace(/\.[^.]+$/, "")} time={() => ref.current?.currentTime ?? 0} length={() => ref.current?.duration ?? 0}>
+        <video ref={ref} src={src(path)} muted loop playsInline preload="metadata" />
+      </RangeMark>
+    </div>
+  );
+}
+
+/**
+ * A part of a film, taken right on the board: with the pointer on the card, I marks where it starts and O where it
+ * ends (at the time it is playing). The part shows as a bar, with a chip you drag out as a card of its own.
+ */
+function RangeMark({ film, name, time, length, children }: { film: string; name: string; time: () => number; length: () => number; children: React.ReactNode }) {
+  const [r, setR] = useState<[number, number | null] | null>(null);
+  const over = useRef(false);
+  const dur = useRef(0);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!over.current || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+      const k = e.key.toLowerCase();
+      if (k !== "i" && k !== "o" && !(k === "escape" && r)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const t = Math.round(time() * 30) / 30;
+      if (k === "escape") setR(null);
+      else if (k === "i") setR((x) => [t, x?.[1] != null && x[1] > t ? x[1] : null]);
+      else setR((x) => (x && x[0] < t ? [x[0], t] : [Math.max(0, t - 2), t]));
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [r, time]);
+  const total = () => {
+    if (dur.current) return dur.current;
+    const d = length();
+    return (dur.current = Number.isFinite(d) && d > 0 ? d : 0);
+  };
+  const done = r && r[1] != null ? (r as [number, number]) : null;
+  const len = total();
+  return (
+    <div className="range-host" onPointerEnter={() => (over.current = true)} onPointerLeave={() => (over.current = false)}>
+      {children}
+      {r && len ? (
+        <div className="range-bar" title="Marked with I and O. Esc clears it">
+          <i style={{ left: `${(r[0] / len) * 100}%`, width: done ? `${((done[1] - done[0]) / len) * 100}%` : "2px" }} />
+        </div>
+      ) : null}
+      {done ? (
+        <span
+          className="range-chip"
+          draggable
+          onPointerDown={(e) => e.stopPropagation()}
+          onDragStart={(e) => {
+            const piece = { kind: "clip", film, name: `${name} · ${clock(done[0])} to ${clock(done[1])}`, in: done[0], dur: Math.round((done[1] - done[0]) * 30) / 30, src: film };
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("application/x-shutta-piece", JSON.stringify(piece));
+            e.dataTransfer.setData("text/plain", piece.name);
+          }}
+          title="Drag this part onto the board: it becomes a card of its own"
+        >
+          THIS PART · {(done[1] - done[0]).toFixed(1)} S
+        </span>
+      ) : r ? (
+        <span className="range-chip waiting">IN {clock(r[0])} · PRESS O FOR THE END</span>
+      ) : null}
     </div>
   );
 }
