@@ -66,6 +66,40 @@ export async function agentStatus() {
   }
 }
 
+let signing = null;
+/**
+ * Sign Claude Code in with the user's Claude account: `claude auth login` makes a sign-in link, the app opens it in
+ * the user's browser, and the command finishes by itself when they approve it there. One at a time.
+ */
+export async function agentLogin(openUrl) {
+  const bin = await findClaude();
+  if (!bin) throw new Error("Claude Code was not found. Install the Claude desktop app, or Claude Code.");
+  if (signing) return signing.url;
+  const child = spawn(bin, ["auth", "login", "--claudeai"], { env: { ...process.env, BROWSER: "/usr/bin/true" }, stdio: ["pipe", "pipe", "pipe"] });
+  signing = { child, url: "" };
+  const stop = setTimeout(() => child.kill(), 10 * 60 * 1000);
+  child.on("close", () => {
+    clearTimeout(stop);
+    signing = null;
+  });
+  return new Promise((resolve, reject) => {
+    let text = "";
+    const look = (d) => {
+      text += d;
+      const m = text.match(/https:\/\/\S+oauth\S+/);
+      if (m && signing && !signing.url) {
+        signing.url = m[0];
+        openUrl?.(m[0]);
+        resolve(m[0]);
+      }
+    };
+    child.stdout.on("data", look);
+    child.stderr.on("data", look);
+    child.on("error", (e) => reject(e));
+    setTimeout(() => !signing?.url && reject(new Error("Claude Code did not give a sign-in link")), 15000);
+  });
+}
+
 /**
  * Run one message. `send` gets simple events: { type: "text", text } as Claude writes, { type: "tool", name, detail }
  * when it uses a tool, { type: "done" } or { type: "error", error }. Returns when the turn is over.

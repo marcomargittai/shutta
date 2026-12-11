@@ -33,11 +33,11 @@ import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, us
 import type { Person } from "./live";
 import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type View, type Wire } from "./types";
 import { onFileChange } from "./live";
-import { boardFollowsCut, cutFollowsBoard, readCut } from "./filmSync";
+import { boardFollowsCut, cutFollowsBoard, filmOfCard, readCut } from "./filmSync";
 import { AssetsContext, type Asset } from "./Mentions";
 import { Sidebar } from "./Sidebar";
 import { exportFiles, Strip } from "./Strip";
-import { Chat, type ChatMessage, type PastChat } from "./Chat";
+import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
 import { Composer, type Draft, type Setup } from "./Composer";
 import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
@@ -517,7 +517,7 @@ function Canvas({
     }
     if ((n.type === "image" && n.shot && n.in) || (n.type === "sound" && n.in)) {
       const whole = nodes.find((k) => k.in === n.in && k.type === "video" && k.whole && isFilm(k.src));
-      const at = Number(n.shot?.start);
+      const at = Number(n.shot?.at ?? (n.shot?.film || n.shot?.still ? NaN : n.shot?.start));
       if (whole) return { id: whole.id, film: whole.src!, name: label(whole), ...(n.type === "image" && Number.isFinite(at) ? { at } : {}) };
     }
     return null;
@@ -3309,10 +3309,12 @@ function Canvas({
     if (one) setRightTab("details");
     // A breakdown shot: the film on the board and its timeline jump to where the shot starts.
     const n = one ? everyId.get(one) : undefined;
-    if (n?.shot && n.src && /-shot-\d+$/.test(n.id)) {
-      const el = playerFor(n.src.replace(/\/[^/]+$/, ".mp4"));
+    const film = n ? filmOfCard(n) : undefined;
+    const t = Number(n?.shot?.start);
+    if (n?.shot && film && !n.shot.still && Number.isFinite(t) && /-shot-\d+$/.test(n.id)) {
+      const el = playerFor(film);
       el.pause();
-      el.currentTime = Number(n.shot.start) + 0.01;
+      el.currentTime = t + 0.01;
     }
   }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
   const showClaude = rightTab === "claude" && chatOpen;
@@ -3899,7 +3901,16 @@ function Canvas({
                 onChat={() => {
                   setRightTab("claude");
                   setChatOpen(true);
-                  setReceipt("");
+                  if (setup && !setup.agent.ready) {
+                    // the chip says "Sign Claude in": it does, in the browser
+                    setReceipt("The Claude sign-in page is open in your browser. Approve it there.");
+                    void signInClaude()
+                      .then((ok) => {
+                        setReceipt(ok ? "Claude is connected" : "Claude is not signed in yet");
+                        void fetch("/api/setup").then((r) => r.json()).then(setSetup);
+                      })
+                      .catch((e) => setReceipt(String(e.message ?? e)));
+                  } else setReceipt("");
                 }}
                 chatShown={showClaude && rightOpen}
                 onDismiss={() => setReceipt("")}

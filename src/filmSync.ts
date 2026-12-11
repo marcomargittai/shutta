@@ -11,7 +11,8 @@ type Clip = { id: string; track: string; kind: string; film: string; in: number;
 type Cut = { film: string; main?: string; clips: Clip[]; history?: { by?: string; label?: string }[] };
 
 /** The film a shot card is cut from: its picture sits in a folder named after the film. */
-export const filmOfCard = (n: Node) => (n.type === "image" && n.shot && n.src ? n.src.replace(/\/[^/]+$/, ".mp4") : undefined);
+export const filmOfCard = (n: Node) =>
+  n.type === "image" && n.shot && n.src ? (typeof n.shot.film === "string" ? n.shot.film : n.shot.still ? n.src : n.src.replace(/\/[^/]+$/, ".mp4")) : undefined;
 const range = (n: Node) => {
   const a = Number(n.shot?.start);
   return { a, b: a + Math.max(0.05, Number(n.shot?.seconds ?? 0)) };
@@ -20,6 +21,8 @@ const range = (n: Node) => {
 export const clipOfCard = (c: Clip, n: Node, film = filmOfCard(n)) => overlapOf(c, n, film) > 0;
 /** How much of the shorter of the two the clip and the card share (0 when they are not the same moment). */
 const overlapOf = (c: Clip, n: Node, film = filmOfCard(n)) => {
+  // a still frame (a match cut of pictures): the card is that picture
+  if (c.kind === "still" || n.shot?.still) return c.kind === "still" && (c as Clip & { src?: string }).src === n.src ? 1 : 0;
   if (!film || c.film !== film) return 0;
   const { a, b } = range(n);
   const o = Math.min(b, c.in + c.dur) - Math.max(a, c.in);
@@ -73,13 +76,19 @@ export async function cutFollowsBoard(board: string, whole: Node, cards: Node[],
       board,
       id,
       film,
-      adds.map((n) => ({ op: "add", film: filmOfCard(n), in: Number(n.shot!.start), dur: Number(n.shot!.seconds), name: n.caption?.split(" ·")[0] || "Shot", how: "append" })),
+      adds.map((n) =>
+        n.shot?.still
+          ? { op: "add", kind: "still", film: n.src, dur: Number(n.shot.seconds), name: n.caption?.split(" ·")[0] || "Still", how: "append" }
+          : { op: "add", film: filmOfCard(n), in: Number(n.shot!.start), dur: Number(n.shot!.seconds), name: n.caption?.split(" ·")[0] || "Shot", how: "append" },
+      ),
       adds.length === 1 ? "Added a shot on the board" : `Added ${adds.length} shots on the board`,
     );
   }
   if (gone.length || adds.length) e = (await readCut(board, id, film)) ?? e;
   ms = mainClips(e);
   // the order: each card's clips, cards in board order; clips without a card keep their place after
+  // a looping film (a card used more than once in the cut) keeps its order: the board cannot say which loop moved
+  if (cards.some((n) => ms.filter((c) => bestCard(c, cards) === n).length > 1)) return;
   const want: string[] = [];
   for (const n of cards) for (const c of ms) if (bestCard(c, cards) === n && !want.includes(c.id)) want.push(c.id);
   const now = ms.map((c) => c.id).filter((x) => want.includes(x));
@@ -99,7 +108,9 @@ export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, u
     let card = bestCard(c, cards) ?? bestCard(c, add);
     if (!card) {
       // a shot from another film: a copy of its card from wherever it is on the board
-      const src = bestCard(c, all.filter((n) => n.type === "image" && !!n.shot && n.in !== sec.id));
+      // only a shot of another film (never this film's own card, wherever it sits right now)
+      const own = new Set(cards.map((n) => n.id.replace(/-shot-\d+$/, "")));
+      const src = bestCard(c, all.filter((n) => n.type === "image" && !!n.shot && !!n.in && n.in !== sec.id && !own.has(n.id.replace(/-shot-\d+$/, "")) && !/^image-/.test(n.id)));
       if (src) {
         card = { ...src, id: uid("image"), in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, liked: undefined, comments: undefined } as Node;
         add.push(card);

@@ -147,8 +147,27 @@ function Message({ m, onGo, nodeOf, writing }: { m: ChatMessage; onGo: (id: stri
 }
 
 /** How to connect Claude: a one-time sign-in to Claude Code on this Mac, with your own Claude account. */
+/** Sign Claude Code in: the sign-in page opens in the browser, and this waits until it is done (up to 5 minutes). */
+export async function signInClaude(): Promise<boolean> {
+  const r = await fetch("/api/agent/login", { method: "POST", headers: { "x-film-board": "1" } });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "Could not start the sign-in");
+  for (let i = 0; i < 150; i++) {
+    await new Promise((ok) => setTimeout(ok, 2000));
+    const s = (await fetch("/api/setup").then((x) => x.json()).catch(() => null)) as { agent?: { ready?: boolean } } | null;
+    if (s?.agent?.ready) return true;
+  }
+  return false;
+}
+
 function SetupClaude({ reason, bin, onCheck }: { reason?: string; bin?: string; onCheck: () => void }) {
   const command = `"${bin ?? "claude"}" auth login`;
+  const [state, setState] = useState<"" | "waiting" | "failed">("");
+  const go = () => {
+    setState("waiting");
+    void signInClaude()
+      .then((ok) => (setState(ok ? "" : "failed"), onCheck()))
+      .catch(() => setState("failed"));
+  };
   return (
     <div className="chat-setup">
       <b>{reason === "missing" ? "Claude Code is not on this Mac" : "Connect Claude once"}</b>
@@ -156,13 +175,23 @@ function SetupClaude({ reason, bin, onCheck }: { reason?: string; bin?: string; 
         <p>Install the Claude desktop app (it brings Claude Code along), then reopen Shutta.</p>
       ) : (
         <>
-          <p>Claude in the board runs on your own Claude account through the Claude Code that comes with the Claude app. Sign it in once: paste this in Terminal and follow the browser.</p>
-          <code>{command}</code>
-          <p>When Terminal says you are logged in, come back here.</p>
+          <p>Claude in the board runs on your own Claude account, through the Claude Code that comes with the Claude app. Sign it in once.</p>
           <div className="chat-setup-actions">
-            <CopyButton text={command} />
-            <button onClick={onCheck}>Check again</button>
+            <button onClick={go} disabled={state === "waiting"}>
+              {state === "waiting" ? "Waiting for the browser" : "Sign in with Claude"}
+            </button>
           </div>
+          {state === "waiting" ? <p>The Claude sign-in page is open in your browser. Approve it there, then come back.</p> : null}
+          {state === "failed" ? (
+            <>
+              <p>That did not finish. You can also paste this in Terminal and follow the browser:</p>
+              <code>{command}</code>
+              <div className="chat-setup-actions">
+                <CopyButton text={command} />
+                <button onClick={onCheck}>Check again</button>
+              </div>
+            </>
+          ) : null}
         </>
       )}
     </div>

@@ -129,7 +129,7 @@ async function agentOptions() {
 
 async function serve() {
   const makeUi = dev ? devUi : builtUi;
-  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
+  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com)\//.test(u) && shell.openExternal(u), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
   try {
     return await startServer({ ...options, port, share, join: openRemote });
   } catch (error) {

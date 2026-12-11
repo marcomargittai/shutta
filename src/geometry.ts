@@ -338,7 +338,9 @@ export function orderFrames(all: Node[], secId: string, ids?: string[]): Node[] 
   const frames = framesInOrder(sec, all);
   const rank = (n: Node) => {
     const i = ids ? ids.indexOf(n.id) : -1;
-    return ids ? (i < 0 ? 1e9 + frames.indexOf(n) : i) : Number.isFinite(Number(n.shot?.start)) && /-shot-\d+$/.test(n.id) ? Number(n.shot!.start) : 1e9 + frames.indexOf(n);
+    // a shot's place in its film: `at` when it was cut from other sources, else where it starts in the film
+    const t = Number(n.shot?.at ?? n.shot?.start);
+    return ids ? (i < 0 ? 1e9 + frames.indexOf(n) : i) : Number.isFinite(t) && /-shot-\d+$/.test(n.id) ? t : 1e9 + frames.indexOf(n);
   };
   const sorted = [...frames].sort((a, b) => rank(a) - rank(b));
   // one long row in that order: the layout wraps it
