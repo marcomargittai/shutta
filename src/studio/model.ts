@@ -107,6 +107,22 @@ export type Alt = Pick<Clip, "kind" | "film" | "src" | "stem" | "in" | "dur" | "
 /** One change to an edit, newest last: who made it (you by hand, or Claude through /api/studio/ops) and what. */
 export type Change = { at: number; by: "you" | "claude" | "board"; label: string };
 
+/**
+ * A rendered master: the editor's curve tanh(x) / tanh(1.2) * 0.89, raised by `gain` dB, into a soft-knee limiter that
+ * never passes `ceiling` (it starts bending at knee * ceiling). The glasses film v28 was mastered +2.9 dB into 0.85.
+ */
+export type Glue = { gain: number; ceiling: number; knee?: number };
+/** The whole-mix curve of a cut's glue at sample value x (x unbounded). */
+export function glueAt(glue: boolean | Glue | undefined, x: number) {
+  if (!glue) return x;
+  if (glue === true) return Math.tanh((1.05 * 0.89 * Math.tanh(x)) / Math.tanh(1.2)) / Math.tanh(1.05);
+  const y = ((Math.tanh(x) / Math.tanh(1.2)) * 0.89 * 10 ** (glue.gain / 20)),
+    c = glue.ceiling,
+    k = (glue.knee ?? 0.5) * c,
+    a = Math.abs(y);
+  return a < k ? y : Math.sign(y) * (k + (c - k) * Math.tanh((a - k) / (c - k)));
+}
+
 export type Edit = {
   version: 1;
   film: string;
@@ -117,7 +133,7 @@ export type Edit = {
    * The whole mix through a soft saturating limiter, as the glasses film's sound editor plays and renders it:
    * tanh(1.05 * 0.89 * tanh(x) / tanh(1.2)) / tanh(1.05). Loud peaks round off instead of clipping.
    */
-  glue?: boolean;
+  glue?: boolean | Glue;
   tracks: Track[];
   clips: Clip[];
   touched?: boolean;

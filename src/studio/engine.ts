@@ -6,7 +6,7 @@
 import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
 import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
-import { clamp, clipOf, end, FPS, fileUrl, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
+import { clamp, clipOf, end, FPS, fileUrl, glueAt, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
 
 export const HW = 172; // track headers
 /** " from <film>" for history labels, when the Studio has told us the film's name. */
@@ -1352,21 +1352,21 @@ export class Engine {
       this.shaper = a.createWaveShaper();
       this.master.connect(pre).connect(this.shaper).connect(a.destination);
     }
-    const glue = !!this.edit.glue;
+    const glue = JSON.stringify(this.edit.glue ?? false);
     if (this.shaper && this.glued !== glue) {
       this.glued = glue;
       const n = 8193,
         cv = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const x = ((i / (n - 1)) * 2 - 1) * 4;
-        cv[i] = glue ? Math.tanh((1.05 * 0.89 * Math.tanh(x)) / Math.tanh(1.2)) / Math.tanh(1.05) : x;
+        cv[i] = glueAt(this.edit.glue, x);
       }
       this.shaper.curve = cv;
     }
     return this.master;
   }
   private shaper?: WaveShaperNode;
-  private glued?: boolean;
+  private glued?: string;
   private restart(at = this.now()) {
     const a = audio();
     this.kill();

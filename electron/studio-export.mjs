@@ -211,7 +211,13 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
     // the cut's soft limiter on the whole mix (src/studio/model.ts Edit.glue), the same curve the viewer plays
     const last = graph.length - 1;
     graph[last] = graph[last].replace(/\[aout\]$/, "[araw]");
-    const f = "tanh(1.05*0.89*tanh(val(CH))/tanh(1.2))/tanh(1.05)";
+    const g = edit.glue;
+    // same curves as glueAt in src/studio/model.ts
+    let f = "tanh(1.05*0.89*tanh(val(CH))/tanh(1.2))/tanh(1.05)";
+    if (typeof g === "object") {
+      const c = Number(g.ceiling) || 1, k = (Number(g.knee) || 0.5) * c, G = 10 ** ((Number(g.gain) || 0) / 20);
+      f = `st(0,tanh(val(CH))/tanh(1.2)*0.89*${G.toFixed(6)});st(1,abs(ld(0)));if(lt(ld(1),${k.toFixed(6)}),ld(0),sgn(ld(0))*(${k.toFixed(6)}+${(c - k).toFixed(6)}*tanh((ld(1)-${k.toFixed(6)})/${(c - k).toFixed(6)})))`;
+    }
     graph.push(`[araw]aeval=exprs='${f.replace("CH", "0")}|${f.replace("CH", "1")}':c=same[aout]`);
   }
   const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
