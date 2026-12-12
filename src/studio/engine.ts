@@ -3,7 +3,7 @@
  * something changed (or every frame while playing). Sound plays through Web Audio with curved fades; the picture is
  * the top visible clip, shown by a pooled <video> on the film's low-resolution proxy, kept in sync with the sound clock.
  */
-import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, spriteOf, videoFor, pauseAll } from "./media";
+import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
 import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
 import { clamp, clipOf, end, FPS, fileUrl, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
@@ -14,7 +14,6 @@ export const filmNames = new Map<string, string>();
 const filmLabel = (f: string) => (filmNames.get(f) ? ` from ${filmNames.get(f)}` : "");
 export const RULER = 26;
 export const EVENTS = 22;
-const TOP = RULER + EVENTS;
 const EDGE = 7;
 
 type Op =
@@ -36,6 +35,8 @@ export type EngineHost = {
   onChange: (what: "sel" | "edit" | "time" | "play" | "view") => void;
   save: (e: Edit) => void;
   toast: (s: string) => void;
+  /** A comment's pin on the ruler was clicked. */
+  onNote?: (id: string) => void;
 };
 
 export class Engine {
@@ -79,6 +80,14 @@ export class Engine {
   private dead = false;
   /** Bumped on every edit: tells the inspector to read again. */
   rev = 0;
+  /** Resolved comments show on the ruler too (faded) when this is on. */
+  showDone = false;
+  /** The comment open on the picture: its pin on the ruler is drawn larger. */
+  openNote: string | null = null;
+  /** The comments drawn on the ruler right now (resolved ones only when showDone). */
+  notesShown() {
+    return (this.edit.notes ?? []).filter((n) => this.showDone || !n.done);
+  }
 
   constructor(
     private host: EngineHost,
@@ -133,12 +142,12 @@ export class Engine {
   isMain = (c: Clip) => c.track === this.main;
   th = (t: Track) => (t.kind === "video" ? (t.id === this.main ? 58 : 44) : this.view === "lanes" ? 50 : 20);
   trackY(i: number) {
-    let y = TOP - this.sy;
+    let y = this.top - this.sy;
     for (let k = 0; k < i; k++) y += this.th(this.edit.tracks[k]);
     return y;
   }
   trackAt(y: number) {
-    let top = TOP - this.sy;
+    let top = this.top - this.sy;
     for (let i = 0; i < this.edit.tracks.length; i++) {
       const h = this.th(this.edit.tracks[i]);
       if (y >= top && y < top + h) return i;
@@ -199,7 +208,7 @@ export class Engine {
     const W = this.W - HW;
     this.pps = clamp(this.pps, 6, 4000);
     this.t0 = clamp(this.t0, -20 / this.pps, Math.max(-20 / this.pps, this.length + 2 - W / this.pps));
-    this.sy = clamp(this.sy, 0, Math.max(0, this.tracksH() + 60 - (this.H - TOP)));
+    this.sy = clamp(this.sy, 0, Math.max(0, this.tracksH() + 60 - (this.H - this.top)));
   }
   /** Show a moment of the film itself (seconds in its source): select the main-line clip that plays it, playhead on it, in view. */
   reveal(film: string, at: number) {
@@ -247,7 +256,7 @@ export class Engine {
   dragScroll(y: number) {
     const before = this.sy;
     if (y > this.H - 28) this.sy += 10;
-    else if (y < TOP + 6 && y > TOP - 10) this.sy -= 10;
+    else if (y < this.top + 6 && y > this.top - 10) this.sy -= 10;
     this.clampView();
     if (this.sy !== before) this.dirty();
   }
@@ -507,6 +516,13 @@ export class Engine {
         c.tf = p.move?.tf ? { ...p.move.tf } : undefined;
         c.tf2 = p.move?.tf2 ? { ...p.move.tf2 } : undefined;
       }
+    });
+  }
+  /** Live captions on or off: one or two words at a time, from the words of whatever plays, so they follow the cut. */
+  liveCaptions(on = !this.edit.captions?.on) {
+    this.label = on ? "Live captions on" : "Live captions off";
+    this.change(() => {
+      this.edit.captions = { ...(this.edit.captions ?? {}), on, words: this.edit.captions?.words ?? 2 };
     });
   }
   /** Captions: a text card for each line said in the cut, timed to where it plays now. */
@@ -879,6 +895,30 @@ export class Engine {
     }
     return [];
   }
+  /**
+   * The beat and cuts-and-hits strip shows only when the cut has music: a sound clip from a music stem (drums, bass,
+   * music and effects), or a sound track or clip named as music (Music, Song, Bed, Beat). A film's own sound is not
+   * music, even when a beat was found in it.
+   */
+  private musicCache: { key: string; on: boolean } | null = null;
+  hasMusic() {
+    const key = `${this.rev}:${this.mv}:${this.edit.clips.length}:${this.edit.tracks.length}`;
+    if (this.musicCache?.key !== key) {
+      const named = (s?: string) => !!s && /\b(music|song|songs|bed|beat|beats|soundtrack)\b/i.test(s);
+      const on =
+        this.edit.tracks.some((t) => t.kind === "audio" && (named(t.name) || t.stem === "music") && this.edit.clips.some((c) => c.track === t.id)) ||
+        this.edit.clips.some((c) => c.kind === "audio" && (c.stem === "other" || c.stem === "drums" || c.stem === "bass" || c.stem === "music" || named(c.name)));
+      this.musicCache = { key, on };
+    }
+    return this.musicCache.on;
+  }
+  /** Height of the beat strip under the ruler: none without music, so the tracks get the room. */
+  get evH() {
+    return this.hasMusic() ? EVENTS : 0;
+  }
+  get top() {
+    return RULER + this.evH;
+  }
   bpm() {
     for (const c of this.edit.clips) {
       const b = breakdown(c.film).manifest?.beats;
@@ -924,7 +964,7 @@ export class Engine {
   private snapFor(cands: number[], skip: Set<string>) {
     const targets: number[] = [this.head, 0];
     for (const c of this.edit.clips) if (!skip.has(c.id)) targets.push(c.start, end(c));
-    for (const e of this.events()) targets.push(e.t);
+    for (const e of this.events()) if (e.kind !== "beat" || this.evH) targets.push(e.t);
     let best: { d: number; t: number } | null = null;
     const lim = 9 / this.pps;
     for (const a of cands)
@@ -988,20 +1028,32 @@ export class Engine {
       this.op = { type: "pan", x: e.clientX, t0: this.t0, y: e.clientY, sy: this.sy };
       return;
     }
-    if (this.tool === "range" && x >= HW && y >= TOP) {
+    if (this.tool === "range" && x >= HW && y >= this.top) {
       const t = this.snapT(this.T(x));
       this.op = { type: "range", t };
       this.setRange(null);
       return;
     }
-    if (x < HW && y >= TOP) {
+    if (x < HW && y >= this.top) {
       const h = this.headerHit(x, y);
       if (h?.b === "mute") this.setTrack(h.t.id, { mute: !h.t.mute });
       else if (h?.b === "solo") this.setTrack(h.t.id, { solo: !h.t.solo });
       else if (h) this.select(this.edit.clips.filter((c) => c.track === h.t.id).map((c) => c.id), e.shiftKey);
       return;
     }
-    if (y < TOP) {
+    if (y < RULER && x >= HW && this.host.onNote) {
+      // a comment's pin: open it
+      let best: { id: string; d: number } | null = null;
+      for (const n of this.notesShown()) {
+        const d = Math.abs(this.X(n.t) - x);
+        if (d <= 8 && (!best || d < best.d)) best = { id: n.id, d };
+      }
+      if (best) {
+        this.host.onNote(best.id);
+        return;
+      }
+    }
+    if (y < this.top) {
       this.op = { type: "scrub" };
       this.seek(this.snapT(this.T(x)));
       return;
@@ -1193,7 +1245,7 @@ export class Engine {
   private cursor(x: number, y: number) {
     const cv = this.host.canvas;
     let c = "default";
-    if (y < TOP && x >= HW) c = "text";
+    if (y < this.top && x >= HW) c = "text";
     else if (x < HW) c = this.headerHit(x, y)?.b ? "pointer" : "default";
     else if (this.tool === "blade") c = "crosshair";
     else {
@@ -1225,7 +1277,7 @@ export class Engine {
   };
   private dbl = (e: MouseEvent) => {
     const { x, y } = this.local(e);
-    if (y < TOP) return this.fit();
+    if (y < this.top) return this.fit();
     const h = this.hit(x, y);
     if (h) {
       // double-click a clip: the playhead goes to it and the view frames it
@@ -1293,11 +1345,28 @@ export class Engine {
   private out() {
     const a = audio();
     if (!this.master) {
+      // master -> 1/4 -> shaper (straight, or the cut's glue) -> speakers: the shaper sees up to 4x full scale
       this.master = a.createGain();
-      this.master.connect(a.destination);
+      const pre = a.createGain();
+      pre.gain.value = 0.25;
+      this.shaper = a.createWaveShaper();
+      this.master.connect(pre).connect(this.shaper).connect(a.destination);
+    }
+    const glue = !!this.edit.glue;
+    if (this.shaper && this.glued !== glue) {
+      this.glued = glue;
+      const n = 8193,
+        cv = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = ((i / (n - 1)) * 2 - 1) * 4;
+        cv[i] = glue ? Math.tanh((1.05 * 0.89 * Math.tanh(x)) / Math.tanh(1.2)) / Math.tanh(1.05) : x;
+      }
+      this.shaper.curve = cv;
     }
     return this.master;
   }
+  private shaper?: WaveShaperNode;
+  private glued?: boolean;
   private restart(at = this.now()) {
     const a = audio();
     this.kill();
@@ -1541,13 +1610,13 @@ export class Engine {
     // tracks
     g.save();
     g.beginPath();
-    g.rect(0, TOP, W, H - TOP);
+    g.rect(0, this.top, W, H - this.top);
     g.clip();
     const solo = this.edit.tracks.some((t) => t.solo && t.kind === "audio");
     this.edit.tracks.forEach((t, i) => {
       const y = this.trackY(i),
         h = this.th(t);
-      if (y > H || y + h < TOP) return;
+      if (y > H || y + h < this.top) return;
       g.fillStyle = t.id === this.main ? c.surface2 : i % 2 ? c.surface : c.surface2;
       g.fillRect(HW, y, W - HW, h);
       g.fillStyle = c.line;
@@ -1558,23 +1627,23 @@ export class Engine {
         g.fillRect(0, y - 1, W, 2);
       }
     });
-    // downbeats, faint, through every track
-    for (const ev of this.events())
+    // downbeats, faint, through every track (only with music under the cut)
+    for (const ev of this.evH ? this.events() : [])
       if (ev.kind === "beat" && ev.s >= 1) {
         const x = Math.round(this.X(ev.t)) + 0.5;
         if (x < HW || x > W) continue;
         g.fillStyle = c.line;
-        g.fillRect(x, TOP, 1, H - TOP);
+        g.fillRect(x, this.top, 1, H - this.top);
       }
     // clips
     g.save();
     g.beginPath();
-    g.rect(HW, TOP, W - HW, H - TOP);
+    g.rect(HW, this.top, W - HW, H - this.top);
     g.clip();
     this.edit.tracks.forEach((t, i) => {
       const y = this.trackY(i),
         h = this.th(t);
-      if (y > H || y + h < TOP) return;
+      if (y > H || y + h < this.top) return;
       const dim = t.mute || (solo && t.kind === "audio" && !t.solo);
       for (const cl of this.edit.clips) if (cl.track === t.id) this.drawClip(g, cl, y + 3, h - 6, dim);
     });
@@ -1584,10 +1653,10 @@ export class Engine {
         b = this.X(this.range[1]);
       g.fillStyle = c.ink;
       g.globalAlpha = 0.07;
-      g.fillRect(a, TOP, b - a, H - TOP);
+      g.fillRect(a, this.top, b - a, H - this.top);
       g.globalAlpha = 1;
-      g.fillRect(Math.round(a), TOP, 1.5, H - TOP);
-      g.fillRect(Math.round(b) - 1, TOP, 1.5, H - TOP);
+      g.fillRect(Math.round(a), this.top, 1.5, H - this.top);
+      g.fillRect(Math.round(b) - 1, this.top, 1.5, H - this.top);
     }
     // drop preview: solid, named, never thinner than 24 px
     const gh = this.dropGhost;
@@ -1625,11 +1694,11 @@ export class Engine {
     g.restore();
     // headers
     g.fillStyle = c.surface;
-    g.fillRect(0, TOP, HW, H - TOP);
+    g.fillRect(0, this.top, HW, H - this.top);
     this.edit.tracks.forEach((t, i) => {
       const y = this.trackY(i),
         h = this.th(t);
-      if (y > H || y + h < TOP) return;
+      if (y > H || y + h < this.top) return;
       g.fillStyle = c.line;
       g.fillRect(0, y + h - 1, HW, 1);
       const col = t.kind === "video" ? c.pic : this.stemColor(t.stem);
@@ -1672,21 +1741,21 @@ export class Engine {
       }
     });
     g.fillStyle = c.line;
-    g.fillRect(HW - 1, TOP, 1, H - TOP);
+    g.fillRect(HW - 1, this.top, 1, H - this.top);
     g.restore();
 
     // ruler + events
     g.fillStyle = c.surface;
-    g.fillRect(0, 0, W, TOP);
+    g.fillRect(0, 0, W, this.top);
     g.fillStyle = c.line;
     g.fillRect(0, RULER - 0.5, W, 1);
-    g.fillRect(0, TOP - 1, W, 1);
+    g.fillRect(0, this.top - 1, W, 1);
     const steps = [1 / FPS, 2 / FPS, 5 / FPS, 0.5, 1, 2, 5, 10, 30, 60];
     const major = steps.find((s) => s * this.pps >= 72) ?? 60;
     const minor = steps.find((s) => s * this.pps >= 9) ?? major;
     g.save();
     g.beginPath();
-    g.rect(HW, 0, W - HW, TOP);
+    g.rect(HW, 0, W - HW, this.top);
     g.clip();
     // the edit's length, shaded
     g.fillStyle = c.surface2;
@@ -1709,8 +1778,9 @@ export class Engine {
         g.fillText(major < 1 ? `${t.toFixed(t % 1 ? 2 : 0)}S` : `${Math.round(t)}S`, x + 4, 11);
       }
     }
-    // song parts, from the music under the cut, as quiet bands with their names
-    for (const pt of this.parts()) {
+    // song parts, from the music under the cut, as quiet bands with their names (only when the cut has music)
+    const strip = this.evH > 0;
+    for (const pt of strip ? this.parts() : []) {
       const x0 = this.X(pt.start),
         x1 = this.X(pt.end);
       if (x1 < HW || x0 > W) continue;
@@ -1724,12 +1794,12 @@ export class Engine {
       }
     }
     // events: cuts as lines, beats as ticks, hits as dots sized by strength
-    for (const ev of this.events()) {
+    for (const ev of strip ? this.events() : []) {
       const x = this.X(ev.t);
       if (x < HW - 4 || x > W + 4) continue;
       if (ev.kind === "beat") {
         g.fillStyle = c.muted;
-        g.fillRect(Math.round(x), TOP - (ev.s >= 1 ? 9 : 5), 1, ev.s >= 1 ? 8 : 4);
+        g.fillRect(Math.round(x), this.top - (ev.s >= 1 ? 9 : 5), 1, ev.s >= 1 ? 8 : 4);
       } else if (ev.kind === "cut") {
         g.fillStyle = c.faint;
         g.fillRect(Math.round(x), RULER + 3, 1, EVENTS - 6);
@@ -1742,13 +1812,35 @@ export class Engine {
         g.globalAlpha = 1;
       }
     }
+    // comments: a pin on the ruler for each, resolved ones faded
+    for (const n of this.notesShown()) {
+      const x = this.X(n.t);
+      if (x < HW - 8 || x > W + 8) continue;
+      const big = n.id === this.openNote;
+      const r = big ? 6 : 4.5;
+      g.globalAlpha = n.done ? 0.35 : 1;
+      g.fillStyle = c.ink;
+      g.fillRect(Math.round(x) - 0.5, 4 + r, 1, RULER - 5 - r);
+      g.beginPath();
+      g.arc(x, 4 + r, r, 0, Math.PI * 2);
+      if (n.by === "claude") {
+        g.fillStyle = c.surface;
+        g.fill();
+        g.lineWidth = 1.5;
+        g.strokeStyle = c.ink;
+        g.stroke();
+      } else g.fill();
+      g.globalAlpha = 1;
+    }
     g.restore();
     g.fillStyle = c.muted;
     g.font = "10px 'TV Mono', ui-monospace, monospace";
     g.textBaseline = "middle";
     g.fillText("TIME", 12, RULER / 2 + 1);
-    const bpm = this.bpm();
-    g.fillText(bpm ? `BEAT ${bpm} BPM` : "CUTS & HITS", 12, RULER + EVENTS / 2);
+    if (strip) {
+      const bpm = this.bpm();
+      g.fillText(bpm ? `BEAT ${bpm} BPM` : "CUTS & HITS", 12, RULER + EVENTS / 2);
+    }
 
     // snap line, hover line, playhead
     g.save();
@@ -1803,6 +1895,7 @@ export class Engine {
       g.fillStyle = c.surface3;
       g.fillRect(x0, y, w, h);
       this.filmstrip(g, cl, x0, y, w, h);
+      if (cl.track === this.main) this.covered(g, cl, x0, y, w, h);
     } else if (cl.kind === "text") {
       g.fillStyle = c.ink;
       g.globalAlpha = (dim ? 0.38 : 1) * 0.85;
@@ -1925,10 +2018,26 @@ export class Engine {
     const a = Math.max(x0, HW - tw);
     const start = x0 + Math.floor((a - x0) / tw) * tw;
     for (let x = start; x < Math.min(x0 + w, this.W); x += tw) {
-      const t = cl.in + ((x - x0 + tw / 2) / this.pps) * speedOf(cl);
-      const i = clamp(Math.round(t / sp.every), 0, sp.count - 1);
+      // the source moment under the tile's middle, kept inside the clip (a last, cut-off tile never shows the tail past it)
+      const t = cl.in + clamp((x - x0 + Math.min(tw, x0 + w - x) / 2) / this.pps, 0, cl.dur) * speedOf(cl);
+      const i = spriteCell(m, t);
       g.drawImage(im, (i % sp.cols) * sp.tw, Math.floor(i / sp.cols) * sp.th, sp.tw, sp.th, x, y, tw, h);
     }
+  }
+  // where a picture layer plays over a main-line clip, the main line is not what you see: shade those frames
+  private covered(g: CanvasRenderingContext2D, cl: Clip, x0: number, y: number, w: number, h: number) {
+    const hidden = new Set(this.edit.tracks.filter((t) => t.kind !== "video" || t.id === this.main || t.mute).map((t) => t.id));
+    const a = cl.start, b = cl.start + cl.dur;
+    g.save();
+    g.fillStyle = "rgba(0,0,0,0.62)";
+    for (const o of this.edit.clips) {
+      if (hidden.has(o.track) || (o.kind !== "video" && o.kind !== "still")) continue;
+      const s = Math.max(a, o.start), e = Math.min(b, o.start + o.dur);
+      if (e <= s) continue;
+      const xa = Math.max(x0, x0 + (s - a) * this.pps), xb = Math.min(x0 + w, x0 + (e - a) * this.pps);
+      if (xb > xa) g.fillRect(xa, y, xb - xa, h);
+    }
+    g.restore();
   }
   private preloaded: unknown = null;
   private stillImg(src: string) {

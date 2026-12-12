@@ -105,8 +105,8 @@ def card(slug, n, sec, src, shot, label, w=240, at=(0, 0), cols=5):
             "caption": f"Shot {n} · {clock(shot['at'])}" + (f"\n{label}" if label else ""), "shot": shot}
 
 
-def edit_file(whole_id, film, length, clips, tracks, label, size=None):
-    e = {"version": 1, "film": film, "length": round(length, 4), **({"size": size} if size else {}), "tracks": tracks, "clips": clips, "main": "pic", "touched": True,
+def edit_file(whole_id, film, length, clips, tracks, label, size=None, glue=False):
+    e = {"version": 1, "film": film, "length": round(length, 4), **({"size": size} if size else {}), **({"glue": True} if glue else {}), "tracks": tracks, "clips": clips, "main": "pic", "touched": True,
          "history": [{"at": int(time.time() * 1000), "by": "you", "label": label}]}
     p = os.path.join(DATA, "studio", BOARD, f"{whole_id}.json")
     os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -590,7 +590,7 @@ for c in ARR["clips"]:
     src = put(f"{GV}/sound-editor/{c['file']}", f"{gdir}/sound/{os.path.basename(c['file'])}")
     kw = {k: c[k] for k in ("fadeIn", "fadeOut") if c.get(k)}
     clips.append(audio_clip(f"g-{c['track']}", film, src, c["name"], c.get("gain", 1.0), c["start"], c["dur"], under(c["start"]), c.get("trimIn") or 0.0, **kw))
-edit_file(whole, film, END, clips, tracks, "The glasses film, v25")
+edit_file(whole, film, END, clips, tracks, "The glasses film, v25", glue=True)
 
 # ---------- onto the board: a page of their own ----------
 board["nodes"] = [n for n in board["nodes"] if n.get("page") != "ourfilms"]

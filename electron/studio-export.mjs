@@ -197,8 +197,9 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
     const fo = Math.min(c.fadeOut, c.dur);
     const shape = (s) => SHAPES[s] ?? "qsin";
     const fades = `${fi > 0 ? `,afade=t=in:st=0:d=${f3(fi)}:curve=${shape(c.fadeInShape)}` : ""}${fo > 0 ? `,afade=t=out:st=${f3(c.dur - fo)}:d=${f3(fo)}:curve=${shape(c.fadeOutShape)}` : ""}`;
-    const ms = Math.round(c.start * 1000);
-    graph.push(`[${n}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,${tempo(c.speed)}atrim=duration=${f3(c.dur)},asetpts=PTS-STARTPTS,volume=${Math.max(0, c.gain).toFixed(4)}${fades}${ms ? `,adelay=${ms}:all=1` : ""}[a${k}]`);
+    // placed to the sample (48 kHz), not the millisecond: half a millisecond off smears a hit against its neighbours
+    const at = Math.round(c.start * 48000);
+    graph.push(`[${n}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,${tempo(c.speed)}atrim=duration=${f3(c.dur)},asetpts=PTS-STARTPTS,volume=${Math.max(0, c.gain).toFixed(4)}${fades}${at ? `,adelay=${at}S:all=1` : ""}[a${k}]`);
     mixed.push(`[a${k}]`);
     n++;
   });
@@ -206,6 +207,13 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   else if (mixed.length === 1) graph.push(`${mixed[0]}apad,atrim=duration=${f3(length)}[aout]`);
   else graph.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${f3(length)}[aout]`);
 
+  if (edit.glue) {
+    // the cut's soft limiter on the whole mix (src/studio/model.ts Edit.glue), the same curve the viewer plays
+    const last = graph.length - 1;
+    graph[last] = graph[last].replace(/\[aout\]$/, "[araw]");
+    const f = "tanh(1.05*0.89*tanh(val(CH))/tanh(1.2))/tanh(1.05)";
+    graph.push(`[araw]aeval=exprs='${f.replace("CH", "0")}|${f.replace("CH", "1")}':c=same[aout]`);
+  }
   const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   const d = new Date();
   const pad = (v, k = 2) => String(v).padStart(k, "0");

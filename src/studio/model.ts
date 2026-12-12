@@ -14,13 +14,16 @@ export type Manifest = {
   version?: number;
   film: string;
   stage?: string;
+  /** The stages done so far (electron/breakdown.py). */
+  done?: string[];
   dur: number;
   fps?: number;
   w?: number;
   h?: number;
   hasAudio?: boolean;
   proxy?: string;
-  sprite?: { src: string; every: number; tw: number; th: number; cols: number; count: number };
+  /** Tile i shows the frame at t0 + i * every (t0 is missing on older sprites: see spriteCell in media.ts). */
+  sprite?: { src: string; every: number; tw: number; th: number; cols: number; count: number; t0?: number };
   shots?: { i?: number; start: number; end: number; thumb?: string; keys?: ({ t: number; src: string } | number)[] }[];
   peaks?: string;
   stems?: { id: string; name?: string; src: string; share?: number; silent?: boolean }[];
@@ -32,7 +35,21 @@ export type Manifest = {
   moves?: { shot: number; kind: "push in" | "pull out" | "pan left" | "pan right" | "tilt up" | "tilt down" | "handheld" | "still"; dx: number; dy: number; zoom: number; shake: number }[];
 };
 
-export type Breakdown = { state: "idle" | "queued" | "running" | "done" | "error"; stage?: string; progress?: number; error?: string; manifest?: Manifest };
+export type Breakdown = {
+  state: "idle" | "queued" | "running" | "done" | "error";
+  stage?: string;
+  /** Of the running stage, 0..1 (ffmpeg's own progress for the proxy). */
+  progress?: number;
+  /** Of the whole breakdown, 0..1. */
+  overall?: number;
+  /** Rough seconds left of the running stage, and until the picture plays (0 once the light copy is there). */
+  eta?: number | null;
+  picture?: number | null;
+  /** Jobs (other films) before this one, while it waits. */
+  ahead?: number;
+  error?: string;
+  manifest?: Manifest;
+};
 
 export type Shape = "smooth" | "linear" | "exp" | "log" | "s";
 export const SHAPES: Record<Shape, [string, (u: number) => number]> = {
@@ -96,6 +113,11 @@ export type Edit = {
   length: number;
   /** The frame, when the cut sets its own (a 4:5 film made of wider shots); else the first picture's shape. */
   size?: [number, number];
+  /**
+   * The whole mix through a soft saturating limiter, as the glasses film's sound editor plays and renders it:
+   * tanh(1.05 * 0.89 * tanh(x) / tanh(1.2)) / tanh(1.05). Loud peaks round off instead of clipping.
+   */
+  glue?: boolean;
   tracks: Track[];
   clips: Clip[];
   touched?: boolean;
@@ -104,7 +126,38 @@ export type Edit = {
   main?: string;
   /** A cut's own name, for every cut of a film after the first ("Hook test"). */
   name?: string;
+  /** Comments pinned to a moment of the cut (and a spot on the picture): what to change, for you and for Claude. */
+  notes?: Note[];
+  /**
+   * Live captions: drawn from the words of whatever main-line shot plays, at the moment its film says them, so they
+   * follow every change to the cut. words: at most this many on screen at once (default 2). look: the text card's look.
+   */
+  captions?: { on: boolean; words?: number; look?: Partial<import("./gl").TextCard> };
 };
+
+/**
+ * A comment on the cut: at time t (seconds on the timeline), optionally at a spot on the picture (x, y, 0..1 from the
+ * top left) with a freehand drawing. `path` holds the strokes, each a flat list of points x0, y0, x1, y1, ... (0..1).
+ * `reply` is what Claude says it did; `done` marks it resolved.
+ */
+export type Note = { id: string; t: number; x?: number; y?: number; path?: number[][]; text: string; by: "you" | "claude"; at: number; done?: boolean; reply?: string };
+
+/**
+ * Picture layers sit above the main line: the main line fills the frame, so a layer under it never shows (captions
+ * made on a track below it were hidden). Moves any picture track found below the main line to just above it.
+ */
+export function liftLayers(e: Edit) {
+  const m = mainOf(e);
+  const mi = e.tracks.findIndex((t) => t.id === m);
+  if (mi < 0) return false;
+  const under = e.tracks.filter((t, i) => i > mi && t.kind === "video");
+  if (!under.length) return false;
+  e.main = m; // the main line stays the main line when a layer moves above it
+  const rest = e.tracks.filter((t) => !under.includes(t));
+  rest.splice(rest.findIndex((t) => t.id === m), 0, ...under);
+  e.tracks = rest;
+  return true;
+}
 
 /** The main line's track id: the one the edit names, else the first picture track. */
 export const mainOf = (e: Edit) => (e.main && e.tracks.some((t) => t.id === e.main) ? e.main : e.tracks.find((t) => t.kind === "video")?.id);
@@ -183,7 +236,10 @@ export const end = (c: Clip) => c.start + c.dur;
 export const isPic = (c: Clip) => c.kind !== "audio";
 export const speedOf = (c: Clip) => (c.speed && c.speed > 0 ? c.speed : 1);
 export const base = (p: string) => p.split("/").pop()!.replace(/\.[a-z0-9]+$/i, "");
-export const fileUrl = (p: string) => (p.startsWith("/") || p.startsWith("blob:") || p.startsWith("http") ? p : `/files/${p}`);
+/** Where files are served from: the app's /files/, unless the Studio runs on its own (src/artifact/ maps them to its copies). */
+let fileMap: ((p: string) => string | undefined) | null = null;
+export const setFileMap = (f: typeof fileMap) => void (fileMap = f);
+export const fileUrl = (p: string) => (p.startsWith("blob:") || p.startsWith("http") ? p : (fileMap?.(p) ?? (p.startsWith("/") ? p : `/files/${p}`)));
 export const tc = (t: number) => {
   const s = Math.max(0, t);
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
