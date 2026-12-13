@@ -28,6 +28,10 @@ VERSIONS = {
     "v32": {"film": "preview_v32_ring_out.mp4", "picture": "picture-v32.mp4", "final": "sound_v32_ring_out.wav",
             "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
             "about": "The Tunnelvision glasses film, v32. The Hookline Drive song in layers under the sound, a scramble sound on every text, and the logo bang ringing out slowly while the white frame fades to black.\n9.8 s, 9:16."},
+    # v33: v32 with clean logo frames (no broken frames on blue, no turned pop after the flash), a hit at the white flash, longer white hold.
+    "v33": {"film": "preview_v33_clean_logo.mp4", "picture": "picture-v33.mp4", "final": "sound_v33_clean_logo.wav",
+            "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
+            "about": "The Tunnelvision glasses film, v33. Clean logo frames, the sound drops at the white flash, and the logo bang rings out quietly while the white fades to black.\n9.8 s, 9:16."},
 }
 CFG = VERSIONS[V]
 # --api: Shutta is open. Read and save the board and the edit through its local API (the board save carries the version
