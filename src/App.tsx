@@ -2106,6 +2106,54 @@ function Canvas({
   });
 
   /** A film broken down before sound was: measure it now, put the strip under its frames, give each shot its words. */
+  /** The whole film as one Markdown file: every shot with its time, facts and prompt, then its sounds. For AI, to read in one go. */
+  const filmAsText = async (sectionId: string) => {
+    const all = live.current.every;
+    const sec = all.find((n) => n.id === sectionId);
+    if (!sec) return;
+    const whole = filmOfSection(sec, all);
+    const cards = cardsOf(sec, all);
+    const t = (v: number) => `${Math.floor(v / 60)}:${(v % 60).toFixed(2).padStart(5, "0")}`;
+    const FACTS = ["role", "beat", "camera", "light", "cut", "text", "voice", "words", "sound", "needs"];
+    const shotPrompt = (n: Node) => {
+      if (n.prompt) return n.prompt;
+      const f = (n.shot ?? {}) as Record<string, unknown>;
+      const parts = ["camera", "light", "role"].map((k) => String(f[k] ?? "").trim()).filter((x) => x && x !== "None");
+      return parts.length ? `${parts.join(". ")}. (made from the shot facts; no prompt written yet)` : "";
+    };
+    const lines: string[] = [`# ${sec.title ?? "Film"}`, ""];
+    if (whole?.url) lines.push(`Source: ${whole.url}`);
+    const total = cards.reduce((a, n) => Math.max(a, Number(n.shot?.start ?? 0) + Number(n.shot?.seconds ?? 0)), 0);
+    lines.push(`Length: ${total.toFixed(1)} s · ${cards.length} shots`, "");
+    for (const note of all.filter((n) => n.in === sectionId && n.type === "note")) lines.push(`> ${(note.text ?? "").split("\n").join("\n> ")}`, "");
+    cards.forEach((n, i) => {
+      const f = (n.shot ?? {}) as Record<string, unknown>;
+      const a = Number(f.start ?? 0),
+        d = Number(f.seconds ?? 0);
+      lines.push(`## Shot ${i + 1} · ${t(a)} to ${t(a + d)} (${d.toFixed(2)} s)`, "");
+      if (n.caption) lines.push(n.caption.split("\n").slice(1).join(" ").trim() || n.caption, "");
+      for (const k of FACTS) {
+        const v = String(f[k] ?? "").trim();
+        if (v && v !== "None") lines.push(`- **${k}**: ${v}`);
+      }
+      const p = shotPrompt(n);
+      lines.push("", p ? `**Prompt**: ${p}` : "**Prompt**: none yet (right-click the film, Fill shot facts with Claude)", "");
+    });
+    // the sound, from the Studio's breakdown of the film (the sound study, when there is one)
+    if (whole?.src) {
+      const m = await fetch(`/api/breakdown?film=${encodeURIComponent(whole.src)}`).then((r) => r.json()).then((b) => b?.manifest).catch(() => null);
+      const snd = (m?.sounds ?? []) as { name: string; pro?: string; t: number; d: number; what?: string; prompt?: string }[];
+      if (snd.length) {
+        lines.push("## Sound", "");
+        for (const x of snd) lines.push(`### ${x.name}${x.pro ? ` · ${x.pro}` : ""} · ${t(x.t)} to ${t(x.t + x.d)}`, "", x.what ?? "", "", x.prompt ? `**Prompt**: ${x.prompt}` : "", "");
+      }
+    }
+    const slug = (sec.title ?? "film").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50);
+    const r = await fetch(`/api/upload?path=export&name=${encodeURIComponent(`${board}-${slug}.md`)}`, { method: "POST", headers: { "x-film-board": "1" }, body: lines.join("\n") }).catch(() => null);
+    const j = r?.ok ? ((await r.json()) as { path: string }) : null;
+    if (!j) return setError("Could not write the file");
+    void fetch(`/api/reveal?path=${encodeURIComponent(j.path)}`, { method: "POST", headers: { "x-film-board": "1" } });
+  };
   const listen = async (sectionId: string) => {
     const all = live.current.every;
     const sec = all.find((n) => n.id === sectionId);
@@ -3174,6 +3222,23 @@ function Canvas({
     if (locked) return setError("This page is locked: open another page to put pieces on the board.");
     const c0 = at ?? centre();
     const pos = { x: Math.round(c0.x), y: Math.round(c0.y) };
+    // dropped on another film's section: it goes into that film's Media in the Studio, not onto the board
+    if (at) {
+      const all = live.current.every;
+      const secs = all.filter((n) => n.type === "section" && n.page === page && at.x >= n.x && at.x <= n.x + n.w && at.y >= n.y && at.y <= n.y + n.h).sort((a, b) => a.w * a.h - b.w * b.h);
+      const sec = secs.find((n) => filmOfSection(n, all));
+      const whole = sec && filmOfSection(sec, all);
+      if (whole?.src && p.kind !== "cut" && p.film !== whole.src) {
+        const r = await fetch(`/api/studio/ops?board=${encodeURIComponent(board)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-film-board": "1" },
+          body: JSON.stringify({ id: whole.id, film: whole.src, ops: [{ op: "library", piece: p }], label: `Added ${p.name} to Media`, by: "board" }),
+        }).catch(() => null);
+        if (r?.ok) setBusyNote(`${p.name} is in the Media of ${sec!.title ?? "that film"}`), setTimeout(() => setBusyNote(""), 2200);
+        else setError("Could not add it to that film's Media");
+        return;
+      }
+    }
     const caption = `${p.name} · from ${p.film.split("/").pop()!.replace(/\.[^.]+$/, "")}`;
     const sizeOf = (url: string) =>
       new Promise<{ w: number; h: number }>((ok) => {
@@ -3336,7 +3401,16 @@ function Canvas({
     const e = await readCut(board, whole.id, whole.src);
     if (!e) return;
     const cards = cardsOf(sec, all);
-    const r = boardFollowsCut(all, sec, cards, e as never, uid);
+    // the shot pictures of every film in the cut, for clips that have no card on the board yet
+    const shotsOf = new Map<string, { start: number; end: number; thumb?: string; src?: string }[]>();
+    for (const f of new Set(e.clips.filter((c) => c.track === (e.main ?? "pic")).map((c) => c.film)))
+      shotsOf.set(f, await fetch(`/api/breakdown?film=${encodeURIComponent(f)}`).then((x) => x.json()).then((b) => b?.manifest?.shots ?? []).catch(() => []));
+    const thumbOf = (c: { film: string; in: number; dur: number }) => {
+      const t = c.in + c.dur / 2;
+      const s = shotsOf.get(c.film)?.find((x) => x.start <= t && x.end > t);
+      return s?.thumb ?? s?.src;
+    };
+    const r = boardFollowsCut(all, sec, cards, e as never, uid, thumbOf);
     if (!r) return;
     setOutOfCut((was) => {
       const next = new Set([...was].filter((x) => !cards.some((n) => n.id === x)));
@@ -4260,6 +4334,7 @@ function Canvas({
                     ...(one?.type === "section" && nodes.some((n) => n.in === one.id && n.shot)
                       ? ([
                           ["Fill shot facts with Claude", "", writing ? null : () => void queueFacts([one.id])],
+                          ["The film as one file (shots and prompts, for AI)", "", () => void filmAsText(one.id)],
                           [nodes.some((n) => n.in === one.id && n.type === "sound") ? "Listen again" : "Break down the sound", "", () => void listen(one.id)],
                           ...(nodes.some((n) => n.in === one.id && n.type === "sound") ? ([["Measure the sound design", "", () => void studySound(one.id)]] as MenuRow[]) : []),
                           ["Break it down again (every shot)", "", writing ? null : () => void breakDownAgain(one.id)],

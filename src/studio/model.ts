@@ -26,7 +26,9 @@ export type Manifest = {
   sprite?: { src: string; every: number; tw: number; th: number; cols: number; count: number; t0?: number };
   shots?: { i?: number; start: number; end: number; thumb?: string; keys?: ({ t: number; src: string } | number)[] }[];
   peaks?: string;
-  stems?: { id: string; name?: string; src: string; share?: number; silent?: boolean }[];
+  stems?: { id: string; name?: string; src: string; share?: number; silent?: boolean; layer?: boolean }[];
+  /** The film's sound taken apart by hand (a sound study): each sound on its own file, the film's length, at its time. */
+  sounds?: { id: string; name: string; pro?: string; t: number; d: number; src: string; stem: string; what?: string; prompt?: string; note?: string }[];
   hits?: { id?: string; t: number; d: number; stem: string; db?: number; strength?: number; label?: string }[];
   beats?: { bpm: number; t: number[]; down: number[]; parts: { start: number; end: number; label: string }[] } | null;
   words?: { t: number; d: number; text: string }[];
@@ -134,6 +136,8 @@ export type Edit = {
   version: 1;
   film: string;
   length: number;
+  /** Pieces put in this film's Media from elsewhere (dropped on its section on the board), not yet in the cut. */
+  library?: Piece[];
   /** The frame, when the cut sets its own (a 4:5 film made of wider shots); else the first picture's shape. */
   size?: [number, number];
   /**
@@ -290,7 +294,7 @@ export function defaultEdit(film: string, m?: Manifest): Edit {
     tracks.push(t);
     for (const p of picks) clips.push({ id: uid(), track: t.id, kind: "audio", film, src, stem, in: p.in, dur: p.dur, start: p.start, name, attach: p.id });
   };
-  const stems = (m?.stems ?? []).filter((s) => !s.silent);
+  const stems = (m?.stems ?? []).filter((s) => !s.silent && !s.layer);
   if (stems.length) for (const s of stems) lane({ id: `s-${s.id}`, kind: "audio", name: s.name || stemName(s.id), stem: s.id }, s.src, s.id, s.name || stemName(s.id));
   else if (m?.hasAudio !== false) lane({ id: "mix", kind: "audio", name: "Film sound", stem: "mix" }, film, "mix", "Film sound");
   return { version: 1, film, length: dur, tracks, clips, main: pic.id };
@@ -302,14 +306,28 @@ export function piecesOf(film: string, m?: Manifest) {
   const frames: Piece[] = (m?.shots ?? []).flatMap((s, i) =>
     keyTimes(s).map((k, j) => ({ kind: "frame" as const, film, name: `Shot ${i + 1} · frame ${j + 1}`, in: k.t, dur: 2, src: k.src || s.thumb || "", thumb: k.src || s.thumb })),
   );
-  const stems: Piece[] = (m?.stems ?? []).filter((s) => !s.silent).map((s) => ({ kind: "stem", film, name: s.name || stemName(s.id), in: 0, dur: m?.dur ?? 0, src: s.src, stem: s.id }));
+  const stems: Piece[] = (m?.stems ?? []).filter((s) => !s.silent && !s.layer).map((s) => ({ kind: "stem", film, name: s.name || stemName(s.id), in: 0, dur: m?.dur ?? 0, src: s.src, stem: s.id }));
   const hits: Piece[] = (m?.hits ?? [])
     .map((h, i) => {
       const st = m?.stems?.find((s) => s.id === h.stem);
       return { kind: "hit" as const, film, name: h.label || `${stemName(h.stem)} hit ${i + 1}`, in: Math.max(0, h.t - 0.01), dur: Math.max(0.05, h.d + 0.01), src: st?.src ?? film, stem: st ? h.stem : "mix" };
     })
     .sort((a, b) => a.in - b.in);
-  return { shots, frames, stems, hits };
+  const layers: Piece[] = (m?.stems ?? []).filter((s) => s.layer && !s.silent).map((s) => ({ kind: "stem", film, name: s.name || s.id, in: 0, dur: m?.dur ?? 0, src: s.src, stem: s.id }));
+  const sounds: Piece[] = (m?.sounds ?? []).map((s) => ({ kind: "hit", film, name: s.name, in: s.t, dur: Math.max(0.05, s.d), src: s.src, stem: s.stem }));
+  return { shots, frames, stems, hits, layers, sounds };
+}
+
+/** One of each: pieces that sound the same (same name and from the same part) are shown once, the first standing for all. */
+export function once<T extends { name: string; stem?: string }>(list: T[]): (T & { times: number })[] {
+  const seen = new Map<string, T & { times: number }>();
+  for (const p of list) {
+    const k = `${p.name.toLowerCase().replace(/\s*\d+$/, "")}|${p.stem ?? ""}`;
+    const had = seen.get(k);
+    if (had) had.times++;
+    else seen.set(k, { ...p, times: 1 });
+  }
+  return [...seen.values()];
 }
 
 /** A dropped piece, as a clip on a track at a time. */

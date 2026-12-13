@@ -1031,10 +1031,13 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
     if (url.pathname === "/api/studio-export" && req.method === "POST") {
       // A Studio edit rendered to a file in the board's made/ folder (electron/studio-export.mjs).
       try {
-        const { board, edit, name } = JSON.parse((await body(req)).toString("utf8"));
+        const { board, edit, name, options } = JSON.parse((await body(req)).toString("utf8"));
         if (!/^[\w-]+$/.test(String(board ?? ""))) return reply(400, { error: "Which board?" });
         if (guest && board !== guest.board) return reply(403, { error: "Not part of this invite" });
-        return reply(200, await exportEdit(data, board, edit, name));
+        // Stop in the Studio closes the request: ffmpeg is stopped at once
+        const stop = new AbortController();
+        res.on("close", () => !res.writableEnded && stop.abort());
+        return reply(200, await exportEdit(data, board, edit, name, { ...(options ?? {}), signal: stop.signal }));
       } catch (err) {
         return reply(err.status ?? 500, { error: String(err.message ?? err) });
       }
@@ -1051,7 +1054,9 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         if (step === "finish") {
           if (!/^[\w-]+$/.test(String(q.board ?? ""))) return reply(400, { error: "Which board?" });
           if (guest && q.board !== guest.board) return reply(403, { error: "Not part of this invite" });
-          return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name));
+          const stop = new AbortController();
+          res.on("close", () => !res.writableEnded && stop.abort());
+          return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name, { ...(q.options ?? {}), signal: stop.signal }));
         }
         return reply(404, { error: "No such step" });
       } catch (err) {

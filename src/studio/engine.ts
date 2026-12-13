@@ -3,7 +3,7 @@
  * something changed (or every frame while playing). Sound plays through Web Audio with curved fades; the picture is
  * the top visible clip, shown by a pooled <video> on the film's low-resolution proxy, kept in sync with the sound clock.
  */
-import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, waveOf, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
+import { audio, breakdown, bufferNow, ensureBreakdown, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, waveOf, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
 import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
 import { clamp, clipOf, end, FPS, fileUrl, glueAt, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
@@ -18,7 +18,7 @@ const EDGE = 7;
 
 type Op =
   | { type: "scrub" }
-  | { type: "move"; before: string; grabT: number; ids: string[]; follow: Set<string>; orig: Map<string, { start: number; track: string }>; ti0: number; moved: boolean }
+  | { type: "move"; before: string; grabT: number; ids: string[]; follow: Set<string>; orig: Map<string, { start: number; track: string }>; ti0: number; moved: boolean; newAt?: number | null }
   | { type: "range"; t: number }
   | { type: "trim-l" | "trim-r"; before: string; id: string; orig: Clip }
   | { type: "fade-in" | "fade-out"; before: string; id: string }
@@ -64,6 +64,11 @@ export class Engine {
   /** The track whose header the pointer is over: its mute and solo show there (and wherever they are on). */
   hoverTrack: string | null = null;
   dropGhost: { track: number; start: number; dur: number; pic: boolean; newTrack: boolean; name: string; stem?: string } | null = null;
+  /**
+   * A lane opening where a dragged piece would make a new one: before track `at`, `h` tall now, growing to `to`
+   * (0 while it closes). The lanes below slide down to make room, so you see the new lane before you let go.
+   */
+  gap: { at: number; h: number; to: number; kind: "video" | "audio" } | null = null;
   private evCache: { key: string; list: { t: number; kind: "cut" | "hit" | "beat"; stem?: string; s: number }[] } | null = null;
   private viewT = 0;
   private needRestart = false;
@@ -149,11 +154,23 @@ export class Engine {
   trackY(i: number) {
     let y = this.top - this.sy;
     for (let k = 0; k < i; k++) y += this.th(this.edit.tracks[k]);
+    if (this.gap && i >= this.gap.at) y += this.gap.h;
     return y;
+  }
+  /** The top of the opening lane. */
+  gapY() {
+    return this.gap ? this.trackY(this.gap.at) - this.gap.h : 0;
+  }
+  inGap(y: number) {
+    const g = this.gap;
+    if (!g || g.to <= 0) return false;
+    const a = this.gapY();
+    return y >= a - 4 && y < a + Math.max(g.h, 12) + 4;
   }
   trackAt(y: number) {
     let top = this.top - this.sy;
     for (let i = 0; i < this.edit.tracks.length; i++) {
+      if (this.gap && i === this.gap.at) top += this.gap.h;
       const h = this.th(this.edit.tracks[i]);
       if (y >= top && y < top + h) return i;
       top += h;
@@ -161,7 +178,42 @@ export class Engine {
     return y >= top ? this.edit.tracks.length : -1;
   }
   private tracksH() {
-    return this.edit.tracks.reduce((a, t) => a + this.th(t), 0);
+    return this.edit.tracks.reduce((a, t) => a + this.th(t), 0) + (this.gap?.h ?? 0);
+  }
+  /** How tall a new lane of this kind is. */
+  laneH(kind: "video" | "audio") {
+    return kind === "video" ? 44 : this.view === "lanes" ? 50 : 20;
+  }
+  /**
+   * Over the line between two lanes (or under the last one), where a new lane of this kind may go: its index.
+   * That is where letting go makes a new lane.
+   */
+  edgeAt(y: number, kind: "video" | "audio") {
+    const n = this.edit.tracks.length;
+    for (let i = 0; i <= n; i++) {
+      const ey = this.trackY(i) - (this.gap && i === this.gap.at ? this.gap.h : 0);
+      const band = this.view === "lanes" ? 7 : 4;
+      const near = i === n ? y >= ey - band && y < ey + 40 : Math.abs(y - ey) <= band;
+      if (!near || i === 0) continue;
+      if (this.insertAt(kind, i) !== i) continue;
+      // never between the main line and its own picture layers' edge for sound, never inside the sound for pictures
+      return i;
+    }
+    return null;
+  }
+  /** Open (or move, or close with null) the new-lane gap; it eases there over a few frames. */
+  openGap(at: number | null, kind: "video" | "audio" = "audio") {
+    if (at == null) {
+      if (this.gap) this.gap.to = 0;
+    } else if (!this.gap || this.gap.at !== at || this.gap.kind !== kind) this.gap = { at, h: 0, to: this.laneH(kind), kind };
+    else this.gap.to = this.laneH(kind);
+    this.dirty();
+  }
+  /** Empty lanes close by themselves (the main line stays). */
+  private prune() {
+    const used = new Set(this.edit.clips.map((c) => c.track));
+    const keep = this.edit.tracks.filter((t) => t.id === this.main || used.has(t.id));
+    if (keep.length !== this.edit.tracks.length) this.edit.tracks = keep;
   }
   clip = (id: string) => this.edit.clips.find((c) => c.id === id);
   track = (id: string) => this.edit.tracks.find((t) => t.id === id);
@@ -272,6 +324,7 @@ export class Engine {
   }
   commit(before: string | null) {
     if (before == null) return;
+    this.prune();
     pack(this.edit);
     if (before === this.snapshot()) return;
     this.undoS.push(before);
@@ -574,8 +627,9 @@ export class Engine {
     });
     this.host.onChange("sel");
   }
-  dropPiece(p: Piece, trackIdx: number, start: number) {
-    if (p.kind === "cut") return this.host.toast("A cut goes onto the board: drag it onto the Board tab");
+  dropPiece(p: Piece, trackIdx: number, start: number, newAt: number | null = null) {
+    if (p.film) ensureBreakdown(p.film); // a film this cut has not used yet: its pictures and sound start loading now
+    if (p.kind === "cut") return this.host.toast("A cut goes onto the board: drag it up to the top edge");
     if (p.kind === "move") {
       const t = this.edit.tracks[trackIdx];
       const c = t && this.edit.clips.find((x) => x.track === t.id && x.kind !== "audio" && x.start <= start && end(x) > start);
@@ -586,12 +640,14 @@ export class Engine {
     let where = "";
     this.label = `Added ${p.name}${filmLabel(p.film)}`;
     this.change(() => {
-      const pl = this.placement(p, trackIdx, start);
+      this.gap = null; // the new lane takes the opening's place at once
+      const pl = newAt != null ? { track: null, at: newAt } : this.placement(p, trackIdx, start);
       let t = pl.track ? this.track(pl.track)! : null;
       if (!t) {
         t = this.addTrack(pic ? "video" : "audio", pl.at);
         if (!pic && p.stem && p.stem !== "mix") {
-          t.name = stemName(p.stem);
+          // a Demucs stem by its name; a single sound or a layer by its own
+          t.name = /^(snd|layer)-/.test(p.stem) ? p.name : stemName(p.stem);
           t.stem = p.stem;
         }
         where = ` on a new track, ${t.name}`;
@@ -672,7 +728,7 @@ export class Engine {
   private ownSound(c: Clip) {
     if (c.kind !== "video") return;
     const m = breakdown(c.film).manifest;
-    const stems = (m?.stems ?? []).filter((x) => !x.silent);
+    const stems = (m?.stems ?? []).filter((x) => !x.silent && !x.layer);
     const parts = stems.length ? stems.map((x) => ({ stem: x.id, src: x.src })) : m?.hasAudio === false ? [] : [{ stem: "mix", src: c.film }];
     for (const x of parts) {
       const t = this.laneFor({ stem: x.stem } as Piece);
@@ -700,7 +756,8 @@ export class Engine {
    * layer above. Sound always attaches, on its stem's lane.
    */
   place(p: Piece, how: "attach" | "insert" | "append" | "replace") {
-    if (p.kind === "cut") return this.host.toast("A cut goes onto the board: drag it onto the Board tab");
+    if (p.film) ensureBreakdown(p.film);
+    if (p.kind === "cut") return this.host.toast("A cut goes onto the board: drag it up to the top edge");
     if (p.kind === "move") {
       const under = this.edit.clips.find((x) => x.track === this.main && x.start <= this.head && end(x) > this.head);
       return this.applyMove(p, this.sel.size ? [...this.sel] : under ? [under.id] : []);
@@ -848,7 +905,7 @@ export class Engine {
       this.dropGhost = c ? { track: ti, start: c.start, dur: c.dur, pic: true, newTrack: false, name: p.name } : null;
       this.snapLine = null;
       this.dirty();
-      return { track: ti, start: c?.start ?? at, dur: c?.dur ?? 0, pic: true, newTrack: false, name: p.name, trackIdx: ti };
+      return { track: ti, start: c?.start ?? at, dur: c?.dur ?? 0, pic: true, newTrack: false, name: p.name, trackIdx: ti, newAt: null as number | null };
     }
     let start = Math.max(0, this.T(x));
     // snap the drop: its start, or for sound its loudest moment, onto the film's events
@@ -860,20 +917,25 @@ export class Engine {
       this.snapLine = s?.t ?? null;
     }
     start = qf(start);
-    const pl = this.placement(p, ti, start);
+    const kind = pic ? "video" : "audio";
+    // a new lane: over the one already opening, over the line between two lanes, or wherever the piece has no room
+    let newAt: number | null = this.inGap(y) && this.gap!.kind === kind ? this.gap!.at : this.edgeAt(y, kind);
+    const pl = newAt == null ? this.placement(p, ti, start) : { track: null, at: newAt };
+    if (newAt == null && !pl.track) newAt = pl.at;
     if (pl.track && pl.track === this.main) {
       const cuts = [0, ...this.edit.clips.filter((x) => x.track === pl.track).map(end)];
       start = cuts.reduce((a, b) => (Math.abs(b - start) < Math.abs(a - start) ? b : a), 0);
       this.snapLine = start;
     }
-    this.dropGhost = { track: pl.at, start, dur: p.dur, pic, newTrack: !pl.track, name: p.name, stem: p.stem };
+    this.openGap(newAt, kind);
+    this.dropGhost = { track: newAt ?? pl.at, start, dur: p.dur, pic, newTrack: newAt != null, name: p.name, stem: p.stem };
     this.dirty();
-    return { ...this.dropGhost, trackIdx: ti };
+    return { ...this.dropGhost, trackIdx: ti, newAt };
   }
   clearGhost() {
     this.dropGhost = null;
     this.snapLine = null;
-    this.dirty();
+    this.openGap(null);
   }
 
   // ---------- snapping ----------
@@ -1180,8 +1242,18 @@ export class Engine {
       }
       const minStart = Math.min(...op.ids.map((id) => op.orig.get(id)!.start));
       dt = Math.max(dt, -minStart);
+      // over the line between lanes or under the last one: a new lane opens there for the clips
+      const own0 = op.ids.filter((id) => !op.follow.has(id)).map((id) => this.clip(id)!).filter(Boolean);
+      const kinds = new Set(own0.map((c) => (c.kind === "audio" ? "audio" : "video")));
+      const kind = kinds.size === 1 && !own0.some((c) => this.isMain(c)) ? [...kinds][0] : null;
+      op.newAt = kind ? (this.inGap(y) && this.gap!.kind === kind ? this.gap!.at : this.edgeAt(y, kind)) : null;
+      this.openGap(op.newAt ?? null, kind ?? "audio");
+      if (op.newAt != null && own0[0]) {
+        const pc = own0[0];
+        this.dropGhost = { track: op.newAt, start: qf(op.orig.get(pc.id)!.start + dt), dur: pc.dur, pic: pc.kind !== "audio", newTrack: true, name: own0.length > 1 ? `${own0.length} clips` : pc.name, stem: pc.stem };
+      } else if (this.dropGhost?.newTrack) this.dropGhost = null;
       // track change: every selected clip moves by the same number of tracks, only onto tracks of its kind
-      let dTi = this.trackAt(y) - op.ti0;
+      let dTi = op.newAt != null ? 0 : this.trackAt(y) - op.ti0;
       if (dTi) {
         const ok = op.ids.every((id) => {
           if (op.follow.has(id)) return true;
@@ -1235,7 +1307,20 @@ export class Engine {
     const op = this.op;
     this.op = null;
     this.snapLine = null;
-    if (op?.type === "move" && op.moved) {
+    if (op?.type === "move" && op.newAt != null) {
+      // let go over the opening: the clips go onto a new lane right there
+      const own = op.ids.filter((id) => !op.follow.has(id)).map((id) => this.clip(id)!).filter(Boolean);
+      const from = this.track(own[0]?.track ?? "");
+      this.gap = null;
+      this.dropGhost = null;
+      if (own.length && from) {
+        const t: Track = { id: uid(), kind: from.kind, name: from.kind === "video" ? `Layer ${this.edit.tracks.filter((x) => x.kind === "video").length + 1}` : own.length === 1 ? own[0].name : from.name, ...(from.stem ? { stem: from.stem } : {}) };
+        this.edit.tracks.splice(this.insertAt(from.kind, op.newAt), 0, t);
+        for (const c of own) c.track = t.id;
+        this.label = own.length === 1 ? `Moved ${own[0].name} to a new lane` : `Moved ${own.length} clips to a new lane`;
+        reattach(this.edit, own.filter((c) => !this.isMain(c)).map((c) => c.id));
+      }
+    } else if (op?.type === "move" && op.moved) {
       const own = op.ids.filter((id) => !op.follow.has(id));
       const prim = this.clip(own[0]);
       if (prim) this.label = own.length === 1 ? `Moved ${prim.name}` : `Moved ${own.length} clips`;
@@ -1588,6 +1673,14 @@ export class Engine {
   private draw = () => {
     this.need = false;
     if (this.dead) return;
+    // the new-lane opening eases to its height: quick, but you see it grow and shrink
+    const gp = this.gap;
+    if (gp) {
+      const d = gp.to - gp.h;
+      gp.h = Math.abs(d) < 0.6 ? gp.to : gp.h + d * 0.32;
+      if (gp.h === 0 && gp.to === 0) this.gap = null;
+      else if (gp.h !== gp.to) this.dirty();
+    }
     if (this.playing && this.needRestart) {
       this.needRestart = false;
       this.restart(this.head);
@@ -1682,15 +1775,33 @@ export class Engine {
       const w = Math.max(24, gh.dur * this.pps);
       g.textBaseline = "middle";
       g.font = "600 11px Inter, system-ui, sans-serif";
-      if (gh.newTrack) {
-        const y = this.trackY(gh.track);
-        const lw = Math.min(Math.max(w, 150), 260);
+      if (gh.newTrack && this.gap) {
+        // the opening lane: a soft band, the piece in it as it will land
+        const y = this.gapY(),
+          h = this.gap.h;
+        g.save();
+        g.globalAlpha = Math.min(1, h / 16);
         g.fillStyle = c.ink;
-        g.fillRect(HW, y - 1, W - HW, 2);
-        rr(g, x, y - 12, lw, 24, 12);
+        g.globalAlpha = Math.min(1, h / 16) * 0.07;
+        g.fillRect(0, y, W, h);
+        g.globalAlpha = Math.min(1, h / 16);
+        if (h > 12) {
+          g.fillStyle = c.muted;
+          g.fillText("New lane", 12, y + h / 2);
+        }
+        const ch = Math.max(2, h - 6);
+        rr(g, x, y + 3, w, ch, Math.min(7, ch / 2));
+        g.fillStyle = gh.pic ? c.pic : this.stemColor(gh.stem);
+        g.globalAlpha *= 0.55;
         g.fill();
-        g.fillStyle = c.onInk;
-        g.fillText(ellipsize(g, `${gh.name} · new track`, lw - 20), x + 10, y);
+        g.globalAlpha = Math.min(1, h / 16);
+        if (w > 40 && ch > 12) {
+          g.fillStyle = c.ink;
+          g.fillText(ellipsize(g, gh.name, w - 14), x + 7, y + 3 + ch / 2);
+        }
+        g.restore();
+      } else if (gh.newTrack) {
+        // nothing yet: the opening starts growing next frame
       } else {
         const y = this.trackY(gh.track) + 3;
         const h = this.th(this.edit.tracks[gh.track]) - 6;
@@ -2001,8 +2112,18 @@ export class Engine {
     // outline and handles
     // attached to a selected main-line clip: dashed, so you see what moves with it
     const tied = this.link && !sel && !!cl.attach && this.sel.has(cl.attach);
-    g.strokeStyle = sel || tied ? c.ink : c.lineStrong;
-    g.lineWidth = sel ? 2 : 1;
+    // selected: the clip lights up (a soft wash of the ink colour), no heavy outline
+    if (sel) {
+      g.save();
+      g.globalAlpha = 0.2;
+      g.fillStyle = c.ink;
+      g.beginPath();
+      rr(g, x0, y, w, h, thin ? 4 : 7);
+      g.fill();
+      g.restore();
+    }
+    g.strokeStyle = tied ? c.ink : c.lineStrong;
+    g.lineWidth = 1;
     if (tied) g.setLineDash([3, 2]);
     g.beginPath();
     if (spans && !sel && !tied) for (const [a, b] of spans) rr(g, a + 0.5, y + 0.5, b - a - 1, h - 1, 5);
@@ -2128,6 +2249,46 @@ export class Engine {
     if (waiting) this.host.toast("The waveform is still loading. Try again in a moment");
     this.host.onChange("sel");
   }
+  /**
+   * Split into its sounds, by itself: where the film's sound was taken apart (its sound study, manifest.sounds) every
+   * sound heard in the clip comes out on a lane of its own under it, at its own time and level, overlaps included, and
+   * the clip itself is muted so you hear the parts. A film without one is split where its sound stops and starts.
+   */
+  splitSounds(ids = [...this.sel]) {
+    const cs = ids.map(this.clip).filter((c): c is Clip => !!c && c.kind === "audio");
+    if (!cs.length) return this.host.toast("Select a sound clip first");
+    const studied = cs.filter((c) => (breakdown(c.film).manifest?.sounds?.length ?? 0) > 0);
+    const rest = cs.filter((c) => !studied.includes(c));
+    const made: string[] = [];
+    if (studied.length) {
+      this.label = studied.length === 1 ? `Split ${studied[0].name} into its sounds` : `Split ${studied.length} clips into their sounds`;
+      this.change(() => {
+        for (const c of studied) {
+          const sp = speedOf(c);
+          const a = c.in,
+            b = c.in + c.dur * sp;
+          const inside = (breakdown(c.film).manifest?.sounds ?? []).filter((x) => x.t < b - 0.02 && x.t + x.d > a + 0.02 && x.stem !== c.stem);
+          if (!inside.length) continue;
+          let at = this.edit.tracks.findIndex((t) => t.id === c.track) + 1;
+          for (const x of inside) {
+            const t: Track = { id: uid(), kind: "audio", name: x.name, stem: x.stem };
+            this.edit.tracks.splice(Math.max(0, at++), 0, t);
+            const s0 = Math.max(a, x.t),
+              s1 = Math.min(b, x.t + x.d);
+            const n: Clip = { id: uid(), track: t.id, kind: "audio", film: c.film, src: x.src, stem: x.stem, in: s0, dur: qf(Math.max(1 / FPS, (s1 - s0) / sp)), start: qf(c.start + (s0 - a) / sp), name: x.name, ...(sp !== 1 ? { speed: c.speed } : {}), ...(c.attach ? { attach: c.attach } : {}) };
+            this.edit.clips.push(n);
+            made.push(n.id);
+          }
+          c.gain = 0;
+        }
+      });
+    }
+    if (rest.length) return this.keepSounds(rest.map((c) => c.id));
+    if (!made.length) return this.host.toast("No separate sounds were found in it");
+    this.sel = new Set(made);
+    this.host.toast(`${made.length} ${made.length === 1 ? "sound" : "sounds"} on lanes of their own. The clip they came from is muted`);
+    this.host.onChange("sel");
+  }
   /** A sound lifted out of clip `c` (Isolate this sound): a new clip on a lane of its own just under c's, selected. */
   addIsolated(c: Clip, r: { src: string; rest?: string; pad: number; rate: number; peaks: number[] }, text: string, seed: number) {
     const id = uid();
@@ -2185,7 +2346,27 @@ export class Engine {
     const m = breakdown(cl.film).manifest;
     const sp = m?.sprite;
     const im = spriteOf(m);
-    if (!sp || !im) return;
+    if (!sp || !im) {
+      // its film is still being prepared (or its pictures are on their way): say so, never an empty clip
+      ensureBreakdown(cl.film);
+      const b = breakdown(cl.film);
+      const said = b.state === "error" ? "Could not load this film" : b.progress ? `Loading ${Math.round(b.progress * 100)}%` : "Loading";
+      if (w > 40 && h > 14) {
+        g.save();
+        g.fillStyle = "rgba(255,255,255,.06)";
+        g.fillRect(x0, y, w, h);
+        if (b.progress) {
+          g.fillStyle = "rgba(255,255,255,.14)";
+          g.fillRect(x0, y + h - 3, w * b.progress, 3);
+        }
+        g.font = "500 11px Inter, system-ui, sans-serif";
+        g.fillStyle = "rgba(255,255,255,.6)";
+        g.textBaseline = "middle";
+        g.fillText(said, x0 + 9, y + h / 2 + (h > 34 ? 6 : 0));
+        g.restore();
+      }
+      return;
+    }
     const tw = (sp.tw / sp.th) * h;
     const a = Math.max(x0, HW - tw);
     const start = x0 + Math.floor((a - x0) / tw) * tw;

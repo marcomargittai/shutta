@@ -311,11 +311,6 @@ export function Inspector({
           {n.error ? <p className="ins-hint">{n.error}</p> : null}
         </>
       ) : null}
-      {(n.type === "image" || n.type === "video") && n.src && onMoreLike && !cosmos ? (
-        <button className="ins-more" onClick={() => onMoreLike(n)}>
-          More like this
-        </button>
-      ) : null}
       {(n.type === "image" || n.type === "video") && n.url ? (
         <a className="ins-link" href={n.url} target="_blank" rel="noreferrer">
           Open on Cosmos
@@ -405,22 +400,15 @@ export function Inspector({
   );
 }
 
-/** Cosmos "More like this": a button first; the panel (and its search) starts only when asked. */
+/** Cosmos "More like this": shown at once for the selected shot, no button to press. */
 function MoreLike({ cosmos, id }: { cosmos: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown>; onOpen?: () => void }; id: string }) {
-  const [open, setOpen] = useState(false);
-  if (!open)
-    return (
-      <button
-        className="ins-more"
-        onClick={() => {
-          setOpen(true);
-          cosmos.onOpen?.();
-        }}
-      >
-        More like this
-      </button>
-    );
-  return <CosmosPanel key={`${id}:${cosmos.seed.q}:${cosmos.seed.id ?? ""}`} inline seed={cosmos.seed} onBring={cosmos.onBring} onClose={() => setOpen(false)} />;
+  const opened = useRef("");
+  useEffect(() => {
+    if (opened.current === id) return;
+    opened.current = id;
+    cosmos.onOpen?.();
+  }, [id]); // eslint-disable-line
+  return <CosmosPanel key={`${id}:${cosmos.seed.q}:${cosmos.seed.id ?? ""}`} inline seed={cosmos.seed} onBring={cosmos.onBring} onClose={() => {}} />;
 }
 
 /** A field that saves when you leave it, and also when the panel closes or switches item mid-typing. */

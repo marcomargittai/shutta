@@ -99,7 +99,7 @@ export async function cutFollowsBoard(board: string, whole: Node, cards: Node[],
  * The cut changed (in the Studio, or by Claude): the section's cards follow. Returns the board's nodes changed, or
  * null when nothing needs to; `dim` is the set of cards no longer in the cut.
  */
-export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, uid: (k: string) => string): { nodes: Node[]; order: string[]; dim: Set<string>; changed: boolean } | null {
+export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, uid: (k: string) => string, thumbOf?: (c: Clip) => string | undefined): { nodes: Node[]; order: string[]; dim: Set<string>; changed: boolean } | null {
   const ms = mainClips(e);
   if (!ms.length) return null;
   const order: string[] = [];
@@ -114,6 +114,14 @@ export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, u
       if (src) {
         card = { ...src, id: uid("image"), in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, liked: undefined, comments: undefined } as Node;
         add.push(card);
+      } else {
+        // a clip with no card anywhere (a film never broken down on the board): a new card from its own frame
+        const pic = thumbOf?.(c);
+        const like = cards[0];
+        if (pic) {
+          card = { id: uid("image"), type: "image", page: sec.page, in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, w: like?.w ?? 240, h: like?.h ?? 427, src: pic, shot: { film: c.film, start: c.in, seconds: c.dur } } as Node;
+          add.push(card);
+        }
       }
     }
     if (card && !order.includes(card.id)) order.push(card.id);

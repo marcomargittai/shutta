@@ -69,7 +69,7 @@ export function defaultEdit(film, m) {
     tracks.push(t);
     for (const p of picks) clips.push({ id: uid(), track: t.id, kind: "audio", film, src, stem, in: p.in, dur: p.dur, start: p.start, name: t.name, attach: p.id });
   };
-  const stems = (m?.stems ?? []).filter((s) => !s.silent);
+  const stems = (m?.stems ?? []).filter((s) => !s.silent && !s.layer);
   if (stems.length) for (const s of stems) lane({ id: `s-${s.id}`, kind: "audio", name: s.name || stemName(s.id), stem: s.id }, s.src, s.id);
   else if (m?.hasAudio !== false) lane({ id: "mix", kind: "audio", name: "Film sound", stem: "mix" }, film, "mix");
   return { version: 1, film, length: dur, tracks, clips, main: "pic" };
@@ -306,7 +306,7 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
   };
   const ownSound = (c, m) => {
     if (c.kind !== "video") return;
-    const stems = (m?.stems ?? []).filter((x) => !x.silent);
+    const stems = (m?.stems ?? []).filter((x) => !x.silent && !x.layer);
     const parts = stems.length ? stems.map((x) => ({ stem: x.id, src: x.src })) : m?.hasAudio === false ? [] : [{ stem: "mix", src: c.film }];
     for (const x of parts) {
       const t = laneFor(x.stem);
@@ -341,10 +341,12 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
     if (kind === "audio") {
       stem = o.stem ?? "mix";
       if (stem !== "mix") {
-        const st = m?.stems?.find((s) => s.id === stem || (stem === "voice" && s.id === "vocals"));
-        need(st, `That film has no ${stem} stem yet${m?.stems?.length ? ` (it has ${m.stems.map((s) => s.id).join(", ")})` : ""}`);
+        // a stem, a layer, or one sound of the film's sound study (an ID pasted from the Studio names it by its stem)
+        const st = m?.stems?.find((s) => s.id === stem || (stem === "voice" && s.id === "vocals")) ?? m?.sounds?.find((s) => s.stem === stem || s.id === stem);
+        need(st, `That film has no ${stem} stem yet${m?.stems?.length ? ` (it has ${[...m.stems.map((s) => s.id), ...(m.sounds ?? []).map((s) => s.stem)].join(", ")})` : ""}`);
         src = st.src;
-        stem = st.id;
+        stem = st.stem ?? st.id;
+        name ??= st.name ?? st.label;
       }
     }
     dur = num(dur ?? (kind === "still" ? 2 : (m?.dur ?? 3) - inn), "dur");
@@ -731,6 +733,15 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
           for (const k of edit.clips) if (k.attach === c.id && k.track !== m) k.start = Math.max(0, k.start + d);
           t += c.dur;
         }
+        break;
+      }
+      case "library": {
+        // a piece put in this film's Media (dropped on its section on the board): kept, not placed in the cut
+        const pc = o.piece;
+        need(pc && typeof pc.film === "string" && typeof pc.name === "string", "piece");
+        const keep = { kind: pc.kind, film: pc.film, name: String(pc.name).slice(0, 80), in: Number(pc.in) || 0, dur: Number(pc.dur) || 0, src: String(pc.src ?? pc.film), ...(pc.stem ? { stem: pc.stem } : {}), ...(pc.thumb ? { thumb: pc.thumb } : {}) };
+        const same = (x) => x.film === keep.film && x.src === keep.src && (x.stem ?? "") === (keep.stem ?? "") && Math.abs(x.in - keep.in) < 0.05 && Math.abs(x.dur - keep.dur) < 0.05;
+        edit.library = [...(edit.library ?? []).filter((x) => !same(x)), keep];
         break;
       }
       case "name": {

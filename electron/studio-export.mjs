@@ -20,10 +20,11 @@ import path from "node:path";
 const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
 const SHAPES = { smooth: "qsin", linear: "tri", exp: "exp", log: "log", s: "esin" };
 
-function tool(cmd, args) {
+function tool(cmd, args, signal) {
   return new Promise((resolve, reject) =>
-    execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal, killSignal: "SIGKILL" } : {}) }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr });
+      if (signal?.aborted) return reject(bad("Export stopped", 499));
       const lines = String(stderr || err.message).trim().split("\n").filter((l) => l.trim());
       reject(new Error(`${cmd}: ${lines.slice(-3).join(" / ")}`));
     }),
@@ -94,7 +95,7 @@ export async function renderFrame(id, buf) {
     });
   return { frames: r.frames };
 }
-export async function renderFinish(data, board, id, edit, name) {
+export async function renderFinish(data, board, id, edit, name, opts = {}) {
   const r = renders.get(id);
   if (!r) throw bad("That render is gone", 404);
   renders.delete(id);
@@ -103,7 +104,7 @@ export async function renderFinish(data, board, id, edit, name) {
   try {
     if (err) throw new Error(`The render failed: ${err}`);
     if (!r.frames) throw bad("No frames came");
-    return await exportEdit(data, board, edit, name, { picture: r.file });
+    return await exportEdit(data, board, edit, name, { ...opts, picture: r.file });
   } finally {
     await rm(r.file, { force: true });
   }
@@ -121,8 +122,18 @@ setInterval(() => {
   for (const [id, r] of renders) if (Date.now() - r.at > 60000) void renderCancel(id);
 }, 20000).unref?.();
 
+/**
+ * Export settings (the Studio's Export menu): format mp4 (H.264) | mov (ProRes 422) | m4a | wav (sound only);
+ * short side in pixels (720, 1080, 2160); quality high | standard | small (H.264 only); from/to: a part of the cut.
+ */
+const QUALITY = { high: 16, standard: 20, small: 26 };
 export async function exportEdit(data, board, edit, name, opts = {}) {
   const picture = opts.picture ?? null;
+  const format = ["mp4", "mov", "m4a", "wav"].includes(opts.format) ? opts.format : "mp4";
+  const side = [720, 1080, 2160].includes(Number(opts.side)) ? Number(opts.side) : 1080;
+  const crf = QUALITY[opts.quality] ?? 18;
+  const from = Math.max(0, num(opts.from)),
+    to = num(opts.to) > from ? num(opts.to) : null;
   if (!edit || !Array.isArray(edit.clips)) throw bad("No edit");
   const tracks = new Map((edit.tracks ?? []).map((t, i) => [String(t.id), { ...t, order: i }]));
   const resolve = (src) => {
@@ -151,19 +162,20 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   const sounds = live.filter((c) => c.kind === "audio");
   for (const c of sounds) if (!(await probe(c.file)).audio) throw bad(`Clip ${c.id ?? "?"}: ${c.src} has no sound`);
   if (!pictures.length && !sounds.length && !picture) throw bad("Nothing to render: every clip is muted or empty");
-  const soundOnly = !pictures.length && !picture;
+  const soundOnly = (!pictures.length && !picture) || format === "m4a" || format === "wav";
 
   // Size from the first picture clip on the timeline.
   let [W, H] = [1080, 1920];
   const own = Array.isArray(edit.size) && edit.size[0] > 0 && edit.size[1] > 0 ? edit.size : null;
-  if (own) [W, H] = own[0] <= own[1] ? [1080, even((1080 * own[1]) / own[0])] : [even((1080 * own[0]) / own[1]), 1080];
+  if (own) [W, H] = own[0] <= own[1] ? [side, even((side * own[1]) / own[0])] : [even((side * own[0]) / own[1]), side];
   else if (picture) {
     const { w, h } = await probe(picture);
-    [W, H] = [w, h];
+    [W, H] = w <= h ? [side, even((side * h) / w)] : [even((side * w) / h), side];
+    if (side === Math.min(w, h)) [W, H] = [w, h];
   } else if (pictures.length) {
     const first = [...pictures].sort((a, b) => a.start - b.start || a.order - b.order)[0];
     const { w, h } = await probe(first.file);
-    if (w && h) [W, H] = w <= h ? [1080, even((1080 * h) / w)] : [even((1080 * w) / h), 1080];
+    if (w && h) [W, H] = w <= h ? [side, even((side * h) / w)] : [even((side * w) / h), side];
   }
 
   const inputs = [];
@@ -224,20 +236,43 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   const d = new Date();
   const pad = (v, k = 2) => String(v).padStart(k, "0");
   const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${pad(d.getMilliseconds(), 3)}`;
-  const rel = `media/${board}/made/studio-${slug ? `${slug}-` : ""}${stamp}.${soundOnly ? "m4a" : "mp4"}`;
+  const ext = soundOnly ? (format === "wav" ? "wav" : "m4a") : format === "mov" ? "mov" : "mp4";
+  const rel = `media/${board}/made/studio-${slug ? `${slug}-` : ""}${stamp}.${ext}`;
   const out = path.join(data, rel);
   await mkdir(path.dirname(out), { recursive: true });
-  const tmp = `${out}.tmp.${soundOnly ? "m4a" : "mp4"}`;
+  const tmp = `${out}.tmp.${ext}`;
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin", ...inputs, "-filter_complex", graph.join(";")];
-  if (picture) args.push("-map", "0:v", "-c:v", "copy");
-  else if (!soundOnly) args.push("-map", "[vout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30");
-  args.push("-map", "[aout]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f3(length), "-movflags", "+faststart", "-y", tmp);
+  if (picture && !soundOnly) {
+    const { w: pw, h: ph } = await probe(picture);
+    const same = pw === W && ph === H && format === "mp4" && crf === 18;
+    if (same) args.push("-map", "0:v", "-c:v", "copy");
+    else {
+      args.push("-map", "0:v", "-vf", `scale=${W}:${H}:flags=lanczos`);
+      if (format === "mov") args.push("-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le");
+      else args.push("-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p");
+    }
+  } else if (!soundOnly) {
+    args.push("-map", "[vout]");
+    if (format === "mov") args.push("-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-r", "30");
+    else args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", "yuv420p", "-r", "30");
+  }
+  args.push("-map", "[aout]");
+  if (ext === "wav") args.push("-c:a", "pcm_s24le");
+  else if (ext === "mov") args.push("-c:a", "pcm_s16le");
+  else args.push("-c:a", "aac", "-b:a", format === "m4a" ? "256k" : "192k");
+  args.push("-ar", "48000");
+  // a part of the cut: from..to
+  if (from > 0) args.push("-ss", f3(from));
+  args.push("-t", f3((to ?? length) - from));
+  if (ext === "mp4" || ext === "m4a" || ext === "mov") args.push("-movflags", "+faststart");
+  args.push("-y", tmp);
   const t0 = Date.now();
   try {
-    await tool("nice", ["-n", "5", "ffmpeg", ...args]);
+    await tool("nice", ["-n", "5", "ffmpeg", ...args], opts.signal);
     await rename(tmp, out);
   } catch (err) {
     await rm(tmp, { force: true });
+    if (opts.signal?.aborted) throw bad("Export stopped", 499);
     throw new Error(`The render failed: ${err.message}`);
   }
   return { src: rel, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };

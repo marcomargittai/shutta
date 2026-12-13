@@ -14,8 +14,10 @@ type Cut = Pick<Edit, "length" | "tracks" | "clips" | "size"> & { main?: string 
 export const needsRender = (e: Cut) =>
   e.clips.some((c) => c.kind === "text" || (c.kind !== "audio" && (c.grade || c.fx || c.tf || c.tf2 || c.alpha || (c.speed && c.speed !== 1) || c.xin)));
 
-const post = async (url: string, body: unknown) => {
-  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+/** Export settings (the Export menu; electron/studio-export.mjs exportEdit). */
+export type ExportOptions = { format?: "mp4" | "mov" | "m4a" | "wav"; side?: 720 | 1080 | 2160; quality?: "high" | "standard" | "small"; from?: number; to?: number };
+const post = async (url: string, body: unknown, signal?: AbortSignal) => {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || "The export failed");
   return j;
@@ -37,9 +39,19 @@ export function sizeOf(e: Cut): [number, number] {
   return w <= h ? [1080, even((1080 * h) / w)] : [even((1080 * w) / h), 1080];
 }
 
-export async function exportCut(board: string, name: string, cut: Cut, progress: (f: number) => void = () => {}, signal?: AbortSignal): Promise<{ src: string }> {
+export async function exportCut(board: string, name: string, cut: Cut, progress: (f: number) => void = () => {}, signal?: AbortSignal, options: ExportOptions = {}): Promise<{ src: string }> {
   const edit = { ...cut, length: cut.length };
-  if (!needsRender(edit)) return post("/api/studio-export", { board, name, edit });
+  const soundOnly = options.format === "m4a" || options.format === "wav";
+  if (soundOnly || !needsRender(edit)) {
+    // ffmpeg does it all on the server; its own progress is not known here, so the bar creeps until it answers
+    let f = 0;
+    const tick = window.setInterval(() => progress((f += (0.95 - f) * 0.04)), 250);
+    try {
+      return await post("/api/studio-export", { board, name, edit, options }, signal);
+    } finally {
+      clearInterval(tick);
+    }
+  }
   const [W, H] = sizeOf(edit);
   const enc = await encoderFor(W, H);
   const { id } = await post("/api/studio-render/start", { w: W, h: H, format: enc ? "h264" : "rgba" });
@@ -55,7 +67,7 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
     queue = [];
     const blob = new Blob(parts as BlobPart[]);
     sending = sending.then(async () => {
-      const r = await fetch(`/api/studio-render/frame?id=${id}`, { method: "POST", body: blob });
+      const r = await fetch(`/api/studio-render/frame?id=${id}`, { method: "POST", body: blob, signal });
       if (!r.ok) failed = new Error((await r.json().catch(() => ({}))).error || "The export failed");
     });
     return sending;
@@ -147,7 +159,10 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
         const vf = new VideoFrame(pic.canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
         encoder.encode(vf, { keyFrame: i % 60 === 0 });
         vf.close();
-        while (encoder.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 2));
+        while (encoder.encodeQueueSize > 8) {
+          if (signal?.aborted) throw new Error("Export stopped");
+          await new Promise((r) => setTimeout(r, 2));
+        }
         if (queue.length >= 15) void flush();
       } else {
         pic.read(raw!);
@@ -160,7 +175,7 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
     await flush();
     await sending;
     if (failed) throw failed;
-    return await post("/api/studio-render/finish", { id, board, name, edit });
+    return await post("/api/studio-render/finish", { id, board, name, edit, options }, signal);
   } catch (err) {
     void post("/api/studio-render/cancel", { id }).catch(() => {});
     throw err;
