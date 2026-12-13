@@ -509,6 +509,13 @@ function Canvas({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [zoomMenu, setZoomMenu] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // The window's size, for drawing only the cards near the screen.
+  const [screen, setScreen] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  useEffect(() => {
+    const on = () => setScreen({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
   const closeZoom = useCallback(() => setZoomMenu(false), []);
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismiss(zoomMenu, ".zoom-chip", closeZoom);
@@ -3418,7 +3425,18 @@ function Canvas({
   // Section names: one size on screen at every zoom, like Figma's frame names.
   const sectionPx = 12;
   const sections = shown.filter((n) => n.type === "section").sort((a, b) => b.w * b.h - a.w * a.h);
-  const items = shown.filter((n) => n.type !== "section");
+  // Only the cards near the screen are drawn (like Figma): what is on screen and half a screen around it, plus the
+  // selected and the one being edited. A big page then costs what is in view, not every card on it. Sections stay
+  // (few, and they hold the page's shape).
+  const items = shown.filter((n) => {
+    if (n.type === "section") return false;
+    if (selected.has(n.id) || editing === n.id) return true;
+    const mx = screen.w * 0.5;
+    const my = screen.h * 0.5;
+    const l = n.x * k + view.x;
+    const t = n.y * k + view.y;
+    return l + n.w * k > -mx && t + n.h * k > -my && l < screen.w + mx && t < screen.h + my;
+  });
   const one = nodeSel.length === 1 ? nodeSel[0].id : null;
   // Working together: who else has this board open, and telling them my page and selection.
   const people = usePeople(board, me);
