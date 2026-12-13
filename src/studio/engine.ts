@@ -3,7 +3,7 @@
  * something changed (or every frame while playing). Sound plays through Web Audio with curved fades; the picture is
  * the top visible clip, shown by a pooled <video> on the film's low-resolution proxy, kept in sync with the sound clock.
  */
-import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
+import { audio, breakdown, bufferNow, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, waveOf, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
 import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
 import { clamp, clipOf, end, FPS, fileUrl, glueAt, linked, speedOf, mainAt, mainOf, pack, qf, reattach, SHAPES, stemName, uid, type Alt, type Clip, type Edit, type Piece, type Shape, type Track, pieceIsPic } from "./model";
@@ -2039,11 +2039,9 @@ export class Engine {
    * closed and bits shorter than 0.06 s left out. Null while the peaks have not come.
    */
   soundsIn(cl: Clip): [number, number][] | null {
-    const p = peaksOf(cl.film);
-    const key = cl.stem === "vocals" ? "voice" : cl.stem || "mix";
-    const arr = p ? ((p[key] as number[] | undefined) ?? (p.mix as number[] | undefined)) : undefined;
-    if (!p || !Array.isArray(arr)) return null;
-    const rate = p.rate;
+    const wv = waveOf(cl);
+    if (!wv) return null;
+    const { arr, rate } = wv;
     const gain = cl.gain ?? 1;
     const floor = 255 * 0.01;
     const i0 = Math.max(0, Math.floor(cl.in * rate));
@@ -2130,13 +2128,39 @@ export class Engine {
     if (waiting) this.host.toast("The waveform is still loading. Try again in a moment");
     this.host.onChange("sel");
   }
+  /** A sound lifted out of clip `c` (Isolate this sound): a new clip on a lane of its own just under c's, selected. */
+  addIsolated(c: Clip, r: { src: string; rest?: string; pad: number; rate: number; peaks: number[] }, text: string, seed: number) {
+    const id = uid();
+    this.label = `Isolated ${text}`;
+    this.change(() => {
+      const at = this.edit.tracks.findIndex((t) => t.id === c.track) + 1;
+      const t: Track = { id: uid(), kind: "audio", name: text.charAt(0).toUpperCase() + text.slice(1) };
+      this.edit.tracks.splice(Math.max(0, at), 0, t);
+      const n: Clip = { ...JSON.parse(JSON.stringify(c)), id, track: t.id, src: r.src, in: r.pad, name: t.name, iso: { text, seed, of: c.iso?.of ?? c.src, at: (c.iso ? c.iso.at + c.in : c.in) - r.pad, rest: r.rest, rate: r.rate, peaks: r.peaks } };
+      delete n.xin;
+      this.edit.clips.push(n);
+    });
+    this.sel = new Set([id]);
+    this.host.onChange("sel");
+  }
+  /** Another try at a lifted sound: the clip keeps its place, its sound is the new one (one undo step). */
+  replaceIsolated(id: string, r: { src: string; rest?: string; pad: number; rate: number; peaks: number[] }, text: string, seed: number) {
+    const c = this.clip(id);
+    if (!c?.iso) return;
+    this.label = `Isolated ${text} again`;
+    this.change(() => {
+      const at = c.iso!.at + c.in - r.pad; // where the new file starts in the sound it was lifted from
+      c.src = r.src;
+      c.in = r.pad;
+      c.iso = { ...c.iso!, text, seed, at, rest: r.rest, rate: r.rate, peaks: r.peaks };
+    });
+  }
   private wave(g: CanvasRenderingContext2D, cl: Clip, x0: number, y: number, w: number, h: number, col: string) {
-    const p = peaksOf(cl.film);
-    const key = cl.stem === "vocals" ? "voice" : cl.stem || "mix";
-    const arr = p ? ((p[key] as number[] | undefined) ?? (p.mix as number[] | undefined)) : undefined;
+    const wv = waveOf(cl);
+    const arr = wv?.arr;
     const mid = y + h / 2;
     g.fillStyle = col;
-    if (!p || !Array.isArray(arr)) {
+    if (!wv || !arr) {
       g.globalAlpha *= 0.5;
       g.fillRect(Math.max(x0, HW), mid - 0.5, w, 1);
       return;
@@ -2144,7 +2168,7 @@ export class Engine {
     const gain = Math.min(2.5, cl.gain ?? 1);
     const a = Math.max(x0, HW),
       b = Math.min(x0 + w, this.W);
-    const rate = p.rate;
+    const rate = wv.rate;
     for (let x = Math.floor(a); x < b; x += 2) {
       const sp = speedOf(cl);
       const ta = cl.in + ((x - x0) / this.pps) * sp,

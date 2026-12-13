@@ -72,6 +72,13 @@ export type Clip = {
   src: string;
   /** For sound from a stem: which one (voice, drums, bass, other); "mix" for the film's own sound. */
   stem?: string;
+  /**
+   * A sound lifted out of a mix (Isolate this sound, SAM Audio): what was asked for, the try (seed), where it came from
+   * (`of`, the sound file it was lifted from; `at`, the second of `of` where its own file starts, so `at + in` is where
+   * the clip is in `of`), the rest of the mix as its own file, and the lifted sound's own peaks (0..255, `rate` a
+   * second, from the start of its file).
+   */
+  iso?: { text: string; seed: number; of: string; at: number; rest?: string; rate: number; peaks: number[] };
   /** Where in the source it starts, how long it plays, where on the timeline. Seconds. */
   in: number;
   dur: number;

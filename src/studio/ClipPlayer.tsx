@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { audio, loadBuffer, peaksOf, soundFile } from "./media";
+import { audio, loadBuffer, peaksOf, soundFile, waveOf } from "./media";
 import { speedOf, type Clip } from "./model";
 import "./clipplayer.css";
 
@@ -131,8 +131,8 @@ export function ClipPlayer({ clip, onPlay }: { clip: Clip; onPlay?: () => void }
     const css = getComputedStyle(el);
     const ink = css.color;
     const faint = css.getPropertyValue("--line-strong") || "rgba(128,128,128,.4)";
-    const key = clip.stem === "vocals" ? "voice" : clip.stem || "mix";
-    const arr = p ? ((p[key] as number[] | undefined) ?? (p.mix as number[] | undefined)) : undefined;
+    const wv = waveOf(clip);
+    const arr = wv?.arr;
     const span = Math.max(0.001, hi - lo);
     const px = ((pos - lo) / span) * w;
     // the clip's own part, when the whole lane shows
@@ -144,10 +144,10 @@ export function ClipPlayer({ clip, onPlay }: { clip: Clip; onPlay?: () => void }
     }
     for (let x = 0; x < w; x += 2) {
       let m = 0;
-      if (p && Array.isArray(arr)) {
+      if (wv && arr) {
         const ta = lo + (x / w) * span;
         const tb = lo + ((x + 2) / w) * span;
-        for (let i = Math.floor(ta * p.rate); i <= Math.floor(tb * p.rate) && i < arr.length; i++) if (i >= 0 && arr[i] > m) m = arr[i];
+        for (let i = Math.floor(ta * wv.rate); i <= Math.floor(tb * wv.rate) && i < arr.length; i++) if (i >= 0 && arr[i] > m) m = arr[i];
       }
       const v = Math.min(1, (m / 255) * (clip.gain ?? 1));
       if (v < 0.01) {
@@ -163,7 +163,7 @@ export function ClipPlayer({ clip, onPlay }: { clip: Clip; onPlay?: () => void }
     }
     g.fillStyle = ink;
     g.fillRect(Math.round(px) - 0.5, 0, 1.5, h);
-  }, [p, clip.stem, clip.gain, lo, hi, pos, wide, a0, a1]);
+  }, [p, clip.stem, clip.gain, clip.iso, lo, hi, pos, wide, a0, a1]);
 
   const scrub = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const el = e.currentTarget;

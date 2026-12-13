@@ -104,6 +104,17 @@ export function peaksOf(film: string): Peaks | null | undefined {
   }
   return peaksReady.get(film);
 }
+/**
+ * The waveform a sound clip draws: its own peaks when it is a lifted sound, else its stem's from the film's breakdown
+ * (undefined while those load, null when there are none).
+ */
+export function waveOf(cl: { film: string; stem?: string; iso?: { rate: number; peaks: number[] } }): { rate: number; arr: number[] } | null | undefined {
+  if (cl.iso?.peaks?.length) return { rate: cl.iso.rate, arr: cl.iso.peaks };
+  const p = peaksOf(cl.film);
+  if (!p) return p;
+  const arr = (p[cl.stem === "vocals" ? "voice" : cl.stem || "mix"] as number[] | undefined) ?? (p.mix as number[] | undefined);
+  return Array.isArray(arr) ? { rate: p.rate, arr } : null;
+}
 /** Loudness 0..1 of a stem of a film at source time t (from the peaks), for drawing and for snapping by peak. */
 export function peakAt(film: string, stem: string | undefined, t: number) {
   const p = peaksOf(film);

@@ -4,3 +4,17 @@
 .stx-cp-row { display: flex; align-items: center; gap: 2px; }
 .stx-cp-play { background: var(--surface-3); }
 .stx-cp-time { flex: 1; text-align: center; font-size: 11px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+
+/* Isolate a sound (Isolate.tsx) */
+.stx-iso { display: grid; gap: 8px; }
+.stx-iso-row { display: flex; gap: 6px; align-items: center; }
+.stx-iso-row .st-pill.small { margin: 0; }
+.stx-iso-in { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 12.5px; }
+.stx-iso-in:focus { outline: none; border-color: var(--line-strong); }
+.stx-iso-note { margin: 0; font-size: 12px; color: var(--ink-muted); flex: 1; }
+.stx-iso-err { margin: 0; font-size: 12px; color: var(--danger); }
+.stx-iso-steps { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-body); display: grid; gap: 4px; }
+.stx-iso-steps li.done { color: var(--ink-faint); text-decoration: line-through; }
+.stx-iso-steps a { color: var(--ink); }
+.stx-iso-busy { background: linear-gradient(90deg, var(--ink-muted) 40%, var(--ink) 50%, var(--ink-muted) 60%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: stx-iso-shine 1.6s linear infinite; }
+@keyframes stx-iso-shine { to { background-position: -300% 0; } }

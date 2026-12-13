@@ -2,6 +2,7 @@ import type React from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as RDragEvent, type PointerEvent as RPointerEvent } from "react";
 import { Engine, filmNames, HW, RULER, type Tool } from "./engine";
 import { ClipPlayer, playClip } from "./ClipPlayer";
+import { Isolate, openIsolate } from "./Isolate";
 import { onFileChange } from "../live";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, setVideoHost, soundFile, spriteCell, spriteOf, spriteReady, spriteUrl } from "./media";
 import { base, clamp, defaultEdit, end, FPS, fromDb, liftLayers, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
@@ -1375,6 +1376,7 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
             onDone={(reset) => eng.settle(reset ? `Reset the volume of ${c.name}` : `Volume of ${c.name}`)}
           />
         ) : null}
+        {c.kind === "audio" ? <Isolate eng={eng} clip={c} /> : null}
         {c.kind !== "audio" ? <PicPanel eng={eng} c={c} /> : null}
         <Fold id="fades" title="Fade in and out" sub={c.fadeIn || c.fadeOut ? "On" : undefined}>
           <Slider label="Fade in" value={c.fadeIn ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeIn = Math.min(v, c.dur - (c.fadeOut ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
@@ -2635,6 +2637,7 @@ export function Studio({
         // a sound plays in the details panel's player: as long as it is, with a place to scrub and step
         ...(c.kind === "audio" && !many ? ([["Play it", "", () => (setInsp(true), playClip(c.id)), true, "ear"]] as MenuItem[]) : []),
         ...(c.kind === "audio" ? ([[many ? "Keep only the sounds" : "Keep only the sounds in it", "", () => en.keepSounds(), true, "split"]] as MenuItem[]) : []),
+        ...(c.kind === "audio" && !many ? ([["Isolate a sound in it", "", () => (setInsp(true), openIsolate(c.id)), true, "solo"]] as MenuItem[]) : []),
         ["Split at the playhead", "S", () => en.splitAtHead(), under, "split"],
         [many ? `Duplicate ${en.sel.size} clips` : "Duplicate", "⌘D", () => en.duplicate(), true, "copy"],
         ...(c.kind === "audio" ? ([[muted ? "Unmute" : "Mute", "", () => ((en.label = `${muted ? "Unmuted" : "Muted"} ${c.name}`), en.change(() => (c.gain = muted ? 1 : 0))), true, "mute"]] as MenuItem[]) : []),

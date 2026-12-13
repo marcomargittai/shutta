@@ -47,6 +47,7 @@
 import { execFile } from "node:child_process";
 import { followTakes } from "./follow.mjs";
 import { agentStatus, clearChat, readChat, resumeChat, runTurn, summary } from "./agent.mjs";
+import { isolateJob, isolateStatus, removeToken, setIsolateHome, setToken, startIsolate } from "./isolate.mjs";
 import { balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
 import { createHash } from "node:crypto";
 import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
@@ -298,6 +299,7 @@ async function cutsOf(film, duration) {
 let audioEnv = null;
 export function setAudioEnv(dir) {
   audioEnv = dir;
+  setIsolateHome(dir);
   setBreakdownPython(dir);
 }
 async function layersOf(data, film) {
@@ -895,6 +897,30 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         return reply(200, await makeSound(data, url.searchParams.get("board") ?? "drops", job));
       } catch (err) {
         return reply(err.code === "key" ? 412 : 400, { error: String(err.message ?? err), code: err.code });
+      }
+    }
+    // Isolate this sound (electron/isolate.mjs): SAM Audio, gated by Meta; the Hugging Face token in the Keychain.
+    if (url.pathname === "/api/isolate" && req.method === "GET") {
+      const id = url.searchParams.get("job");
+      if (id) {
+        const j = isolateJob(id);
+        return j ? reply(200, j) : reply(404, { error: "No such job" });
+      }
+      return reply(200, await isolateStatus());
+    }
+    if (url.pathname === "/api/isolate" && req.method === "POST") {
+      try {
+        return reply(200, { job: await startIsolate(data, JSON.parse((await body(req)).toString("utf8"))) });
+      } catch (err) {
+        return reply(err.status ?? 400, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/isolate/token") {
+      try {
+        if (req.method === "DELETE") return await removeToken(), reply(200, { ok: true });
+        return reply(200, await setToken(JSON.parse((await body(req)).toString("utf8")).token));
+      } catch (err) {
+        return reply(err.status ?? 400, { error: String(err.message ?? err) });
       }
     }
     if (url.pathname === "/api/credits") return reply(200, { balance: await balance(), prices: await prices() });
