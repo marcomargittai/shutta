@@ -42,7 +42,7 @@ export function outDir(film) {
   return film.replace(/\.[^./]+$/, "") + "-studio";
 }
 
-const jobs = new Map(); // film (absolute) -> { error, stage, progress, data }
+const jobs = new Map(); // film (absolute) -> { error, stage, progress, stageAt, phaseAt }
 const queue = []; // [{ film, phase: "quick" | "slow" }]
 let current = null; // { film, phase, child }
 
@@ -87,6 +87,7 @@ function pump() {
   const stages = next.phase === "quick" ? QUICK : SLOW;
   j.stage = stages[0];
   j.progress = 0;
+  j.stageAt = j.phaseAt = Date.now();
   const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}`, PYTHONUNBUFFERED: "1", ...(modelsHome ? { HOME: modelsHome } : {}) };
   const child = spawn("nice", ["-n", "10", python, script, next.film, outDir(next.film), stages.join(",")], { env, stdio: ["ignore", "pipe", "pipe"] });
   current = { ...next, child };
@@ -99,6 +100,7 @@ function pump() {
     for (const line of lines) {
       const m = line.match(/^PROGRESS (\w+) ([\d.]+)/);
       if (m) {
+        if (j.stage !== m[1]) j.stageAt = Date.now();
         j.stage = m[1];
         j.progress = Number(m[2]);
       } else if (line.trim()) {
@@ -121,6 +123,24 @@ function pump() {
   };
   child.on("error", (err) => finish(-1, err));
   child.on("close", (code) => finish(code));
+}
+
+/**
+ * Rough seconds left: of the running stage (from how fast its progress moves) and until the picture is ready (the
+ * proxy, the stage the Studio waits on before it can play). null while too early to say.
+ */
+function etaOf(j) {
+  if (!j?.stage || !j.stageAt) return { eta: null, picture: null };
+  const p = j.progress ?? 0;
+  const spent = (Date.now() - j.stageAt) / 1000;
+  const eta = p >= 0.03 && spent >= 1.5 ? Math.max(1, Math.round((spent * (1 - p)) / p)) : null;
+  return { eta, picture: j.stage === "probe" ? null : j.stage === "proxy" ? eta : 0 };
+}
+
+/** How many jobs run or wait before this film's first job. */
+function ahead(film) {
+  const i = queue.findIndex((q) => q.film === film);
+  return i < 0 ? 0 : i + (current ? 1 : 0);
 }
 
 function where(film) {
@@ -152,7 +172,8 @@ export async function start(data, film) {
 }
 
 /**
- * { state: "idle" | "queued" | "running" | "done" | "error", stage, progress (of that stage), overall, error, manifest }
+ * { state: "idle" | "queued" | "running" | "done" | "error", stage, progress (of that stage), overall, eta, picture, ahead,
+ *   error, manifest }
  * `idle` means never asked for (or a manifest left over from an older file); manifest is what is there so far.
  */
 export async function status(data, film, known) {
@@ -167,11 +188,17 @@ export async function status(data, film, known) {
   let overall = ORDER.reduce((a, s) => a + (doneSet.has(s) ? WEIGHT[s] : 0), 0);
   if (state === "running" && j?.stage && !doneSet.has(j.stage)) overall += WEIGHT[j.stage] * (j.progress ?? 0);
   overall /= ORDER.reduce((a, s) => a + WEIGHT[s], 0);
+  const t = state === "running" ? etaOf(j) : { eta: null, picture: null };
   return {
     state,
     stage: state === "done" ? "done" : state === "running" ? j?.stage ?? null : state === "queued" ? "queued" : m?.stage ?? null,
     progress: state === "done" ? 1 : state === "running" ? +(j?.progress ?? 0).toFixed(3) : 0,
     overall: +overall.toFixed(3),
+    // seconds left of this stage, and until the picture plays (0 once the proxy is there); null when unknown
+    eta: t.eta,
+    picture: m?.done?.includes("proxy") ? 0 : t.picture,
+    // jobs before this film's own (other films' work), while it waits
+    ahead: state === "queued" ? ahead(film) : 0,
     error: state === "error" ? j.error : null,
     manifest: m ? relink(m, prefix) : null,
   };

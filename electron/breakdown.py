@@ -202,10 +202,12 @@ def stage_sprite():
     cols = min(count, 16)
     rows = int(math.ceil(count / cols))
     tmp = os.path.join(out, "sprite.tmp.jpg")
-    # A frame at every multiple of `every` (fps keeps the frame nearest each tick), tiled left to right, top to bottom.
-    ffmpeg(["-i", picture(), "-an", "-vf", f"fps=1/{every}:round=down,scale={tw}:{th},tile={cols}x{rows}", "-frames:v", "1", "-q:v", "4", "-y", tmp], "sprite", dur)
+    # Tile i holds the frame at i * every (round=up: the first frame at or after each tick; round=down kept the last
+    # frame before the next tick, a whole tile late), counted from the first frame (setpts: some files start at 0.033 s),
+    # tiled left to right, top to bottom. t0 marks sprites made so.
+    ffmpeg(["-i", picture(), "-an", "-vf", f"setpts=PTS-STARTPTS,fps=1/{every}:round=up,scale={tw}:{th},tile={cols}x{rows}", "-frames:v", "1", "-q:v", "4", "-y", tmp], "sprite", dur)
     os.replace(tmp, os.path.join(out, "sprite.jpg"))
-    m["sprite"] = {"src": "sprite.jpg", "every": every, "tw": tw, "th": th, "cols": cols, "count": count}
+    m["sprite"] = {"src": "sprite.jpg", "every": every, "tw": tw, "th": th, "cols": cols, "count": count, "t0": 0}
 
 
 # d. shots ---------------------------------------------------------------------------------------------------------
@@ -562,7 +564,10 @@ def stage_beats():
 def stage_words():
     """What is said: the whisper CLI (word timestamps) on the voice stem when there is one, else the film. Whisper
     invents a "Thank you." over music, so segments it is unsure of (no_speech_prob > 0.6, avg_logprob < -1) are left
-    out, as /api/sound does."""
+    out, as /api/sound does. Words marked `wordsAligned` (forced-aligned to the syllable by a script) are kept."""
+    if m.get("wordsAligned") and m.get("words"):
+        log("words: kept the aligned words")
+        return
     m["words"], m["lines"] = [], []
     if not m["hasAudio"]:
         return

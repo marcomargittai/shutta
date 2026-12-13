@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-artifact/
 release/
 .pnpm-store/
 .DS_Store

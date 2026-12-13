@@ -10,7 +10,11 @@ import { fileUrl, type Breakdown, type Manifest } from "./model";
  * connections per host, and the board behind keeps those busy with its pictures, so the Studio gets its own lane.
  */
 const alt = location.hostname === "127.0.0.1" ? "localhost" : location.hostname === "localhost" ? "127.0.0.1" : "";
-export const fastUrl = (p: string) => (alt && !/^(blob:|https?:)/.test(p) ? `${location.protocol}//${alt}:${location.port}${fileUrl(p)}` : fileUrl(p));
+export const fastUrl = (p: string) => {
+  const u = fileUrl(p);
+  // only the app's own server paths (a page of its own serves its files relative to itself)
+  return alt && u.startsWith("/") ? `${location.protocol}//${alt}:${location.port}${u}` : u;
+};
 
 // ---------- breakdowns ----------
 /** The server's manifest, in the shape the Studio uses (paths as plain strings, names on shots and stems). */
@@ -67,7 +71,9 @@ export function ensureBreakdown(film: string) {
       notify();
       return void polling.delete(film);
     }
-    wait = Math.min(2500, wait * 1.25);
+    // quick while the picture and the shots are on their way (the bar moves), slower through the long sound work
+    const quick = ["probe", "proxy", "sprite", "shots", "peaks"].includes(store.get(film)?.stage ?? "");
+    wait = quick ? 800 : Math.min(2500, wait * 1.25);
     polling.set(film, window.setTimeout(() => void tick(false), wait));
   };
   void tick(true);
@@ -147,7 +153,16 @@ export function loadBuffer(file: string): Promise<AudioBuffer | null> {
     p = fetch(fileUrl(file))
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((a) => audio().decodeAudioData(a))
-      .catch(() => null);
+      .catch(() => {
+        // a file still coming back from iCloud (504) or a hiccup: the next ask, a little later, tries again
+        window.setTimeout(() => {
+          if (ready.get(file) === null) {
+            ready.delete(file);
+            bufs.delete(file);
+          }
+        }, 4000);
+        return null;
+      });
     bufs.set(file, p);
     void p.then((b) => {
       ready.set(file, b);
@@ -166,6 +181,20 @@ export function loadBuffer(file: string): Promise<AudioBuffer | null> {
 }
 
 // ---------- sprites ----------
+/**
+ * Which tile of a film's sprite shows source time t. Sprites made since `t0` was written hold the frame at
+ * t0 + i * every in tile i. Older sprites (ffmpeg's fps filter with round=down) hold the last frame before
+ * (i + 1) * every in tile i, so every tile showed a moment about one tile later than it was drawn for: those are
+ * read with that lag, so they match without being made again.
+ */
+export function spriteCell(m: Manifest | undefined, t: number) {
+  const sp = m?.sprite;
+  if (!sp) return 0;
+  const lag = sp.t0 ?? Math.max(0, sp.every - 1 / (m?.fps || 30));
+  return Math.min(sp.count - 1, Math.max(0, Math.round((t - lag) / sp.every)));
+}
+/** A sprite's address; sprites made the new way carry a mark, so a copy cached from an older sheet is never shown. */
+export const spriteUrl = (sp: NonNullable<Manifest["sprite"]>) => fastUrl(sp.src) + (sp.t0 != null ? "?v=2" : "");
 const sprites = new Map<string, HTMLImageElement>();
 export function spriteOf(m?: Manifest): HTMLImageElement | null {
   if (!m?.sprite) return null;
@@ -174,11 +203,20 @@ export function spriteOf(m?: Manifest): HTMLImageElement | null {
     im = new Image();
     im.decoding = "async";
     im.crossOrigin = "anonymous";
-    im.src = fastUrl(m.sprite.src);
+    im.src = spriteUrl(m.sprite);
     im.onload = notify;
+    // not there yet (504 while iCloud brings it back): forget it after a moment, so the next draw asks again
+    const key = m.sprite.src;
+    im.onerror = () => window.setTimeout(() => sprites.get(key) === im && (sprites.delete(key), notify()), 3000);
     sprites.set(m.sprite.src, im);
   }
   return im.complete && im.naturalWidth ? im : null;
+}
+
+/** Whether a film's sprite has loaded (without starting to load it). */
+export function spriteReady(m?: Manifest) {
+  const im = m?.sprite ? sprites.get(m.sprite.src) : undefined;
+  return !!(im?.complete && im.naturalWidth);
 }
 
 // ---------- video elements: a small pool on the proxies ----------
@@ -186,7 +224,7 @@ const POOL = 8;
 /** Called when a video has a new frame to show while paused (a seek finished, a file loaded). */
 let frameListener: () => void = () => {};
 export const onVideoFrame = (f: () => void) => (frameListener = f);
-type Slot = { el: HTMLVideoElement; key: string; used: number };
+type Slot = { el: HTMLVideoElement; key: string; file: string; used: number; tries: number };
 const pool: Slot[] = [];
 let host: HTMLElement | null = null;
 export function setVideoHost(el: HTMLElement | null) {
@@ -210,11 +248,26 @@ export function videoFor(file: string, slot: number | string = 0): HTMLVideoElem
       el.className = "st-vid";
       el.addEventListener("seeked", () => frameListener());
       el.addEventListener("loadeddata", () => frameListener());
-      s = { el, key: "", used: 0 };
+      const slot: Slot = { el, key: "", file: "", used: 0, tries: 0 };
+      // a file that answers 504 (still coming back from iCloud) or breaks off: ask again, a little later each time
+      el.addEventListener("error", () => {
+        const key = slot.key;
+        if (!key || slot.tries >= 6) return;
+        window.setTimeout(() => {
+          if (slot.key !== key) return;
+          slot.tries++;
+          const t = el.currentTime;
+          el.src = `${fastUrl(slot.file)}?r=${slot.tries}`;
+          if (t) el.currentTime = t;
+        }, 1500 * 2 ** slot.tries);
+      });
+      s = slot;
       pool.push(s);
       host?.appendChild(el);
     }
     s.key = key;
+    s.file = file;
+    s.tries = 0;
     s.el.src = fastUrl(file);
   }
   s.used = performance.now();

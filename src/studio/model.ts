@@ -147,8 +147,9 @@ export type Edit = {
   /**
    * Live captions: drawn from the words of whatever main-line shot plays, at the moment its film says them, so they
    * follow every change to the cut. words: at most this many on screen at once (default 2). look: the text card's look.
+   * fix: per caption (key: captionKey, film and the moment its words start), its words corrected by hand and/or its own height.
    */
-  captions?: { on: boolean; words?: number; look?: Partial<import("./gl").TextCard> };
+  captions?: { on: boolean; words?: number; look?: Partial<import("./gl").TextCard>; fix?: Record<string, { text?: string; y?: number }> };
 };
 
 /**

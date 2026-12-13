@@ -23,7 +23,7 @@ import {
 } from "./geometry";
 import { Icon } from "./icons";
 import { Inspector } from "./Inspector";
-import { Item, src as fileSrc, type Handlers } from "./Item";
+import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
 import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
 import { exportCut } from "./studio/render";
@@ -31,11 +31,12 @@ import { ThemeToggle } from "./theme";
 import type { Piece } from "./studio/model";
 import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, usePeople, type Me } from "./Together";
 import type { Person } from "./live";
-import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type View, type Wire } from "./types";
-import { onFileChange } from "./live";
+import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type TrashedPage, type View, type Wire, TRASH_DAYS } from "./types";
+import { following, onFileChange, onFocus, type Focus } from "./live";
 import { boardFollowsCut, cutFollowsBoard, filmOfCard, readCut } from "./filmSync";
 import { AssetsContext, type Asset } from "./Mentions";
 import { Sidebar } from "./Sidebar";
+import { Review, type ReviewPart } from "./review/Review";
 import { exportFiles, Strip } from "./Strip";
 import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
@@ -58,7 +59,9 @@ const fileApi = (name: string) => `/api/file?path=${encodeURIComponent(`boards/$
 const uid = (type: string) => `${type}-${crypto.randomUUID().slice(0, 8)}`;
 const clamp = (k: number) => Math.min(8, Math.max(0.02, k));
 /** What a change can touch: the nodes and wires, and the board's pages and name. */
-type Meta = { pages?: Page[]; name?: string; length?: number; beats?: string[] };
+type Meta = { pages?: Page[]; name?: string; length?: number; beats?: string[]; trash?: TrashedPage[] };
+/** Deleted pages younger than TRASH_DAYS; older ones are purged on the next save. */
+const unexpired = (trash: TrashedPage[] | undefined) => (trash ?? []).filter((t) => Date.now() - Date.parse(t.deletedAt) < TRASH_DAYS * 864e5);
 type State = { nodes: Node[]; wires: Wire[] } & Meta;
 /**
  * One undo step: only what it touched, before and after. Nodes and wires by id; the order of the node list
@@ -74,7 +77,7 @@ type Step = {
 const ids = (list: { id: string }[]) => list.map((n) => n.id);
 /** A copy starts fresh: no likes, skips, comments or credits, and no @name (names stay unique). */
 const copyOf = ({ liked: _l, skipped: _s, comments: _c, credits: _r, name: _n, pick: _p, ...n }: Node): Node => n as Node;
-const sameMeta = (a: Meta, b: Meta) => JSON.stringify([a.pages, a.name, a.length, a.beats]) === JSON.stringify([b.pages, b.name, b.length, b.beats]);
+const sameMeta = (a: Meta, b: Meta) => JSON.stringify([a.pages, a.name, a.length, a.beats, a.trash ?? []]) === JSON.stringify([b.pages, b.name, b.length, b.beats, b.trash ?? []]);
 
 function diff(a: State, b: State): Step {
   const pairs = <T extends { id: string }>(x: T[], y: T[]) => {
@@ -90,7 +93,7 @@ function diff(a: State, b: State): Step {
   };
   const step: Step = { nodes: pairs(a.nodes, b.nodes), wires: pairs(a.wires, b.wires) };
   if (ids(a.nodes).join() !== ids(b.nodes).join()) step.order = [ids(a.nodes), ids(b.nodes)];
-  if (!sameMeta(a, b)) step.meta = [{ pages: a.pages, name: a.name, length: a.length, beats: a.beats }, { pages: b.pages, name: b.name, length: b.length, beats: b.beats }];
+  if (!sameMeta(a, b)) step.meta = [{ pages: a.pages, name: a.name, length: a.length, beats: a.beats, trash: a.trash }, { pages: b.pages, name: b.name, length: b.length, beats: b.beats, trash: b.trash }];
   return step;
 }
 const empty = (s: Step) => !s.nodes.length && !s.wires.length && !s.order && !s.meta;
@@ -232,7 +235,14 @@ function measure(url: string, video: boolean): Promise<{ w: number; h: number } 
 
 export function App() {
   const [boards, setBoards] = useState<BoardInfo[]>([]);
-  const [board, setBoard] = useState(() => localStorage.getItem("board") || "sunday-kit");
+  // A link can open a place: ?board=&page=&studio=&nodes=a,b (Claude opens the same Shutta in its own window this way)
+  const [focus, setFocus] = useState<Focus | null>(() => {
+    const q = new URLSearchParams(location.search);
+    const b = q.get("board");
+    if (!b) return null;
+    return { board: b, page: q.get("page") ?? undefined, studio: q.get("studio") ?? undefined, nodes: q.get("nodes")?.split(",").filter(Boolean), at: Date.now() };
+  });
+  const [board, setBoard] = useState(() => focus?.board || localStorage.getItem("board") || "sunday-kit");
   // Who I am (my name and colour for the others), and whether this window is a guest on someone else's Mac.
   const [me, setMe] = useState<Me | null>(() => getMe());
   const [guest, setGuest] = useState<boolean | null>(null);
@@ -263,6 +273,16 @@ export function App() {
     localStorage.setItem("board", b);
     setBoard(b);
   };
+  // Follow Claude: what Claude works on opens here, in whichever project it is
+  useEffect(
+    () =>
+      onFocus((f) => {
+        if (guest !== false || !following()) return;
+        if (f.board !== board) open(f.board);
+        setFocus(f);
+      }),
+    [board, guest],
+  );
   // The remembered project is gone (merged or removed): open the first one instead of an error.
   useEffect(() => {
     if (guest === null) return;
@@ -291,7 +311,7 @@ export function App() {
     <>
       <Tooltips />
       {guest === null ? null : (
-        <Canvas key={board} board={board} boards={boards} me={me} guest={guest} onJoin={join} onBoard={open} onNewProject={(structure) => void newProject(structure)} onDeleteProject={() => void deleteProject()} onBoardsChanged={refresh} />
+        <Canvas key={board} board={board} boards={boards} me={me} guest={guest} focus={focus?.board === board ? focus : null} onJoin={join} onBoard={open} onNewProject={(structure) => void newProject(structure)} onDeleteProject={() => void deleteProject()} onBoardsChanged={refresh} />
       )}
       {guest !== null && !me ? (
         <Welcome
@@ -331,9 +351,12 @@ function Canvas({
   onBoardsChanged,
   me,
   guest,
+  focus,
   onJoin,
 }: {
   me: Me | null;
+  /** Follow Claude: where Claude is working now (this board only); the canvas goes there. */
+  focus: Focus | null;
   /** This window is a guest on someone else's Mac (opened from an invite link): one project, no project actions. */
   guest: boolean;
   onJoin: (link: string) => Promise<string | null>;
@@ -351,6 +374,8 @@ function Canvas({
   const [filmLength, setFilmLength] = useState<number | undefined>();
   /** This project's beats, in order. */
   const [beats, setBeats] = useState<string[]>(DEFAULT_BEATS);
+  /** Recently deleted pages (kept 30 days), for the project menu. */
+  const [trash, setTrash] = useState<TrashedPage[]>([]);
   const [beatsOpen, setBeatsOpen] = useState(false);
   const [strip, setStrip] = useState(() => localStorage.getItem("strip") === "on");
   const [busyNote, setBusyNote] = useState("");
@@ -407,6 +432,8 @@ function Canvas({
   const [studioMode, setStudioMode] = useState<"full" | "pop">(() => (localStorage.getItem("studio-mode") === "pop" ? "pop" : "full"));
   /** The Studio has stepped aside (Board tab, or a piece taken up to the board). */
   const [studioAway, setStudioAway] = useState(false);
+  /** Review: the open page's clips, one by one, keep or skip (src/review/). */
+  const [review, setReview] = useState(false);
   // under a full-size Studio the board neither plays nor draws: all of the Mac goes to the timeline
   useEffect(() => {
     if (!studio || studioMode !== "full" || studioAway) return;
@@ -546,6 +573,21 @@ function Canvas({
     });
   };
   /** A new film in the Studio from the shots you picked on the board: a timeline to tell the story with. */
+  /** The clips on this page for Review: plain videos (not a breakdown's whole film), row by row, left to right. */
+  const reviewClips = useMemo(
+    () =>
+      shown
+        .filter((n) => n.type === "video" && !!n.src && !n.src.startsWith("/") && !n.whole && /\.(mp4|mov|m4v|webm)$/i.test(n.src))
+        .sort((a, b) => (Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : a.x - b.x)),
+    [shown],
+  );
+  /** A new film in the Studio from reviewed clips (their good parts when marked), in review order. */
+  const startFilmFrom = (parts: ReviewPart[]) => {
+    const v = parts.length ? studioVideoOf(parts[0].n) : null;
+    if (!v) return;
+    setReview(false);
+    setStudio({ ...v, at: undefined, make: { name: "From review", shots: parts.map((p) => ({ film: p.n.src!, in: p.in, dur: p.dur, name: p.n.caption?.split("\n")[0] || "Clip", thumb: small(p.n.src!, 320, p.in + 0.1) })) } });
+  };
   const startFilm = (list: Node[]) => {
     const shots = filmShots(list);
     const v = shots.length ? studioVideoOf(shots[0].n) : null;
@@ -554,9 +596,42 @@ function Canvas({
   };
   openStudio.current = (n) => {
     const v = studioVideoOf(n);
-    if (v) setStudio(v);
-    return !!v;
+    if (!v) return false;
+    setStudio(v);
+    // A film with no edit of its own but cuts of it (Claude's "<id>~v2"): open the newest cut, not the bare clip.
+    if (!v.make)
+      void fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)
+        .then((r) => r.json())
+        .then(({ edits }: { edits: { id: string; name?: string; changed?: { at: number } }[] }) => {
+          if (edits.some((e) => e.id === v.id)) return;
+          const cut = edits.filter((e) => e.id.startsWith(`${v.id}~`)).sort((a, b) => (b.changed?.at ?? 0) - (a.changed?.at ?? 0))[0];
+          if (cut) setStudio({ ...v, id: cut.id, name: cut.name ?? v.name });
+        })
+        .catch(() => {});
+    return true;
   };
+  // Follow Claude: go where Claude is working. Its page, what it changed framed, its cut open in the Studio.
+  const followed = useRef(0);
+  const [follow, setFollow] = useState(following);
+  useEffect(() => {
+    if (!focus || !loaded || focus.at === followed.current) return;
+    followed.current = focus.at;
+    const all = live.current.every;
+    const film = focus.studio ? all.find((n) => n.id === focus.studio!.split("~")[0]) : undefined;
+    const shown = (focus.nodes ?? []).map((id) => all.find((n) => n.id === id)).filter((n): n is Node => !!n);
+    const target = focus.page ?? shown[0]?.page ?? film?.page;
+    if (target && pages.some((p) => p.id === target) && target !== live.current.page) goPage(target);
+    const look = shown.length ? shown : film ? [all.find((n) => n.id === film.in) ?? film] : [];
+    if (look.length) setTimeout(() => frame(look), 60);
+    if (film) {
+      const v = studioVideoOf(film);
+      if (v) setStudio(focus.studio!.includes("~") ? { id: focus.studio!, film: v.film, name: `${v.name} · Claude's cut` } : v);
+    }
+    if (focus.label) {
+      setBusyNote(`Claude: ${focus.label}`);
+      setTimeout(() => setBusyNote((s) => (s === `Claude: ${focus.label}` ? "" : s)), 4000);
+    }
+  }, [focus, loaded]); // eslint-disable-line
   const studioVideos = useMemo(() => {
     const seen = new Set<string>();
     const out: StudioVideo[] = [];
@@ -571,7 +646,8 @@ function Canvas({
           const k = s.type === "image" && s.shot && s.in === n.in ? /-shot-(\d+)$/.exec(s.id) : null;
           if (k) facts[Number(k[1])] = [s.title, ...Object.values(s.shot as Record<string, unknown>).filter((x) => typeof x === "string")].filter(Boolean).join(" · ");
         }
-        out.push(Object.keys(facts).length ? { ...v, facts } : v);
+        const withPage = { ...v, page: n.page };
+        out.push(Object.keys(facts).length ? { ...withPage, facts } : withPage);
       }
     }
     return out;
@@ -603,6 +679,7 @@ function Canvas({
         setBoardName(d.name || board);
         setFilmLength(d.length);
         setBeats(d.beats?.length ? d.beats : DEFAULT_BEATS);
+        setTrash(unexpired(d.trash));
         if (JSON.stringify({ n: d.nodes, w: wires }) === written.current) return;
         const old = new Map(live.current.every.map((n) => [n.id, JSON.stringify(n)]));
         const changed = d.nodes.filter((n) => old.get(n.id) !== JSON.stringify(n)).map((n) => n.id);
@@ -625,9 +702,12 @@ function Canvas({
         setBoardName(d.name || board);
         setFilmLength(d.length);
         setBeats(d.beats?.length ? d.beats : DEFAULT_BEATS);
+        setTrash(unexpired(d.trash));
         setNodes(d.nodes);
         setWires(d.wires ?? []);
         setLoaded(true);
+        // Deleted pages older than 30 days leave the file (not an undo step).
+        if (!guest && unexpired(d.trash).length !== (d.trash?.length ?? 0)) void commit((st) => ({ ...st }), "none");
         // film sections in auto layout: a board laid out before it (with the big player) closes up once, undoable
         const placed = withSections(d.nodes);
         if (flowFilms(placed) !== placed && !guest) void commit((st) => ({ ...st }));
@@ -674,10 +754,11 @@ function Canvas({
           // Someone else may save in between (a shared board): then read again and make the change again.
           for (let attempt = 0; ; attempt++) {
             const file = await readBoard(board);
-            const before: State = { nodes: file.nodes, wires: file.wires ?? [], pages: file.pages, name: file.name, length: file.length, beats: file.beats };
+            const before: State = { nodes: file.nodes, wires: file.wires ?? [], pages: file.pages, name: file.name, length: file.length, beats: file.beats, trash: file.trash };
             const next = change(before);
             const have = new Set(next.nodes.map((n) => n.id));
-            const after: State = { ...next, nodes: withSections(flowFilms(withSections(next.nodes))), wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)) };
+            const kept = unexpired(next.trash);
+            const after: State = { ...next, nodes: withSections(flowFilms(withSections(next.nodes))), wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)), trash: kept.length ? kept : undefined };
             const step = diff(before, after);
             if (empty(step)) return;
             file.nodes = after.nodes;
@@ -687,6 +768,8 @@ function Canvas({
             if (after.length === undefined) delete file.length;
             else file.length = after.length;
             if (after.beats?.length) file.beats = after.beats;
+            if (after.trash?.length) file.trash = after.trash;
+            else delete file.trash;
             written.current = JSON.stringify({ n: file.nodes, w: file.wires });
             // Show it at once; a retry below corrects it if someone else saved meanwhile.
             setNodes(file.nodes);
@@ -707,6 +790,7 @@ function Canvas({
               setBoardName(file.name || board);
               setFilmLength(file.length);
               setBeats(file.beats?.length ? file.beats : DEFAULT_BEATS);
+              setTrash(unexpired(file.trash));
             }
             setError("");
             return;
@@ -1454,6 +1538,58 @@ function Canvas({
     goPage(id);
     return id;
   };
+  /**
+   * Delete a page with everything on it. A page with things on it asks first, then goes to the board's trash
+   * (Recently deleted in the project menu) with its nodes and the wires touching them, for 30 days.
+   */
+  const deletePage = (id: string) => {
+    const p = pages.find((q) => q.id === id);
+    if (!p || pages.length < 2) return;
+    const count = live.current.every.filter((n) => (n.page ?? pages[0].id) === id && !hiddenOnBoard(n, live.current.every)).length;
+    if (count && !window.confirm(`Delete the page "${p.name}" and the ${count === 1 ? "1 thing" : `${count} things`} on it?\n\nIt goes to Recently deleted in the project menu, where you can restore it for 30 days.`)) return;
+    if (id === pageId) goPage(pages.find((q) => q.id !== id)!.id);
+    void commit((st) => {
+      const all = st.pages ?? pages;
+      const first = all[0]?.id;
+      const gone = st.nodes.filter((n) => (n.page ?? first) === id);
+      const ids = new Set(gone.map((n) => n.id));
+      const touching = st.wires.filter((w) => ids.has(w.from) || ids.has(w.to));
+      const entry: TrashedPage = { page: all.find((q) => q.id === id) ?? p, at: all.findIndex((q) => q.id === id), nodes: gone, wires: touching, deletedAt: new Date().toISOString() };
+      return {
+        ...st,
+        pages: all.filter((q) => q.id !== id),
+        nodes: st.nodes.filter((n) => !ids.has(n.id)),
+        wires: st.wires.filter((w) => !touching.includes(w)),
+        trash: gone.length ? [...(st.trash ?? []), entry] : st.trash,
+      };
+    });
+  };
+  /** Put a deleted page back where it was, with everything on it, and open it. */
+  const restorePage = (deletedAt: string, id: string) => {
+    void commit((st) => {
+      const entry = (st.trash ?? []).find((t) => t.deletedAt === deletedAt && t.page.id === id);
+      if (!entry) return st;
+      const all = st.pages ?? pages;
+      // A page with the same id came back meanwhile: this one gets a new id.
+      const pid = all.some((q) => q.id === id) ? `page-${crypto.randomUUID().slice(0, 6)}` : id;
+      const taken = new Set(st.nodes.map((n) => n.id));
+      const back = entry.nodes.filter((n) => !taken.has(n.id)).map((n) => ({ ...n, page: pid }));
+      const have = new Set([...taken, ...back.map((n) => n.id)]);
+      const wireIds = new Set(st.wires.map((w) => w.id));
+      const links = entry.wires.filter((w) => !wireIds.has(w.id) && have.has(w.from) && have.has(w.to));
+      const at = Math.max(0, Math.min(entry.at ?? all.length, all.length));
+      return {
+        ...st,
+        pages: [...all.slice(0, at), { ...entry.page, id: pid }, ...all.slice(at)],
+        nodes: [...st.nodes, ...back],
+        wires: [...st.wires, ...links],
+        trash: (st.trash ?? []).filter((t) => t !== entry),
+      };
+    }).then(() => {
+      const back = live.current.every.find((n) => n.page && !pages.some((q) => q.id === n.page));
+      goPage(back?.page ?? id);
+    });
+  };
 
   /** Show a node: open its page if needed, frame it and select it. */
   const goNode = (id: string) => {
@@ -1880,18 +2016,8 @@ function Canvas({
       let y = y0 + 40;
       const made: Node[] = [
         { id, type: "section", page, x: x0, y: y0, w: inner + 80, h: 0, title: d.title },
-        { id: uid("film"), type: "video", page, in: id, x: x0 + 40, y, w: filmW, h: filmH, src: d.film, whole: true, cuts, caption: "The whole film" },
-        {
-          id: uid("note"),
-          type: "note",
-          page,
-          in: id,
-          x: x0 + 40 + filmW + 24,
-          y,
-          w: inner - filmW - 24,
-          h: 150,
-          text: `What it is\n${d.url}\n${d.frames.length} shots, ${d.duration.toFixed(1)} s, found automatically.`,
-        },
+        // The link is kept on the film itself; no automatic note: text on the board is only what the user writes.
+        { id: uid("film"), type: "video", page, in: id, x: x0 + 40, y, w: filmW, h: filmH, src: d.film, url: d.url, whole: true, cuts, caption: "The whole film" },
       ];
       y += filmH + 24;
       // the sound is kept (for Claude and the Studio) but not drawn, so it takes no room on the board
@@ -2006,7 +2132,7 @@ function Canvas({
       if (setup?.agent.ready) {
         await new Promise((ok) => setTimeout(ok, 300));
         await askRef.current(
-          "The sound of this film was just measured: each shot now has level (0 to 100), words (what is said in it) and, where the sound design was measured, hit (what the sound does on its cut), stems (its mix of drums, bass, other and voice), db (its level against the film's loudest moment) and sync (the hits in it and how the sound answers its flashes and punches); the film's sound strip holds the film's sound design. Update only sound and voice for every shot from these: quote the words in voice (or say none), and in sound say how it moves against the shots around it (builds, drops, goes quiet, hits on the cut, which stem carries it). Leave every other fact as it is. Then add one short note to the section on how the sound carries this film and what to borrow.",
+          "The sound of this film was just measured: each shot now has level (0 to 100), words (what is said in it) and, where the sound design was measured, hit (what the sound does on its cut), stems (its mix of drums, bass, other and voice), db (its level against the film's loudest moment) and sync (the hits in it and how the sound answers its flashes and punches); the film's sound strip holds the film's sound design. Update only sound and voice for every shot from these: quote the words in voice (or say none), and in sound say how it moves against the shots around it (builds, drops, goes quiet, hits on the cut, which stem carries it). Leave every other fact as it is. Do not add notes.",
           sec,
           true,
         );
@@ -2097,16 +2223,13 @@ function Canvas({
     }
     setTimeout(() => setBusyNote(""), 6000);
   };
-  /** A new block: a note for what happens; select it and say what to make, the picture lands inside. */
+  /** A new block, empty: select it and say what to make, the picture lands inside. */
   const newBlock = () => {
     const sel = nodes.find((n) => selected.has(n.id) && n.type === "section");
     const parent = sel ? (sel.beat ? (sel.in ?? null) : sel.id) : null;
     const id = uid("section");
     const count = blocks.length + 1;
-    const made: Node[] = [
-      { id, type: "section", page: pageId, x: 0, y: 0, w: 380, h: 420, title: `${count}. New shot`, beat: beats[0], seconds: 2 },
-      { id: uid("note"), type: "note", page: pageId, in: id, x: 30, y: 30, w: 320, h: 110, text: "What happens\nCamera, light, sound, voice, text on screen." },
-    ];
+    const made: Node[] = [{ id, type: "section", page: pageId, x: 0, y: 0, w: 380, h: 420, title: `${count}. New shot`, beat: beats[0], seconds: 2 }];
     void commit((st) => {
       let list = placeIn([...st.nodes, ...made], id, parent);
       if (sel?.beat) {
@@ -2271,7 +2394,7 @@ function Canvas({
         y: Math.round(spot.y),
         w,
         h,
-        ...(spec.title ? { caption: spec.title } : {}),
+        // No caption from Claude's title: text on the board is only what the user writes.
         made: { prompt: spec.prompt.trim(), model: m.id, kind, params, refs, ...(String(spec.look) === "false" ? { look: false as const } : {}) },
         ...(moving?.motion ? { motion: { text: moving.motion.text, from: moving.motion.from ?? moving.id } } : {}),
         versions: Array.from({ length: count }, (): Version => ({ status: "queued", job: { id: "", kind, started: Date.now() } })),
@@ -3113,7 +3236,7 @@ function Canvas({
     if (locked && !fresh) return setError("Unlock this page first: filling the facts changes the shots.");
     setSelected(new Set([id]));
     await ask(
-      "Fill in the shot facts for every shot in this section. Look at each shot's frame (and the film's notes) and give each one camera, light, cut, sound, voice, text, beat, role and needs, short and concrete, plus a picture prompt (prompt) and a movement prompt (motion) for it. The movement prompt says how the camera and what is in the shot move over its seconds (push in, handheld drift, whip pan, the subject turns and walks out of frame, speed, what changes by the end), written for an image-to-video model, the way the original does it. Where the sound was measured (loudness, the words said, and the sound design: the hit at each cut, the stem mix, the level against the film's loudest moment, how the sound answers flashes and punches, and the film's tempo, key, hits and ending on its sound strip), base sound and voice on it: quote the words in voice, and say how the sound moves (builds, drops, goes quiet, hits on the cut, which stem carries it). Keep start and seconds as they are. Then add one note to the section on what this ad does well and what to borrow for our films.",
+      "Fill in the shot facts for every shot in this section. Look at each shot's frame (and the film's notes) and give each one camera, light, cut, sound, voice, text, beat, role and needs, short and concrete, plus a picture prompt (prompt) and a movement prompt (motion) for it. The movement prompt says how the camera and what is in the shot move over its seconds (push in, handheld drift, whip pan, the subject turns and walks out of frame, speed, what changes by the end), written for an image-to-video model, the way the original does it. Where the sound was measured (loudness, the words said, and the sound design: the hit at each cut, the stem mix, the level against the film's loudest moment, how the sound answers flashes and punches, and the film's tempo, key, hits and ending on its sound strip), base sound and voice on it: quote the words in voice, and say how the sound moves (builds, drops, goes quiet, hits on the cut, which stem carries it). Keep start and seconds as they are. Do not add notes.",
       sec,
       fresh,
     );
@@ -3432,7 +3555,7 @@ function Canvas({
     <AssetsContext.Provider value={assets}>
     <div
       ref={area}
-      className={`canvas tool-${tool}${locked ? " locked" : ""}${studio && studioMode === "full" && !studioAway ? " covered" : ""}`}
+      className={`canvas tool-${tool}${locked ? " locked" : ""}${(studio && studioMode === "full" && !studioAway) || review ? " covered" : ""}`}
       style={
         {
           ...dotGrid(view),
@@ -3624,11 +3747,16 @@ function Canvas({
               }}
               onPages={savePages}
               onNewPage={newPage}
+              onDeletePage={deletePage}
+              trash={guest ? [] : trash}
+              onRestorePage={restorePage}
               onSearch={() => {
                 setSearch((s) => ({ ...s, open: true }));
                 setTimeout(() => searchInput.current?.select(), 0);
               }}
               onClose={() => setNav(false)}
+              reviewCount={reviewClips.length}
+              onReview={() => setReview(true)}
             />
           ) : (
             <div className="bar top-left" onPointerDown={(e) => e.stopPropagation()}>
@@ -3753,6 +3881,18 @@ function Canvas({
           {ui ? (
             <div className="together" style={{ right: rightEdge + (!rightOpen ? 46 : 0) }} onPointerDown={(e) => e.stopPropagation()}>
               <People people={people} me={me} onGo={goToPerson} />
+              {!guest ? (
+                <button
+                  className={`follow-btn${follow ? " on" : ""}`}
+                  title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
+                  onClick={() => {
+                    localStorage.setItem("follow-claude", follow ? "off" : "on");
+                    setFollow(!follow);
+                  }}
+                >
+                  {follow ? "Following Claude" : "Follow Claude"}
+                </button>
+              ) : null}
               <ThemeToggle />
               {!guest ? (
                 <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project">
@@ -3975,6 +4115,17 @@ function Canvas({
           }}
         />
       ) : null}
+      {review ? (
+        <Review
+          board={board}
+          page={pageId}
+          title={current.name}
+          clips={reviewClips}
+          onPatch={(id, patch) => void patchNodes(new Set([id]), patch)}
+          onStartFilm={startFilmFrom}
+          onClose={() => setReview(false)}
+        />
+      ) : null}
       {studio ? (
         <Studio
           board={board}
@@ -4110,9 +4261,14 @@ function Canvas({
               : [
                   ...((() => {
                     const miss = missingFacts(live.current.every);
-                    return miss.length
-                      ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))], "-"] as MenuRow[])
-                      : [];
+                    const clips = live.current.nodes.filter((n) => n.type === "video" && n.src && !n.whole).length;
+                    const rv: MenuRow[] = [[clips ? `Review the clips on this page (${clips})` : "Review footage", "", () => setReview(true)], "-"];
+                    return [
+                      ...rv,
+                      ...(miss.length
+                        ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))], "-"] as MenuRow[])
+                        : []),
+                    ];
                   })()),
                   [
                     "Paste here",

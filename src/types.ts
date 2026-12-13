@@ -80,7 +80,11 @@ export type ShotStudy = { start: number; seconds: number; db: number | null; mix
 /** One named sound in a film: where it starts, how long, what it is, how sure the tagger is (0 to 1). */
 export type SoundEvent = { t: number; d: number; label: string; kind: "music" | "effect"; score: number };
 
-export type Comment = { by: string; text: string; at: string };
+/** A comment. `t`: on a clip, the moment it is about, in seconds from the clip's start (set in Review with C). */
+/** kind (Review): must = keep this moment, out = leave it out, look = pay attention, idea = how to use it. */
+export type Comment = { by: string; text: string; at: string; t?: number; kind?: "must" | "out" | "look" | "idea" };
+/** A good part of a clip, in seconds from its start (Review: I and O). */
+export type KeepRange = { in: number; out: number };
 
 export type Node = {
   id: string;
@@ -147,10 +151,21 @@ export type Node = {
   shot?: Record<string, string | number>;
   /** The shot facts were filled by Claude and not checked yet. */
   factsBy?: "claude";
+  /** Kept (a like; in Review: keep). */
   liked?: boolean;
-  /** Marked as not useful: shown faded. */
+  /** Marked as not useful: shown faded (in Review: skip). */
   skipped?: boolean;
+  /** Review: must be in the film (implies kept). */
+  must?: boolean;
+  /** Review: how the user wants a clip used (Opener, Tour, B-roll, Time-lapse, Montage, Talk, Ending). */
+  use?: string[];
   comments?: Comment[];
+  /** video, from Review: the good parts. A film started from the kept clips uses only these (all of it when missing). */
+  keep?: KeepRange[];
+  /** video brought in as footage: the original file on this Mac (src is a light 720p copy), its length and when it was shot. */
+  original?: string;
+  duration?: number;
+  taken?: string;
   /** generate: which model, and where the request stands. A take: where its generation stands. */
   model?: string;
   status?: "idle" | "queued" | "running" | "done" | "error";
@@ -235,6 +250,14 @@ export type Beat = string;
  */
 export type Page = { id: string; name: string; locked?: boolean };
 
+/**
+ * A deleted page, kept for 30 days: the page, everything on it and the wires touching it, its place in the page list
+ * (`at`) and when it was deleted (ISO time). Restore puts it all back; older entries are purged when the board saves.
+ */
+export type TrashedPage = { page: Page; at?: number; nodes: Node[]; wires: Wire[]; deletedAt: string };
+/** How long a deleted page stays in Recently deleted. */
+export const TRASH_DAYS = 30;
+
 /** One board is one project, like a Figma file. `name` is what the board switcher shows (the file name is its id). */
 export type BoardFile = {
   name?: string;
@@ -248,6 +271,8 @@ export type BoardFile = {
   pages?: Page[];
   nodes: Node[];
   wires?: Wire[];
+  /** Recently deleted pages (see TrashedPage). Not shown on the board. */
+  trash?: TrashedPage[];
 };
 
 export type BoardInfo = { id: string; name: string };

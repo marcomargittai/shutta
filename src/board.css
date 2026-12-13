@@ -924,6 +924,12 @@ button.sound-lane-name.on { color: var(--on-ink); background: var(--ink); }
 .share-btn { width: 34px; height: 34px; border-radius: 10px; color: var(--mute); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
 .share-btn svg { width: 16px; height: 16px; }
 .share-btn:hover, .share-btn.on { color: var(--text); background: var(--surface-3); }
+/* Follow Claude: on, a live dot says this window goes where Claude works */
+.follow-btn { height: 34px; padding: 0 12px; border-radius: 10px; font-size: 12px; color: var(--mute); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.follow-btn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.follow-btn.on { color: var(--text); }
+.follow-btn.on::before { background: currentColor; }
+.follow-btn:hover { background: var(--surface-3); }
 .share-pop { position: absolute; top: 40px; right: 0; width: 340px; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2); display: flex; flex-direction: column; gap: 10px; animation: drawer-in 0.16s ease-out; }
 .share-title { font-size: 14px; font-weight: 500; color: var(--text); }
 .share-sub { margin: 0; font-size: 12px; line-height: 1.45; color: var(--mute); }
@@ -1153,3 +1159,14 @@ button.primary.wide { padding: 9px 16px; }
 .cz-more { display: block; margin: 10px auto 4px; border: 0; background: var(--surface-2); color: var(--ink); border-radius: 999px; padding: 8px 16px; font: 600 11px/1 var(--font-sans, Inter, system-ui, sans-serif); text-transform: uppercase; cursor: pointer; }
 .ins-notes + .cz.inline { margin-top: 0; }
 .ins-notes { margin-top: 6px; border-bottom: 1px solid var(--line); }
+
+/* ---------- Loading on the board: a well at the card's own size, pictures fade in, films wake on hover ---------- */
+.media { position: relative; }
+.media-wait { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, var(--shimmer-a) 30%, var(--shimmer-b) 50%, var(--shimmer-a) 70%); background-size: 300% 100%; animation: sk-shine 1.6s ease-in-out infinite; }
+.media img.fade, .media video.fade { opacity: 0; transition: opacity 0.28s ease-out; }
+.media img.fade.in, .media video.fade.in { opacity: 1; }
+.media .range-host > img.media-poster, .media .range-host > video { position: absolute; inset: 0; }
+.media-loading { position: absolute; left: 0; right: 0; bottom: 0; height: max(2px, calc(2px * var(--inv, 1))); overflow: hidden; pointer-events: none; background: var(--on-media-line); }
+.media-loading::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--on-media-soft); animation: media-loading 1.1s ease-in-out infinite; }
+@keyframes media-loading { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .media-wait, .media-loading::after { animation: none; } }

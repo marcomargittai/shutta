@@ -18,7 +18,7 @@
 //   POST /api/sound  { film, shots }  a broken-down film's sound: loudness, quiet parts, words, per shot, and `study`
 //   POST /api/sound-study { film, shots }  only the sound design study (stems, hits, sync with the picture), per film and shot
 //   DELETE /api/board?id=<id>        delete a project: its board and chat move to <data>/trash/
-//   POST /api/make-sound?board=<id> { kind: voice|effect|music, text, seconds?, voice? }  a sound file, made
+//   POST /api/make-sound?board=<id> { kind: voice|effect|music, text, seconds?, voice?, instrumental? }  a sound file, made
 //   GET  /api/credits                { balance: { left, limit, resets } | null, prices: { "<model>|<settings>": credits per version } }
 //   POST /api/key  { key }  DELETE /api/key   store or remove the ElevenLabs key (macOS Keychain)
 //   POST /api/generate               { kind, model_id, prompt, params, refs, count } starts takes, returns [{ id, kind }]
@@ -32,8 +32,14 @@
 //   POST /api/studio-export { board, edit, name? }  render a Studio edit with ffmpeg to media/<board>/made/studio-...mp4
 //   POST /api/studio-render/start|frame|finish|cancel  the same, with the picture drawn by the Studio frame by frame
 //                                     (.m4a when it has only sound); returns { src, seconds }
-//   GET  /api/events                 Server-Sent Events: "changed" { path } for every JSON change on disk
-//   GET  /files/<relative path>       media from the data folder, with byte ranges (video seeking needs them)
+//   POST /api/footage?board=<id> { files?: [abs paths], folder?: abs dir, page?: id or name }  raw clips onto a page for
+//                                     review: 720p copies in media/<board>/footage/, one at a time; GET it for progress
+//   POST /api/footage/upload?board=<id>&name=<file>&page=<page>  the same for one file sent as the body (streamed)
+//   GET  /api/events                 Server-Sent Events: "changed" { path } for every JSON change on disk, and
+//                                     "focus" { board, page?, nodes?, studio?, label? } (Follow Claude)
+//   POST /api/focus  { board, page?, nodes?, studio?, label? }  windows that follow Claude go there (this Mac only)
+//   GET  /files/<relative path>       media from the data folder, with byte ranges (video seeking needs them);
+//                                     ?w=<px> (and ?t=<s> for a film) answers a small cached JPEG (electron/thumbs.mjs)
 //   GET  /<path>                      a file in <data>/public/ (board paths that start with "/")
 //
 // Anything else goes to the UI handler: Vite's dev middleware in dev mode, the built UI in the app.
@@ -46,8 +52,11 @@ import { createHash } from "node:crypto";
 import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
 import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
 import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
+import { thumb, thumbable } from "./thumbs.mjs";
+import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
 import { tmpdir } from "node:os";
 import { createReadStream, existsSync, watch } from "node:fs";
+import { pipeline } from "node:stream";
 import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -137,13 +146,59 @@ export async function sendFile(req, res, full) {
     res.setHeader("Content-Range", `bytes ${start}-${end}/${s.size}`);
     res.setHeader("Content-Length", end - start + 1);
     if (req.method === "HEAD") res.end();
-    else createReadStream(full, { start, end }).pipe(res);
+    else stream(full, res, { start, end });
   } else {
     res.setHeader("Content-Length", s.size);
     if (req.method === "HEAD") res.end();
-    else createReadStream(full).pipe(res);
+    else stream(full, res);
   }
   return true;
+}
+
+/**
+ * ?w=<px>: a small JPEG of a picture, or of a film's frame at ?t= (electron/thumbs.mjs), for the board. Returns false
+ * when the original should go instead. A file still coming back from iCloud answers 504 after a while; the page asks
+ * again and the job goes on meanwhile.
+ */
+async function sendSmall(req, res, url, full) {
+  if (!thumbable(full)) return false;
+  const made = thumb(full, Number(url.searchParams.get("w")) || 480, Number(url.searchParams.get("t") ?? NaN));
+  const small = await Promise.race([made, new Promise((r) => setTimeout(() => r("slow"), 20000))]);
+  if (small === "slow") {
+    res.statusCode = 504;
+    res.end();
+    return true;
+  }
+  if (small && (await sendFile(req, res, small))) return true;
+  if (!/\.(mp4|mov|m4v|webm)$/i.test(full)) return false;
+  res.statusCode = 404; // no frame to show: never a whole film where a picture is wanted
+  res.end();
+  return true;
+}
+
+/**
+ * A file to a response. A read that fails half way (a disk or file system timeout, ETIMEDOUT) or a viewer that goes
+ * away ends this one response; it must never reach the main process as an uncaught error, which stops the whole app
+ * behind a dialog.
+ */
+function stream(full, res, range) {
+  const file = createReadStream(full, range);
+  // A file still coming back from iCloud can take minutes. Answer 504 after a while, so the page can show it as
+  // loading and ask again, instead of a request that hangs forever.
+  const slow = setTimeout(() => {
+    if (!res.headersSent) {
+      res.statusCode = 504;
+      res.removeHeader("Content-Length");
+      res.removeHeader("Content-Range");
+    }
+    file.destroy();
+    res.end();
+  }, 20000);
+  file.once("data", () => clearTimeout(slow));
+  file.once("close", () => clearTimeout(slow));
+  pipeline(file, res, (err) => {
+    if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error(`sendFile ${full}: ${err.code ?? err.message}`);
+  });
 }
 
 /**
@@ -657,6 +712,19 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       });
       return reply(200, { seq, events: pick() });
     }
+    if (url.pathname === "/api/focus" && req.method === "POST" && !guest) {
+      // Follow Claude: Claude (or a script) says what it is working on, and every window on this Mac that follows
+      // goes there: the project, the page, the nodes framed, the Studio cut open. { board, page?, nodes?, studio?, label? }
+      const f = JSON.parse((await body(req)).toString("utf8") || "{}");
+      if (!/^[\w-]+$/.test(String(f.board ?? ""))) return reply(400, { error: "Which board?" });
+      const out = { board: f.board, at: Date.now() };
+      if (typeof f.page === "string") out.page = f.page;
+      if (Array.isArray(f.nodes)) out.nodes = f.nodes.map(String).slice(0, 200);
+      if (typeof f.studio === "string") out.studio = f.studio;
+      if (typeof f.label === "string") out.label = f.label.slice(0, 140);
+      emit("focus", out, f.board);
+      return reply(200, { ok: true });
+    }
     if (url.pathname === "/api/whoami") {
       return reply(200, guest ? { guest: true, board: guest.board } : { guest: false });
     }
@@ -689,6 +757,17 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
     if (url.pathname === "/api/bring-media" && req.method === "POST" && !guest) {
       const { items } = JSON.parse((await body(req)).toString("utf8"));
       return reply(200, await bringMedia(data, url.searchParams.get("board") ?? "drops", Array.isArray(items) ? items : []));
+    }
+    if (url.pathname.startsWith("/api/footage") && !guest) {
+      // raw clips onto a page for review: light copies made one at a time in the background (electron/footage.mjs)
+      const board = String(url.searchParams.get("board") ?? "");
+      try {
+        if (url.pathname === "/api/footage" && req.method === "GET") return reply(200, footageStatus(board));
+        if (url.pathname === "/api/footage" && req.method === "POST") return reply(200, await addFootage(data, board, JSON.parse((await body(req)).toString("utf8") || "{}")));
+        if (url.pathname === "/api/footage/upload" && req.method === "POST") return reply(200, await uploadFootage(data, board, url.searchParams.get("name"), url.searchParams.get("page") ?? undefined, req));
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
     }
     if (url.pathname === "/api/share" && !guest) {
       try {
@@ -994,6 +1073,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           const tmp = `${full}.${process.pid}.${++saves}.tmp`;
           await writeFile(tmp, `${JSON.stringify(e, null, 2)}\n`);
           await rename(tmp, full);
+          // Follow Claude: windows that follow open this cut, so its changes are watched as they happen
+          if (by !== "you" && by !== "board") emit("focus", { board, studio: id, film: e.film, label: e.history.at(-1).label, at: Date.now() }, board);
           return reply(200, { ok: true, results: ops.map((o) => o.result ?? null), summary: summarizeEdit(e) });
         }
       } catch (err) {
@@ -1151,6 +1232,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           return res.end();
         }
         const full = inside(data, pathname.slice("/files/".length));
+        if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
         res.statusCode = 404;
         return res.end();
@@ -1158,6 +1240,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       // Board paths that start with "/" live in <data>/public/.
       if (pathname !== "/") {
         const full = inside(path.join(data, "public"), pathname);
+        if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
       }
       await handleUi(req, res);

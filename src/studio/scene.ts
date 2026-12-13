@@ -5,6 +5,83 @@
  */
 import { end, speedOf, type Clip, type Edit } from "./model";
 import { tfAt, type Transform } from "./gl";
+import { breakdown } from "./media";
+
+type Word = { t: number; d: number; text: string };
+type Chunk = { a: number; b: number; text: string };
+const chunked = new WeakMap<Word[], Map<number, Chunk[]>>();
+/** A film's words in groups of at most n: a group also ends at a sentence end, a comma or a pause. */
+function chunks(words: Word[], n: number): Chunk[] {
+  let byN = chunked.get(words);
+  if (!byN) chunked.set(words, (byN = new Map()));
+  const known = byN.get(n);
+  if (known) return known;
+  const out: Chunk[] = [];
+  let cur: Word[] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    const last = cur[cur.length - 1];
+    out.push({ a: cur[0].t, b: last.t + last.d, text: cur.map((w) => w.text.trim()).join(" ") });
+    cur = [];
+  };
+  words.forEach((w, i) => {
+    const prev = words[i - 1];
+    if (cur.length && prev && w.t - (prev.t + prev.d) > 0.3) flush();
+    cur.push(w);
+    if (cur.length >= n || /[.,!?;:]$/.test(w.text.trim())) flush();
+  });
+  flush();
+  // a group stays up until the next one starts when the gap is short, so the words do not flicker
+  out.forEach((c, i) => {
+    const next = out[i + 1];
+    if (next && next.a - c.b < 0.35) c.b = next.a;
+  });
+  byN.set(n, out);
+  return out;
+}
+
+/** A caption's own key, for corrections by hand: the film and the moment (film seconds) its words start. */
+export const captionKey = (film: string, a: number) => `${film}@${a.toFixed(2)}`;
+
+/** The live caption at t: the words the playing main-line shot says right now, as a text clip. key: captionKey;
+ * said: its words as heard (before a correction). */
+export function caption(e: Edit, t: number, main?: string): (Clip & { key: string; said: string }) | null {
+  const cap = e.captions;
+  if (!cap?.on || !main) return null;
+  const c = e.clips.find((x) => x.track === main && x.kind === "video" && x.start <= t + 1e-6 && end(x) > t + 1e-6);
+  if (!c) return null;
+  // only what is heard: a shot whose own sound is turned down (b-roll in a montage) gets no caption
+  const own = e.clips.find((x) => x.attach === c.id && x.kind === "audio" && x.film === c.film);
+  const muted = e.tracks.find((x) => x.id === own?.track)?.mute;
+  if (own && ((own.gain ?? 1) < 0.3 || muted)) return null;
+  const words = breakdown(c.film).manifest?.words as Word[] | undefined;
+  if (!words?.length) return null;
+  const st = c.in + (t - c.start) * speedOf(c);
+  const list = chunks(words, Math.max(1, cap.words ?? 2));
+  const k = list.findIndex((x) => x.a <= st && x.b > st);
+  if (k < 0) return null;
+  const ch = list[k];
+  // a group cut into by the shot's own in or out point still shows, only while the shot plays
+  const said = ch.text.replace(/[.,!?;:]+$/, "");
+  const key = captionKey(c.film, ch.a);
+  const fix = cap.fix?.[key];
+  const value = fix?.text ?? said;
+  if (!value.trim()) return null; // a caption cleared by hand stays off
+  return {
+    key,
+    said,
+    id: `cap:${c.film}:${k}`,
+    track: "captions",
+    kind: "text",
+    film: "",
+    src: "",
+    name: value,
+    in: 0,
+    start: t,
+    dur: 1,
+    text: { value, size: 5.2, weight: 700, y: 0.72, caps: false, ...cap.look, ...(fix?.y != null ? { y: fix.y } : {}) },
+  } as Clip & { key: string; said: string };
+}
 
 export type Shot = { c: Clip; want: number; opacity: number; key: string; white?: boolean; tf?: Transform };
 
@@ -12,6 +89,8 @@ const ease = (u: number) => u * u * (3 - 2 * u);
 
 export function plan(e: Edit, t: number, main?: string): Shot[] {
   const out: Shot[] = [];
+  // words are always on top of pictures, whatever layer they are on: a caption is never hidden behind a shot
+  const words: Shot[] = [];
   const vids = e.tracks.filter((x) => x.kind === "video" && !x.mute);
   // bottom first: the last picture track is drawn first, the first one on top
   for (let ti = vids.length - 1; ti >= 0; ti--) {
@@ -39,9 +118,11 @@ export function plan(e: Edit, t: number, main?: string): Shot[] {
       }
       continue;
     }
-    out.push(shot(c, u, fade, i));
+    (c.kind === "text" ? words : out).push(shot(c, u, fade, i));
   }
-  return out;
+  const cap = caption(e, t, main);
+  if (cap) words.push({ c: cap, want: 0, opacity: 1, key: "captions" });
+  return [...out, ...words];
 }
 
 /** A picture clip's own fades (in and out, from and to what is under it). */

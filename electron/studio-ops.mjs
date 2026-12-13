@@ -112,6 +112,18 @@ export function pack(e) {
     t += c.dur;
   }
 }
+/** Picture layers above the main line (a layer under it never shows): the same rule as model.ts liftLayers. */
+function liftLayers(e) {
+  const m = mainOf(e);
+  const mi = e.tracks.findIndex((t) => t.id === m);
+  if (mi < 0) return;
+  const under = e.tracks.filter((t, i) => i > mi && t.kind === "video");
+  if (!under.length) return;
+  e.main = m; // the main line stays the main line when a layer moves above it
+  const rest = e.tracks.filter((t) => !under.includes(t));
+  rest.splice(rest.findIndex((t) => t.id === m), 0, ...under);
+  e.tracks = rest;
+}
 const linked = (k, c) => k.attach === c.id && Math.abs(k.start - c.start) < 2e-3 && Math.abs(k.dur - c.dur) < 2e-3;
 
 /** What Claude reads: every track with its clips, in order, in plain numbers. */
@@ -153,6 +165,24 @@ export function summarize(edit, names = new Map()) {
           ...(c.alpha ? { cutout: true } : {}),
         })),
     })),
+    notes: (edit.notes ?? [])
+      .slice()
+      .sort((a, b) => a.t - b.t)
+      .map((n) => ({
+        id: n.id,
+        t: +n.t.toFixed(3),
+        text: n.text,
+        by: n.by,
+        ...(n.x != null && n.y != null ? { spot: { x: +n.x.toFixed(3), y: +n.y.toFixed(3) } } : {}),
+        ...(n.path?.length ? { drawing: `${n.path.length} stroke${n.path.length === 1 ? "" : "s"} on the picture` } : {}),
+        // what is on screen there: the main-line shot under the comment
+        ...(() => {
+          const c = edit.clips.find((k) => k.track === mainOf(edit) && k.start <= n.t + 1e-4 && end(k) > n.t + 1e-4);
+          return c ? { shot: c.id } : {};
+        })(),
+        ...(n.done ? { done: true } : {}),
+        ...(n.reply ? { reply: n.reply } : {}),
+      })),
     history: (edit.history ?? []).slice(-20),
   };
 }
@@ -185,6 +215,12 @@ export function summarize(edit, names = new Map()) {
  * speed   { op, id, speed }         (0.1..8; the shot's own sound follows)
  * transition { op, id, kind: "dissolve"|"black"|"white"|"none", dur? }   (how a main-line shot comes in)
  * text    { op, value, at?, dur?, size?, x?, y?, mono?, color?, weight?, track? }   (a text card on a picture layer)
+ * note    { op, t, text, x?, y?, path? }   (a comment pinned at t seconds, at a spot x, y 0..1 on the picture; result: its id)
+ * note-done   { op, id, done?: true|false, reply? }   (resolve a comment, saying in reply what you changed)
+ * note-remove { op, id }
+ *
+ * Comments (edit.notes, in the summary as `notes`) are what the person wants changed at a moment of the cut, often with
+ * a spot or a drawing on the picture. Fix what one asks, then resolve it with note-done and a short reply.
  *
  * The main line (the track the summary calls "main line") is magnetic: its clips always sit end to end from 0, in
  * order of start. A picture added there goes in at the nearest cut to `at` (how: "insert", the default), at the end
@@ -206,8 +242,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
   };
   const newTrack = (kind, name, stem) => {
     const t = { id: uid(), kind, name: name || (kind === "video" ? `Picture ${edit.tracks.filter((x) => x.kind === "video").length + 1}` : stem ? stemName(stem) : "Sound"), ...(stem ? { stem } : {}) };
-    // picture tracks above the sound, sound below
-    const i = kind === "video" ? edit.tracks.filter((x) => x.kind === "video").length : edit.tracks.length;
+    // picture layers on top (above the main line, which fills the frame), sound below
+    const i = kind === "video" ? 0 : edit.tracks.length;
     edit.tracks.splice(i, 0, t);
     return t;
   };
@@ -568,6 +604,30 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         edit.clips.push({ id: uid(), track: t.id, kind: "text", film: "", src: "", name: o.value.split("\n")[0], in: 0, start: at, dur, text, fadeIn: 0.15, fadeOut: 0.15 });
         break;
       }
+      case "note": {
+        // a comment pinned to a moment (and a spot on the picture)
+        need(typeof o.text === "string" && o.text.trim(), "note needs text");
+        const n = { id: `n${uid()}`, t: Math.max(0, num(o.t ?? o.at ?? 0, "t")), text: o.text.trim(), by: o.by === "you" ? "you" : "claude", at: Date.now() };
+        if (o.x != null) n.x = Math.min(1, Math.max(0, num(o.x, "x")));
+        if (o.y != null) n.y = Math.min(1, Math.max(0, num(o.y, "y")));
+        if (Array.isArray(o.path)) n.path = o.path.filter(Array.isArray).map((s) => s.map(Number).filter(Number.isFinite));
+        (edit.notes ??= []).push(n);
+        o.result = n.id;
+        break;
+      }
+      case "note-done": {
+        const n = (edit.notes ?? []).find((x) => x.id === o.id);
+        need(n, `No comment ${o.id}. The summary lists them under notes.`);
+        if (o.done === false) delete n.done;
+        else n.done = true;
+        if (o.reply != null) n.reply = String(o.reply).slice(0, 400);
+        break;
+      }
+      case "note-remove": {
+        need((edit.notes ?? []).some((x) => x.id === o.id), `No comment ${o.id}`);
+        edit.notes = edit.notes.filter((x) => x.id !== o.id);
+        break;
+      }
       case "split": {
         const at = qf(num(o.at, "at"));
         const targets = (o.ids ? o.ids.map(clip) : edit.clips).filter((c) => c.start + 1 / FPS < at && end(c) - 1 / FPS > at);
@@ -617,6 +677,12 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         edit.name = o.name.trim().slice(0, 80);
         break;
       }
+      case "captions": {
+        // live captions: drawn from the words of what plays, so they follow every change to the cut
+        edit.captions = { ...(edit.captions ?? {}), on: o.on !== false, words: Math.max(1, Math.min(4, Number(o.words) || edit.captions?.words || 2)) };
+        if (o.look && typeof o.look === "object") edit.captions.look = o.look;
+        break;
+      }
       case "clear": {
         // an empty cut, its tracks kept: the start of a new film made from other films' shots
         edit.clips = [];
@@ -630,12 +696,13 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         break;
       }
       default:
-        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear, order`);
+        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear, order, note, note-done, note-remove`);
     }
   }
   // a cut started empty (a new film) keeps only the sound lanes its shots brought
   if (ops.some((o) => o?.op === "clear")) edit.tracks = edit.tracks.filter((t) => t.kind !== "audio" || edit.clips.some((c) => c.track === t.id));
   pack(edit);
+  liftLayers(edit);
   edit.touched = true;
   edit.length = Math.max(1, ...edit.clips.map(end));
   return edit;

@@ -5,6 +5,7 @@
  * temperature, contrast, the look), the effects (blur, sharpen, vignette, grain) and, if the clip has one, a code
  * layer: a few lines of GLSL whose numbers become sliders.
  */
+import { fileUrl } from "./model";
 
 /** A clip's colour and effects. Every number's neutral value is 0 (or 1 for the multipliers). */
 export type Grade = {
@@ -390,12 +391,16 @@ export type TextCard = {
 const textCache = new Map<string, HTMLCanvasElement>();
 const fonts = new Map<string, Promise<void> | true>();
 const familyOf = (path: string) => `F${[...path].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`;
+const fontUrl = (path: string) => {
+  const u = fileUrl(path);
+  return u === `/files/${path}` ? `/files/${path.split("/").map(encodeURIComponent).join("/")}` : encodeURI(u);
+};
 /** Load a text card's own font file (once); resolves when it can be drawn. */
 export function loadFont(path: string): Promise<void> {
   const had = fonts.get(path);
   if (had === true) return Promise.resolve();
   if (had) return had;
-  const p = new FontFace(familyOf(path), `url(/files/${path.split("/").map(encodeURIComponent).join("/")})`)
+  const p = new FontFace(familyOf(path), `url(${fontUrl(path)})`)
     .load()
     .then((f) => {
       document.fonts.add(f);

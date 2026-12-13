@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Connectors } from "./Connectors";
 import { Icon } from "./icons";
-import { STRUCTURES, type BoardInfo, type Node, type Page, type Structure } from "./types";
+import { STRUCTURES, TRASH_DAYS, type BoardInfo, type Node, type Page, type Structure, type TrashedPage } from "./types";
 
 /**
  * The left panel, like Figma's. On top the project switcher (a board is a project), then the board's pages
@@ -44,6 +44,9 @@ export function Sidebar({
   onPage,
   onPages,
   onNewPage,
+  onDeletePage,
+  trash,
+  onRestorePage,
   onSection,
   onSectionMove,
   onSectionRename,
@@ -51,6 +54,8 @@ export function Sidebar({
   onDeleteSection,
   onSearch,
   onClose,
+  reviewCount = 0,
+  onReview,
 }: {
   board: string;
   boardName: string;
@@ -76,6 +81,11 @@ export function Sidebar({
   onPage: (id: string) => void;
   onPages: (pages: Page[]) => void;
   onNewPage: () => string;
+  /** Delete a page with what is on it (asks first; it goes to the trash). */
+  onDeletePage: (id: string) => void;
+  /** Recently deleted pages, newest last. */
+  trash: TrashedPage[];
+  onRestorePage: (deletedAt: string, id: string) => void;
   onSection: (n: Node) => void;
   onSectionMove: (id: string, target: string, where: Where) => void;
   onSectionRename: (id: string, title: string) => void;
@@ -83,6 +93,9 @@ export function Sidebar({
   onDeleteSection: (id: string) => void;
   onSearch: () => void;
   onClose: () => void;
+  /** Clips on the open page: with any, a Review button opens them one by one (src/review/). */
+  reviewCount?: number;
+  onReview?: () => void;
 }) {
   const [shut, setShut] = useState<Set<string>>(() => {
     try {
@@ -96,6 +109,25 @@ export function Sidebar({
   }, [shut, board]);
   const [rename, setRename] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /** The Recently deleted list, opened from the project menu. */
+  const [trashOpen, setTrashOpen] = useState(false);
+  useEffect(() => {
+    if (!trashOpen) return;
+    const close = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e instanceof PointerEvent && (e.target as Element).closest(".sb-trash")) return;
+      setTrashOpen(false);
+    };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", close, true);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", close, true);
+    };
+  }, [trashOpen]);
+  useEffect(() => {
+    if (!trash.length) setTrashOpen(false);
+  }, [trash.length]);
   const drag = useRef<Drag | null>(null);
   const [over, setOver] = useState<{ key: string; where: Where } | null>(null);
 
@@ -197,7 +229,6 @@ export function Sidebar({
 
   const pageRow = (p: Page): ReactNode => {
     const key = `p:${p.id}`;
-    const empty = !counts.get(p.id);
     return (
       <div
         key={key}
@@ -209,15 +240,7 @@ export function Sidebar({
             ["Rename", () => setRename(key)],
             [p.locked ? "Unlock" : "Lock", () => setLock(p, !p.locked)],
             "-",
-            [
-              empty ? "Delete" : "Delete (empty it first)",
-              !empty || pages.length < 2
-                ? null
-                : () => {
-                    onPages(pages.filter((q) => q.id !== p.id));
-                    if (p.id === pageId) onPage(pages.find((q) => q.id !== p.id)!.id);
-                  },
-            ],
+            [counts.get(p.id) ? "Delete page\u2026" : "Delete page", pages.length < 2 ? null : () => onDeletePage(p.id)],
           ])
         }
         {...dragProps({ kind: "page", id: p.id })}
@@ -328,6 +351,7 @@ export function Sidebar({
                     : ([...Object.entries(STRUCTURES).map(([key, s]): MenuItem => [`New ${s.name.toLowerCase()} project`, () => onNewProject(key as Structure)]), ["Join a shared project…", () => onJoinProject?.()], "-"] as MenuItem[])),
                   ["Edit beats", onEditBeats],
                   ["Rename project", () => setRename("board")],
+                  ...(guest ? [] : ([[`Recently deleted${trash.length ? ` (${trash.length})` : ""}`, trash.length ? () => setTrashOpen(true) : null]] as MenuItem[])),
                   ...(guest ? [] : ([["Delete project…", onDeleteProject]] as MenuItem[])),
                 ],
                 true,
@@ -369,6 +393,12 @@ export function Sidebar({
             </button>
           ) : null}
         </div>
+        {onReview && reviewCount ? (
+          <button className="sb-review" title="Watch every clip on this page and keep or skip it" onClick={onReview}>
+            <span>Review clips</span>
+            <span className="sb-review-n">{reviewCount}</span>
+          </button>
+        ) : null}
         <div
           className="sb-list"
           onDragOver={(e) => {
@@ -423,9 +453,27 @@ export function Sidebar({
           )}
         </div>
       ) : null}
+      {trashOpen && trash.length ? (
+        <div className="menu sb-menu sb-trash" style={{ left: 8, top: 52, width: 260 }} onClick={(e) => e.stopPropagation()}>
+          <span style={{ padding: "6px 10px 4px", fontSize: 11, color: "var(--mute)" }}>Recently deleted · kept {TRASH_DAYS} days</span>
+          {[...trash].reverse().map((t) => (
+            <button key={`${t.deletedAt}:${t.page.id}`} title={`Restore the page "${t.page.name}" with everything on it`} onClick={() => onRestorePage(t.deletedAt, t.page.id)}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{t.page.name}</span>
+              <kbd>{`${t.nodes.length} · ${ago(t.deletedAt)}`}</kbd>
+              <span style={{ color: "var(--accent)", flex: "none" }}>Restore</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {guest ? null : <Connectors />}
     </aside>
   );
+}
+
+/** "today", "yesterday", "3 days ago". */
+function ago(iso: string) {
+  const days = Math.floor((Date.now() - Date.parse(iso)) / 864e5);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
 }
 
 function Rename({ value, onDone }: { value: string; onDone: (v: string) => void }) {

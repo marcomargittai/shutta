@@ -311,7 +311,7 @@ export async function makeSound(data, board, job) {
     body = { text, ...(job.seconds ? { duration_seconds: Math.max(0.5, Math.min(22, Number(job.seconds))) } : {}) };
   } else {
     url = `${API}/music?output_format=mp3_44100_128`;
-    body = { prompt: text, music_length_ms: Math.round(Math.max(5, Math.min(300, Number(job.seconds) || 20)) * 1000) };
+    body = { prompt: text, music_length_ms: Math.round(Math.max(5, Math.min(300, Number(job.seconds) || 20)) * 1000), ...(job.instrumental ? { force_instrumental: true } : {}) };
   }
   const r = await fetch(url, { method: "POST", headers: { "xi-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(explain(r.status, await r.json().catch(() => ({}))));

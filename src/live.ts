@@ -7,9 +7,13 @@
 type Listener = (path: string) => void;
 export type Person = { id: string; name: string; color: string; board: string; page: string; x: number; y: number; cursor: boolean; selected: string[]; view: { x: number; y: number; k: number } | null; gone?: boolean; guest?: boolean; at: number };
 type PresenceListener = (p: Person) => void;
+/** Follow Claude: what Claude is working on now (see POST /api/focus; Studio ops send one too). */
+export type Focus = { board: string; page?: string; nodes?: string[]; studio?: string; film?: string; label?: string; at: number };
+type FocusListener = (f: Focus) => void;
 
 const listeners = new Set<Listener>();
 const presenceListeners = new Set<PresenceListener>();
+const focusListeners = new Set<FocusListener>();
 let source: EventSource | null = null;
 
 const local = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
@@ -30,6 +34,7 @@ async function poll() {
       for (const e of d.events) {
         if (e.type === "changed") for (const l of listeners) l((e.data as { path: string }).path);
         if (e.type === "presence") for (const l of presenceListeners) l(e.data as Person);
+        if (e.type === "focus") for (const l of focusListeners) l(e.data as Focus);
       }
       after = d.seq;
     } catch {
@@ -50,7 +55,23 @@ function connect() {
     const p = JSON.parse((e as MessageEvent<string>).data) as Person;
     for (const l of presenceListeners) l(p);
   });
+  source.addEventListener("focus", (e) => {
+    const f = JSON.parse((e as MessageEvent<string>).data) as Focus;
+    for (const l of focusListeners) l(f);
+  });
 }
+
+/** Follow Claude: listen for what Claude is working on. */
+export function onFocus(listener: FocusListener) {
+  connect();
+  focusListeners.add(listener);
+  return () => {
+    focusListeners.delete(listener);
+  };
+}
+
+/** Whether this window follows Claude (on by default; the toolbar switch turns it off). */
+export const following = () => localStorage.getItem("follow-claude") !== "off";
 
 export function onFileChange(listener: Listener) {
   connect();

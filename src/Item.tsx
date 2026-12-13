@@ -25,7 +25,7 @@ export type Handlers = {
 
 type Props = {
   node: Node;
-  /** Close enough to play videos. */
+  /** Close enough to play videos (films now wake on hover or selection; kept for the canvas). */
   near: boolean;
   /** Too small on screen to show a section's name. */
   tiny: boolean;
@@ -144,7 +144,7 @@ export const Item = memo(function Item(p: Props) {
       {node.type === "note" && !p.editing ? <NoteText text={node.text ?? ""} /> : null}
       {node.type === "text" && !p.editing ? <div className="text-body">{node.text || <span className="empty">Text</span>}</div> : null}
       {node.made ? (
-        <MadeMedia node={node} near={p.near} peek={peek || !!p.selected} on={on} />
+        <MadeMedia node={node} active={p.selected} peek={peek || !!p.selected} on={on} />
       ) : (node.type === "image" || node.type === "video") && (node.status === "queued" || node.status === "running") ? (
         <Pending node={node} />
       ) : (node.type === "image" || node.type === "video") && node.status === "error" ? (
@@ -187,7 +187,7 @@ export const Item = memo(function Item(p: Props) {
           <Player film={node.src} cuts={node.cuts ?? []} share bare />
         </RangeMark>
       ) : null}
-      {node.type === "video" && !node.whole && !node.made && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} near={p.near} /> : null}
+      {node.type === "video" && !node.whole && !node.made && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} active={p.selected} /> : null}
       {node.type === "link" && !p.editing ? (
         <div className="link-body">
           <a href={node.url} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}>
@@ -228,7 +228,7 @@ export const Item = memo(function Item(p: Props) {
  * A picture made here: the version on screen, or its progress or failure, and a small switcher through its versions
  * (shown on hover or when selected): arrows and one dot per version.
  */
-function MadeMedia({ node, near, peek, on }: { node: Node; near: boolean; peek: boolean; on: Handlers }) {
+function MadeMedia({ node, active, peek, on }: { node: Node; active: boolean; peek: boolean; on: Handlers }) {
   const versions = node.versions ?? [];
   const at = Math.min(node.shown ?? 0, Math.max(0, versions.length - 1));
   const v = versions[at];
@@ -250,7 +250,7 @@ function MadeMedia({ node, near, peek, on }: { node: Node; near: boolean; peek: 
         </span>
       </div>
     ) : node.type === "video" && node.src ? (
-      <Video path={node.src} near={near} />
+      <Video path={node.src} active={active} />
     ) : (
       <div className="media">{node.src ? <Picture path={node.src} contain={false} /> : null}</div>
     );
@@ -311,7 +311,7 @@ function VersionStrip({ node, versions, at, on }: { node: Node; versions: Versio
             onClick={() => on.version(node, i)}
             title={`Version ${i + 1} of ${n}`}
           >
-            {x.src ? node.type === "video" ? <video src={`${src(x.src)}#t=0.1`} muted preload="metadata" /> : <img src={src(x.src)} alt="" draggable={false} decoding="async" /> : null}
+            {x.src ? <img src={small(x.src, 160, node.type === "video" ? 0.1 : undefined)} alt="" draggable={false} loading="lazy" decoding="async" /> : null}
           </button>
         );
       })}
@@ -599,36 +599,166 @@ function Pending({ node }: { node: Node }) {
   );
 }
 
-/** An image, loaded lazily. A missing file says so instead of showing an empty box. */
-function Picture({ path, contain }: { path: string; contain: boolean }) {
-  const [missing, setMissing] = useState(false);
-  if (missing) return <div className="missing">Missing file</div>;
-  return <img src={src(path)} alt="" draggable={false} loading="lazy" decoding="async" className={contain ? "contain" : ""} onError={() => setMissing(true)} />;
+/**
+ * A small version of a picture, or a film's frame (`t` seconds in): electron/thumbs.mjs makes and keeps it. The board
+ * shows hundreds of shot frames a few hundred pixels wide; their own files are full size.
+ */
+export const small = (path: string, w: number, t?: number) => `${src(path)}?w=${Math.round(w)}${t !== undefined ? `&t=${t}` : ""}`;
+/** Widths the server keeps (in step with SIZES in electron/thumbs.mjs); past the last one the original goes. */
+const WIDTHS = [160, 320, 480, 640, 960, 1280];
+const widthFor = (px: number) => WIDTHS.find((w) => w >= px) ?? 0;
+
+/**
+ * Pictures on the board ask for a sharper copy only once you stop zooming, and only the ones on screen. One listener
+ * for all of them: each registers a check that compares its size on screen with what it has.
+ */
+const sharpen = new Set<() => void>();
+let sharpenT = 0;
+const sharpenSoon = () => {
+  clearTimeout(sharpenT);
+  sharpenT = window.setTimeout(() => sharpen.forEach((f) => f()), 280);
+};
+if (typeof window !== "undefined") {
+  window.addEventListener("wheel", sharpenSoon, { passive: true });
+  window.addEventListener("pointerup", sharpenSoon);
+  window.addEventListener("keyup", sharpenSoon);
+  window.addEventListener("resize", sharpenSoon);
 }
 
-/** Videos play when you are close enough to see them, or while the pointer is on them. */
-function Video({ path, near }: { path: string; near: boolean }) {
+/**
+ * A file that answers 504 (still coming back from iCloud) or does not answer is asked for again, a little later each
+ * time; one that is not there (404) is missing. Returns the attempt number to add to the address.
+ */
+function useRetry() {
+  const [tries, setTries] = useState(0);
+  const [missing, setMissing] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const failed = (url: string) => {
+    void fetch(url, { method: "HEAD" })
+      .then((r) => r.status)
+      .catch(() => 0)
+      .then((status) => {
+        if (status === 404 || status === 403 || tries >= 12) return setMissing(true);
+        // the file is there now (the first try ran into a slow answer): load it again at once
+        const wait = status >= 200 && status < 300 ? 0 : Math.min(30000, 2000 * 1.6 ** tries);
+        timer.current = window.setTimeout(() => setTries((n) => n + 1), wait);
+      });
+  };
+  return { tries, missing, failed };
+}
+const again = (url: string, tries: number) => (tries ? `${url}${url.includes("?") ? "&" : "?"}r=${tries}` : url);
+
+/**
+ * A picture on the board: a well with a soft shimmer at its own size, then a small copy fading in, then a sharper one
+ * once it is shown larger than that (zoomed in). Off-screen pictures are not loaded. A file still coming back from
+ * iCloud keeps the shimmer and is asked for again; a missing file says so.
+ */
+function Picture({ path, contain }: { path: string; contain: boolean }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [ready, setReady] = useState(false);
+  // the width asked for: 0 is the original file; starts at a card's usual size and only ever grows
+  const [want, setWant] = useState(480);
+  const { tries, missing, failed } = useRetry();
+  const url = again(want ? small(path, want) : src(path), tries);
+  useEffect(() => {
+    setReady(false);
+    setWant(480);
+  }, [path]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let seen = false;
+    const check = () => {
+      if (!seen || !want) return;
+      const px = el.getBoundingClientRect().width * (window.devicePixelRatio || 1);
+      if (px > want * 1.15) {
+        const w = widthFor(px);
+        // preload the sharper copy, then swap: the picture never goes blank while zooming in
+        const next = w ? small(path, w) : src(path);
+        const img = new Image();
+        img.onload = () => setWant(w);
+        img.src = next;
+      }
+    };
+    const io = new IntersectionObserver(([e]) => {
+      seen = e.isIntersecting;
+      if (seen) check();
+    });
+    io.observe(el);
+    sharpen.add(check);
+    return () => {
+      io.disconnect();
+      sharpen.delete(check);
+    };
+  }, [path, want]);
+  if (missing) return <div className="missing">Missing file</div>;
+  return (
+    <>
+      {ready ? null : <span className="media-wait" aria-hidden />}
+      <img
+        ref={ref}
+        src={url}
+        alt=""
+        draggable={false}
+        loading="lazy"
+        decoding="async"
+        className={`${contain ? "contain " : ""}fade${ready ? " in" : ""}`}
+        onLoad={() => setReady(true)}
+        onError={() => failed(url)}
+      />
+    </>
+  );
+}
+
+/**
+ * A film card: its frame first (a small picture, at once), the film itself only when you want it: the pointer on it,
+ * or the card selected. Then it plays, muted and looping, and fades in over the frame once it has a picture.
+ */
+function Video({ path, active }: { path: string; active: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [hover, setHover] = useState(false);
-  const [seen, setSeen] = useState(false);
+  const [woke, setWoke] = useState(false);
+  const [live, setLive] = useState(false);
+  const [poster, setPoster] = useState(false);
+  const pic = useRetry();
+  const film = useRetry();
+  const want = hover || active;
+  useEffect(() => {
+    if (want) setWoke(true);
+  }, [want]);
   useEffect(() => {
     const v = ref.current;
-    if (!v) return;
-    const io = new IntersectionObserver(([e]) => setSeen(e.isIntersecting));
-    io.observe(v);
-    return () => io.disconnect();
-  }, []);
-  const play = (near && seen) || hover;
-  useEffect(() => {
-    const v = ref.current;
-    if (!v) return;
-    if (play) void v.play().catch(() => {});
+    if (!v || !woke) return;
+    if (want) void v.play().catch(() => {});
     else v.pause();
-  }, [play]);
+  }, [want, woke]);
+  const frame = again(small(path, 480, 0.1), pic.tries);
+  const file = again(src(path), film.tries);
   return (
     <div className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <RangeMark film={path} name={path.split("/").pop()!.replace(/\.[^.]+$/, "")} time={() => ref.current?.currentTime ?? 0} length={() => ref.current?.duration ?? 0}>
-        <video ref={ref} src={src(path)} muted loop playsInline preload="metadata" />
+        {poster || live || pic.missing ? null : <span className="media-wait" aria-hidden />}
+        {pic.missing ? null : <img className={`media-poster fade${poster ? " in" : ""}`} src={frame} alt="" draggable={false} loading="lazy" decoding="async" onLoad={() => setPoster(true)} onError={() => pic.failed(frame)} />}
+        {film.missing ? (
+          <div className="missing">Missing file</div>
+        ) : woke ? (
+          <video
+            ref={ref}
+            className={`fade${live ? " in" : ""}`}
+            src={file}
+            muted
+            loop
+            playsInline
+            preload="auto"
+            onLoadedData={(ev) => {
+              setLive(true);
+              if (want) void ev.currentTarget.play().catch(() => {});
+            }}
+            onError={() => film.failed(file)}
+          />
+        ) : null}
+        {want && woke && !live && !film.missing ? <span className="media-loading" aria-hidden /> : null}
       </RangeMark>
     </div>
   );
