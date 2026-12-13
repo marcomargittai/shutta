@@ -24,6 +24,10 @@ VERSIONS = {
     "v31": {"film": "preview_v31_quieter_details.mp4", "picture": "picture-v29.mp4", "final": "sound_v31_quieter_details.wav",
             "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
             "about": "The Tunnelvision glasses film, v31. The Hookline Drive song in layers under the sound: a downbeat on the ram-in, it drops out on the charge and its own final hit lands on the logo. The labels scramble in, each with its own scramble sound. After the logo lands big, everything stops and only a faint echo rings on.\n9.8 s, 9:16."},
+    # v32: v31 with a real ending: the logo bang rings out slowly to the end, a louder echo, the white frame fades to black.
+    "v32": {"film": "preview_v32_ring_out.mp4", "picture": "picture-v32.mp4", "final": "sound_v32_ring_out.wav",
+            "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
+            "about": "The Tunnelvision glasses film, v32. The Hookline Drive song in layers under the sound, a scramble sound on every text, and the logo bang ringing out slowly while the white frame fades to black.\n9.8 s, 9:16."},
 }
 CFG = VERSIONS[V]
 # --api: Shutta is open. Read and save the board and the edit through its local API (the board save carries the version
@@ -137,7 +141,7 @@ for c in ARR["clips"]:
     if c.get("kind") == "video" or c.get("mute"):
         continue
     src = put(f"{SE}/{c['file']}", f"{gdir}/sound/{os.path.basename(c['file'])}")
-    kw = {k: c[k] for k in ("fadeIn", "fadeOut") if c.get(k)}
+    kw = {k: c[k] for k in ("fadeIn", "fadeOut", "fadeInShape", "fadeOutShape") if c.get(k)}
     clips.append({"id": cid(), "track": f"g-{c['track']}", "kind": "audio", "film": film, "src": src, "in": round(c.get("trimIn") or 0.0, 4), "dur": round(c["dur"], 4),
                   "start": round(c["start"], 4), "name": c["name"], "gain": round(c.get("gain", 1.0), 5), "attach": under(c["start"]), **kw})
 # lanes with no clip are left out
