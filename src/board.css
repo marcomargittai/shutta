@@ -1163,6 +1163,10 @@ button.primary.wide { padding: 9px 16px; }
 /* ---------- Loading on the board: a well at the card's own size, pictures fade in, films wake on hover ---------- */
 .media { position: relative; }
 .media-wait { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, var(--shimmer-a) 30%, var(--shimmer-b) 50%, var(--shimmer-a) 70%); background-size: 300% 100%; animation: sk-shine 1.6s ease-in-out infinite; }
+.media-blur { position: absolute; inset: 0; pointer-events: none; background-size: cover; background-position: center; transition: opacity 0.3s ease-out 0.3s; }
+.media-blur.gone { opacity: 0; }
+/* the picture fades in above its blur */
+.media > img.fade { position: relative; }
 .media img.fade, .media video.fade { opacity: 0; transition: opacity 0.28s ease-out; }
 .media img.fade.in, .media video.fade.in { opacity: 1; }
 .media .range-host > img.media-poster, .media .range-host > video { position: absolute; inset: 0; }

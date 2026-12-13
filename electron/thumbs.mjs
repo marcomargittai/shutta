@@ -60,6 +60,17 @@ const keyed = (full, s, w, at, ext) => {
 };
 const LOW = SIZES[0];
 
+/** The small version of `full` if it is made already (never makes one): its path, or null. */
+export async function cachedThumb(full, wanted, t) {
+  if (!thumbable(full)) return null;
+  const s = await stat(full).catch(() => null);
+  if (!s?.isFile()) return null;
+  const w = SIZES.find((x) => x >= wanted) ?? SIZES.at(-1);
+  const at = FILM.test(full) ? Math.max(0, Number.isFinite(t) ? Math.round(t * 10) / 10 : 0.1) : 0;
+  const out = keyed(full, s, w, at, /\.png$/i.test(full) ? "png" : "jpg");
+  return (await stat(out).catch(() => null)) ? out : null;
+}
+
 /**
  * The small version of `full` (absolute), made if needed. Returns its path, or null when the original should be sent
  * as it is (not a picture or film, or an error making it: the board then shows the full file, as before).

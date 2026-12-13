@@ -273,6 +273,8 @@ export type BoardFile = {
   wires?: Wire[];
   /** Recently deleted pages (see TrashedPage). Not shown on the board. */
   trash?: TrashedPage[];
+  /** Blurred previews of the files the cards show ({ src: sketch }), made by electron/previews.mjs. Not by hand. */
+  previews?: Record<string, string>;
 };
 
 export type BoardInfo = { id: string; name: string };

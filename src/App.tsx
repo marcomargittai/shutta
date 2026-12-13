@@ -24,6 +24,7 @@ import {
 import { Icon } from "./icons";
 import { Inspector } from "./Inspector";
 import { moved as viewMoved, pause as pauseLoading } from "./load";
+import { setPreviews } from "./previews";
 import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
 import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
@@ -693,6 +694,7 @@ function Canvas({
         setFilmLength(d.length);
         setBeats(d.beats?.length ? d.beats : DEFAULT_BEATS);
         setTrash(unexpired(d.trash));
+        setPreviews(d.previews);
         if (JSON.stringify({ n: d.nodes, w: wires }) === written.current) return;
         const old = new Map(live.current.every.map((n) => [n.id, JSON.stringify(n)]));
         const changed = d.nodes.filter((n) => old.get(n.id) !== JSON.stringify(n)).map((n) => n.id);
@@ -716,6 +718,7 @@ function Canvas({
         setFilmLength(d.length);
         setBeats(d.beats?.length ? d.beats : DEFAULT_BEATS);
         setTrash(unexpired(d.trash));
+        setPreviews(d.previews);
         setNodes(d.nodes);
         setWires(d.wires ?? []);
         setLoaded(true);

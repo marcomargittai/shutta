@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { Icon } from "./icons";
 import { hold, poke, register } from "./load";
+import { usePreview } from "./previews";
 import { modelOf } from "./make";
 import { useMentionPicker } from "./Mentions";
 import { Player, clock, playerFor, setSolo, usePlayhead, useScrubKeys, useSolo, useStepped, useUnderPlayhead } from "./Player";
@@ -695,6 +696,13 @@ function useStaged(el: React.RefObject<Element | null>, path: string, t?: number
   return { url: shown?.url, missing: retry.missing };
 }
 
+/** What a card shows before its picture: the blurred preview from the board file, else a soft shimmer. */
+function Waiting({ preview, done }: { preview?: string; done: boolean }) {
+  // the blur stays under the picture while it fades in, then goes (it would show around a picture that does not fill)
+  if (preview) return <span className={`media-blur${done ? " gone" : ""}`} style={{ backgroundImage: `url(${preview})` }} aria-hidden />;
+  return done ? null : <span className="media-wait" aria-hidden />;
+}
+
 /**
  * A picture on the board: a well with a soft shimmer at its own size, then a small copy fading in, then a sharper one
  * once it is shown larger than that (zoomed in), all in the order of the board's queue. A file still coming back from
@@ -703,12 +711,13 @@ function useStaged(el: React.RefObject<Element | null>, path: string, t?: number
 function Picture({ path, contain }: { path: string; contain: boolean }) {
   const ref = useRef<HTMLImageElement>(null);
   const { url, missing } = useStaged(ref, path);
+  const preview = usePreview(path);
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(false), [path]);
   if (missing) return <div className="missing">Missing file</div>;
   return (
     <>
-      {ready ? null : <span className="media-wait" aria-hidden />}
+      <Waiting preview={preview} done={ready} />
       <img ref={ref} src={url} alt="" draggable={false} decoding="async" className={`${contain ? "contain " : ""}fade${ready ? " in" : ""}`} onLoad={() => setReady(true)} />
     </>
   );
@@ -749,6 +758,7 @@ function Video({ path, active }: { path: string; active: boolean }) {
   const [through, setThrough] = useState(false); // the full film can play to the end
   const [poster, setPoster] = useState(false);
   const pic = useStaged(box, path, 0.1);
+  const preview = usePreview(path);
   const film = useRetry();
   const want = hover || active;
   const low = plan?.low && !through ? plan.low : null;
@@ -824,7 +834,7 @@ function Video({ path, active }: { path: string; active: boolean }) {
   return (
     <div ref={box} className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <RangeMark film={path} name={path.split("/").pop()!.replace(/\.[^.]+$/, "")} time={() => cur()?.currentTime ?? 0} length={() => cur()?.duration ?? 0}>
-        {poster || live || lowLive || pic.missing ? null : <span className="media-wait" aria-hidden />}
+        {pic.missing ? null : <Waiting preview={preview} done={poster || live || lowLive} />}
         {pic.missing ? null : <img className={`media-poster fade${poster ? " in" : ""}`} src={pic.url} alt="" draggable={false} decoding="async" onLoad={() => setPoster(true)} />}
         {film.missing ? (
           <div className="missing">Missing file</div>

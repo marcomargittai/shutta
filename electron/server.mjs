@@ -53,6 +53,7 @@ import { setPython as setBreakdownPython, start as startBreakdown, status as bre
 import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
 import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
 import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
+import { previewAll, previewBoard } from "./previews.mjs";
 import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
 import { tmpdir } from "node:os";
 import { createReadStream, existsSync, watch } from "node:fs";
@@ -653,6 +654,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       timers.delete(rel);
       const board = rel.match(/^(?:boards|chat)\/([\w-]+)\.json$/)?.[1];
       emit("changed", { path: rel }, board ?? "(none)");
+      // new cards on a board get their blurred previews (electron/previews.mjs)
+      if (board && rel.startsWith("boards/")) previewBoard(data, board);
     }, 60));
   });
 
@@ -1289,10 +1292,15 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
   // Every film an edit uses gets its smooth playback copy and breakdown ready ahead of time, so opening it in the
   // Studio is instant. Films already done are skipped at once; the rest queue quietly in the background.
   const warm = setTimeout(() => void prepareEditFilms(data).catch(() => {}), 4000);
+  // Blurred previews for every card in every board file, made once in the background (electron/previews.mjs).
+  let stopPreviews = () => {};
+  const previewsSoon = setTimeout(() => (stopPreviews = previewAll(data)), 6000);
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     close() {
       clearTimeout(warm);
+      clearTimeout(previewsSoon);
+      stopPreviews();
       stopFollowing();
       stopBreakdowns();
       watcher.close();
