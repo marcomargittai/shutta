@@ -76,7 +76,10 @@ for (const film of films) {
   if (!b?.manifest) {
     const mf = inData(film).replace(/\.[^.\/]+$/, "") + "-studio/manifest.json";
     const m = JSON.parse(await readFile(mf, "utf8").catch(() => "null"));
-    b = m ? { state: "done", manifest: m } : null;
+    // its files are named relative to its own folder: data paths, as the app's API gives them (breakdown.mjs relink)
+    const prefix = path.relative(data, path.dirname(mf)).split(path.sep).join("/");
+    const relink = (v) => (Array.isArray(v) ? v.map(relink) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "src" && typeof x === "string" && !x.includes("/") ? `${prefix}/${x}` : relink(x)])) : v);
+    b = m ? { state: "done", manifest: relink(m) } : null;
   }
   if (!b?.manifest) {
     log(`  ${film}: no breakdown, left out`);

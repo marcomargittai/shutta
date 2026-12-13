@@ -9,6 +9,12 @@
  *   `notes/<cut key>--<note id>` ({ ...note, cut, board }, a deleted one stays as { id, cut, deleted: true });
  * - anything else (export, cut-outs, Claude) answers "Only in the Shutta app".
  * Paths in the cut stay the app's own (data-relative), so a cut changed here can go back into the app as it is.
+ *
+ * Live with the app: opened in the Claude desktop app on the Mac where Shutta runs, with the bridge set up
+ * (scripts/artifact-bridge.py as the local MCP server `host:shutta`, docs/artifact-live.md), the page works on Shutta's
+ * own cut instead: it reads and saves the cut in the app's data through the bridge, and takes every change made in the
+ * app (by you or Claude) as it happens, the same way the app's own Studio does. Sounds the page has no copy of come
+ * through the bridge too. Without the bridge (another device, a browser) it is the snapshot above, as before.
  */
 import { createRoot } from "react-dom/client";
 import { Studio, type StudioVideo } from "../studio/Studio";
@@ -41,6 +47,9 @@ type Db = {
 const keyOf = (cut: string) => cut.replace(/[^A-Za-z0-9_-]/g, "_");
 const LOCAL = (board: string, cut: string) => `shutta-artifact:${board}:${cut}`;
 const OFF = "Only in the Shutta app";
+const BRIDGE = "host:shutta";
+type Mcp = { callTool: (server: string, tool: string, input: object, opts?: object) => Promise<{ payload?: unknown }> };
+type Api = { status: number; body: unknown };
 
 /** JSON with sorted keys: two edits are the same cut when this is equal, whatever order their fields came in. */
 const stable = (v: unknown): string =>
@@ -61,7 +70,7 @@ async function boot() {
     const f = data.files[p];
     if (f) return `./${f}`;
     if (data.peaks[p]) return `./__peaks/${encodeURIComponent(p)}`;
-    return "data:,";
+    return `./__bridge/${encodeURIComponent(p)}`; // live: asked of the app; otherwise nothing there (as before)
   });
 
   // ---------- what the page knows of each cut ----------
@@ -151,6 +160,19 @@ async function boot() {
     );
   };
 
+  // ---------- live with the app (through the bridge), when it answers ----------
+  let live: Mcp | null = null;
+  const bridge = async (method: "GET" | "PUT" | "POST", path: string, body?: string): Promise<Api | null> => {
+    if (!live) return null;
+    try {
+      return ((await live.callTool(BRIDGE, "api", { method, path, ...(body ? { body } : {}) }, { cache: false })).payload ?? null) as Api | null;
+    } catch (err) {
+      console.warn("Shutta bridge:", err);
+      return null;
+    }
+  };
+  const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
   // ---------- the API, answered here ----------
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const real = window.fetch.bind(window);
@@ -160,28 +182,58 @@ async function boot() {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const p = u.pathname;
     const at = (s: string) => p.endsWith(s);
+    if (p.includes("/__bridge/")) {
+      const want = decodeURIComponent(p.split("/__bridge/")[1]);
+      if (!live) return new Response(null, { status: 404 });
+      try {
+        const r = (await live.callTool(BRIDGE, "file", { path: want }, { cache: false })).payload as { b64?: string } | undefined;
+        if (r?.b64) return new Response(bytes(r.b64));
+      } catch {}
+      return new Response(null, { status: 404 });
+    }
     if (p.includes("/__peaks/")) return json(data.peaks[decodeURIComponent(p.split("/__peaks/")[1])] ?? null, data.peaks[decodeURIComponent(p.split("/__peaks/")[1])] ? 200 : 404);
     if (at("/api/breakdown")) {
       const b = data.films[u.searchParams.get("film") ?? ""];
+      if (!b && live) {
+        const r = await bridge(method === "POST" ? "POST" : "GET", `${p.slice(p.indexOf("/api/"))}${u.search}`);
+        if (r?.status === 200) return json(r.body);
+      }
       return json(b ?? { state: "error", error: OFF });
     }
     if (at("/api/file")) {
       const path = u.searchParams.get("path") ?? "";
       const cut = cutOfPath(path);
       if (!cut) return json({ error: OFF }, 404);
+      const apiPath = `/api/file?path=${encodeURIComponent(path)}`;
       if (method === "PUT") {
         const body = init?.body;
         try {
           save(cut, JSON.parse(typeof body === "string" ? body : "null") as Edit);
-          return json({ ok: true });
         } catch {
           return json({ error: "Not saved" }, 400);
+        }
+        // live: saved in the app's own data too; the app's open Studio takes it as a change
+        if (live) {
+          const r = await bridge("PUT", apiPath, body as string);
+          if (!r || r.status !== 200) return json({ error: "Not saved in Shutta" }, 502);
+        }
+        return json({ ok: true });
+      }
+      if (live) {
+        const r = await bridge("GET", apiPath);
+        if (r?.status === 200 && (r.body as Edit)?.clips) {
+          current.set(cut, r.body as Edit);
+          return json(r.body);
         }
       }
       const e = merged(cut);
       if (!e) return json({ error: "No such cut here" }, 404);
       current.set(cut, e);
       return json(e);
+    }
+    if (at("/api/studio/edits") && live) {
+      const r = await bridge("GET", `/api/studio/edits${u.search}`);
+      if (r?.status === 200) return json(r.body);
     }
     if (at("/api/studio/edits")) {
       const ids = new Set([data.cut, ...fromDb.keys()]);
@@ -214,15 +266,58 @@ async function boot() {
   const draw = (notice: string) =>
     root.render(<Studio board={board} videos={data.videos} open={open} mode="full" onMode={() => {}} onClose={() => {}} onBoard={() => {}} web={{ notice }} themeToggle={<ThemeToggle className="st-ib" />} />);
   const LOCAL_ONLY = "Comments save only in this browser here";
-  draw(LOCAL_ONLY);
+  const LIVE = "Live with Shutta on this Mac: the same cut as in the app";
+  let shared = false;
+  const notice = () => (live ? LIVE : shared ? "Comments and changes are shared with everyone on this page" : LOCAL_ONLY);
+  draw(notice());
 
-  // the shared db arrives later (or never): then comments and changes are shared and others' arrive live
   const use = (window as unknown as { claude?: { use?: (n: string) => Promise<unknown> } }).claude?.use;
   if (!use) return;
+
+  // live with the app: when the bridge answers, the app's cut replaces the snapshot, and the app's changes come in
+  void (async () => {
+    const mcp = (await use("mcp").catch(() => null)) as Mcp | null;
+    if (!mcp) return;
+    const up = async () => {
+      try {
+        return !!((await mcp.callTool(BRIDGE, "status", {}, { cache: false })).payload as { running?: boolean } | undefined)?.running;
+      } catch {
+        return false; // no bridge set up here, or Shutta closed
+      }
+    };
+    for (;;) {
+      if (!(await up())) {
+        if (live) {
+          live = null;
+          draw(notice());
+        }
+        await new Promise((ok) => setTimeout(ok, 15000));
+        continue;
+      }
+      if (!live) {
+        live = mcp;
+        draw(notice());
+        for (const cut of current.keys()) emitChange(editPath(cut)); // read again: now from the app
+      }
+      // what changed in the app: every cut of this board that changes reaches the Studio as it would in the app
+      let after = 0;
+      for (;;) {
+        const r = await bridge("GET", `/api/poll?after=${after}`);
+        if (!r || r.status !== 200) break;
+        const d = r.body as { seq: number; events: { type: string; data: { path?: string } }[] };
+        if (after) for (const e of d.events) if (e.type === "changed" && e.data?.path?.startsWith(`studio/${board}/`)) emitChange(e.data.path);
+        after = d.seq;
+      }
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  })();
+
+  // the shared db arrives later (or never): then comments and changes are shared and others' arrive live
   const got = (await use("db").catch(() => null)) as Db | null;
   if (!got) return;
   db = got;
-  draw("Comments and changes are shared with everyone on this page");
+  shared = true;
+  draw(notice());
   db.collection("edits").onSnapshot(
     (s) => {
       for (const d of s.docs) {
