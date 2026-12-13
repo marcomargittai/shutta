@@ -54,11 +54,15 @@ export class Engine {
   /** A marked part of the timeline (I and O, or the range tool): loops, deletes, drags out as one piece. */
   range: [number, number] | null = null;
   snap = true;
+  /** The beat strip under the ruler: off until you turn it on (and only offered when the cut has music). */
+  showBeat = typeof localStorage !== "undefined" && localStorage.getItem("studio-beat") === "on";
   /** A shot's own sound moves with it (on), or every clip moves on its own (off: free hand). */
   link = true;
   undoS: string[] = [];
   redoS: string[] = [];
   hoverX: number | null = null;
+  /** The track whose header the pointer is over: its mute and solo show there (and wherever they are on). */
+  hoverTrack: string | null = null;
   dropGhost: { track: number; start: number; dur: number; pic: boolean; newTrack: boolean; name: string; stem?: string } | null = null;
   private evCache: { key: string; list: { t: number; kind: "cut" | "hit" | "beat"; stem?: string; s: number }[] } | null = null;
   private viewT = 0;
@@ -109,6 +113,7 @@ export class Engine {
     cv.addEventListener("pointercancel", this.up);
     cv.addEventListener("pointerleave", () => {
       this.hoverX = null;
+      this.hoverTrack = null;
       this.dirty();
     });
     cv.addEventListener("wheel", this.wheel, { passive: false });
@@ -912,9 +917,15 @@ export class Engine {
     }
     return this.musicCache.on;
   }
-  /** Height of the beat strip under the ruler: none without music, so the tracks get the room. */
+  /** Height of the beat strip under the ruler: none until you turn it on, and none without music. */
   get evH() {
-    return this.hasMusic() ? EVENTS : 0;
+    return this.showBeat && this.hasMusic() ? EVENTS : 0;
+  }
+  setBeat(on: boolean) {
+    this.showBeat = on;
+    localStorage.setItem("studio-beat", on ? "on" : "off");
+    this.clampView();
+    this.dirty();
   }
   get top() {
     return RULER + this.evH;
@@ -1012,6 +1023,11 @@ export class Engine {
     if (this.th(t) >= 30 && y >= by && y <= by + 20) {
       if (x >= HW - 54 && x < HW - 32) return { t, b: "mute" as const };
       if (x >= HW - 30 && x < HW - 8) return { t, b: "solo" as const };
+    }
+    // the compact view: small ones, the same places
+    if (this.th(t) >= 16 && this.th(t) < 30 && Math.abs(y - (ty + this.th(t) / 2)) <= 9) {
+      if (x >= HW - 46 && x < HW - 28) return { t, b: "mute" as const };
+      if (x >= HW - 26 && x < HW - 8) return { t, b: "solo" as const };
     }
     return { t, b: null };
   }
@@ -1118,6 +1134,7 @@ export class Engine {
   private move = (e: PointerEvent) => {
     const { x, y } = this.local(e);
     this.hoverX = x >= HW ? x : null;
+    this.hoverTrack = x < HW ? (this.edit.tracks[this.trackAt(y)]?.id ?? null) : null;
     const op = this.op;
     if (!op) {
       this.cursor(x, y);
@@ -1713,23 +1730,39 @@ export class Engine {
         g.fillStyle = t.mute ? c.faint : c.inkBody;
         g.font = "500 11px Inter, system-ui, sans-serif";
         g.textBaseline = "middle";
-        g.fillText(ellipsize(g, t.name + (t.mute ? " · muted" : t.solo ? " · solo" : ""), HW - 40), 24, y + h / 2 + 0.5);
+        const hovered = this.hoverTrack === t.id;
+        g.fillText(ellipsize(g, t.name, HW - (hovered || t.mute || t.solo ? 72 : 40)), 24, y + h / 2 + 0.5);
+        // mute and solo: small, only on the hovered lane or where they are on
+        if (h >= 16)
+          for (const [k, x0, on, label] of [
+            ["mute", HW - 46, !!t.mute, t.kind === "video" ? "H" : "M"],
+            ["solo", HW - 26, !!t.solo, "S"],
+          ] as const) {
+            if ((k === "solo" && t.kind === "video") || (!on && !hovered)) continue;
+            const by = y + h / 2 - 8;
+            g.fillStyle = on ? c.ink : c.surface3;
+            rr(g, x0, by, 18, 16, 5);
+            g.fill();
+            g.fillStyle = on ? c.onInk : c.inkBody;
+            g.font = "600 9px Inter, system-ui, sans-serif";
+            g.textAlign = "center";
+            g.fillText(label, x0 + 9, by + 8.5);
+            g.textAlign = "left";
+          }
         return;
       }
       g.fillStyle = c.ink;
       g.font = "500 12px Inter, system-ui, sans-serif";
       g.textBaseline = "middle";
-      g.fillText(ellipsize(g, t.name + (t.id === this.main ? "" : ""), HW - 88), 24, y + h / 2 - 6);
-      g.fillStyle = c.muted;
-      g.font = "10px 'TV Mono', ui-monospace, monospace";
-      g.fillText(t.kind === "video" ? (t.id === this.main ? "MAIN LINE" : "LAYER") : (t.stem ? stemName(t.stem) : "SOUND").toUpperCase(), 24, y + h / 2 + 9);
-      // mute (hide) and solo
+      g.fillText(ellipsize(g, t.name, HW - 88), 24, y + h / 2 + 0.5);
+      // mute (hide) and solo: on the hovered lane, or where they are on
       const by = y + h / 2 - 10;
       for (const [k, x0, on, label] of [
         ["mute", HW - 54, !!t.mute, t.kind === "video" ? "H" : "M"],
         ["solo", HW - 30, !!t.solo, "S"],
       ] as const) {
         if (k === "solo" && t.kind === "video") continue;
+        if (!on && this.hoverTrack !== t.id) continue;
         g.fillStyle = on ? c.ink : c.surface3;
         rr(g, x0, by, 22, 20, 6);
         g.fill();
@@ -1881,14 +1914,30 @@ export class Engine {
     g.save();
     g.clip();
     const thin = h < 24;
+    // a sound clip is drawn only where there is sound: its quiet stretches are a faint dotted line, so a lane shows
+    // when each sound actually plays (a stem is silent for most of many films)
+    const spans = cl.kind === "audio" ? this.soundSpans(cl, x0, w) : null;
     if (cl.kind === "audio") {
       const col = this.stemColor(cl.stem);
-      g.fillStyle = c.surface3;
-      g.fillRect(x0, y, w, h);
-      g.fillStyle = col;
-      g.globalAlpha = (dim ? 0.38 : 1) * 0.22;
-      g.fillRect(x0, y, w, h);
-      g.globalAlpha = dim ? 0.38 : 1;
+      const mid = y + (thin ? h / 2 : 13 + (h - 15) / 2);
+      g.strokeStyle = c.lineStrong;
+      g.setLineDash([2, 4]);
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(Math.max(x0, HW), Math.round(mid) + 0.5);
+      g.lineTo(Math.min(x0 + w, this.W), Math.round(mid) + 0.5);
+      g.stroke();
+      g.setLineDash([]);
+      for (const [a, b] of spans ?? [[x0, x0 + w]]) {
+        g.fillStyle = c.surface3;
+        rr(g, a, y, b - a, h, 5);
+        g.fill();
+        g.fillStyle = col;
+        g.globalAlpha = (dim ? 0.38 : 1) * 0.22;
+        rr(g, a, y, b - a, h, 5);
+        g.fill();
+        g.globalAlpha = dim ? 0.38 : 1;
+      }
       if (thin) this.wave(g, cl, x0, y + 1, w, h - 2, col);
       else this.wave(g, cl, x0, y + 13, w, h - 15, col);
     } else if (cl.kind === "video") {
@@ -1950,12 +1999,14 @@ export class Engine {
     }
     g.restore();
     // outline and handles
-    rr(g, x0 + 0.5, y + 0.5, w - 1, h - 1, thin ? 4 : 7);
     // attached to a selected main-line clip: dashed, so you see what moves with it
     const tied = this.link && !sel && !!cl.attach && this.sel.has(cl.attach);
     g.strokeStyle = sel || tied ? c.ink : c.lineStrong;
     g.lineWidth = sel ? 2 : 1;
     if (tied) g.setLineDash([3, 2]);
+    g.beginPath();
+    if (spans && !sel && !tied) for (const [a, b] of spans) rr(g, a + 0.5, y + 0.5, b - a - 1, h - 1, 5);
+    else rr(g, x0 + 0.5, y + 0.5, w - 1, h - 1, thin ? 4 : 7);
     g.stroke();
     g.setLineDash([]);
     // more than one take in this slot
@@ -1983,6 +2034,102 @@ export class Engine {
     }
     g.restore();
   }
+  /**
+   * Where a sound clip has sound, in its source's seconds: its peaks above about -40 dB, gaps shorter than 0.25 s
+   * closed and bits shorter than 0.06 s left out. Null while the peaks have not come.
+   */
+  soundsIn(cl: Clip): [number, number][] | null {
+    const p = peaksOf(cl.film);
+    const key = cl.stem === "vocals" ? "voice" : cl.stem || "mix";
+    const arr = p ? ((p[key] as number[] | undefined) ?? (p.mix as number[] | undefined)) : undefined;
+    if (!p || !Array.isArray(arr)) return null;
+    const rate = p.rate;
+    const gain = cl.gain ?? 1;
+    const floor = 255 * 0.01;
+    const i0 = Math.max(0, Math.floor(cl.in * rate));
+    const i1 = Math.min(arr.length, Math.ceil((cl.in + cl.dur * speedOf(cl)) * rate));
+    const runs: [number, number][] = [];
+    let open = -1;
+    for (let i = i0; i < i1; i++) {
+      const on = arr[i] * gain > floor;
+      if (on && open < 0) open = i;
+      if (!on && open >= 0) runs.push([open, i]), (open = -1);
+    }
+    if (open >= 0) runs.push([open, i1]);
+    const merged: [number, number][] = [];
+    for (const r of runs) {
+      const last = merged.at(-1);
+      if (last && (r[0] - last[1]) / rate < 0.25) last[1] = r[1];
+      else merged.push([...r]);
+    }
+    return merged.filter(([a, b]) => (b - a) / rate >= 0.06).map(([a, b]): [number, number] => [a / rate, b / rate]);
+  }
+  /** soundsIn as screen x spans of the clip drawn from x0 (null: draw the whole clip). */
+  private soundSpans(cl: Clip, x0: number, w: number): [number, number][] | null {
+    const spans = this.soundsIn(cl);
+    if (!spans) return null;
+    const sp = speedOf(cl);
+    const toX = (t: number) => x0 + ((t - cl.in) / sp) * this.pps;
+    return spans.map(([a, b]): [number, number] => [Math.max(x0, toX(a) - 1), Math.min(x0 + w, toX(b) + 1)]).filter(([a, b]) => b - a >= 1);
+  }
+  /**
+   * Keep only the sounds: each selected sound clip becomes one clip per sound in it (its silent stretches left out),
+   * each named after what the breakdown heard there (a door, a whoosh, speech) when it named it. Every sound is then
+   * a piece of its own: select it to hear it, drag it, delete what you do not want.
+   */
+  keepSounds(ids = [...this.sel]) {
+    const cs = ids.map(this.clip).filter((c): c is Clip => !!c && c.kind === "audio" && !this.isMain(c));
+    if (!cs.length) return this.host.toast("Select a sound clip first");
+    const made: string[] = [];
+    let waiting = false;
+    this.label = cs.length === 1 ? `Kept only the sounds of ${cs[0].name}` : `Kept only the sounds of ${cs.length} clips`;
+    this.change(() => {
+      for (const c of cs) {
+        const spans = this.soundsIn(c);
+        if (!spans) {
+          waiting = true;
+          continue;
+        }
+        const sp = speedOf(c);
+        const len = c.dur * sp;
+        const pad = 0.04;
+        const parts = spans.map(([a, b]): [number, number] => [Math.max(c.in, a - pad), Math.min(c.in + len, b + pad)]);
+        // one sound filling the clip: nothing to take apart
+        if (parts.length === 1 && parts[0][1] - parts[0][0] > len - 0.1) {
+          made.push(c.id);
+          continue;
+        }
+        // the tagger names effects and music; on the voice it guesses wildly, so voice pieces keep the lane's name
+        const sfx = c.stem === "voice" || c.stem === "vocals" ? [] : (breakdown(c.film).manifest?.sfx ?? []);
+        const named = (a: number, b: number) => {
+          let best: { name: string; o: number } | null = null;
+          for (const x of sfx) {
+            const o = Math.min(b, x.t + x.d) - Math.max(a, x.t);
+            const own = x.stem === c.stem ? 1.5 : 1;
+            if (o > 0.05 && (!best || o * own > best.o)) best = { name: x.name, o: o * own };
+          }
+          return best?.name;
+        };
+        this.edit.clips = this.edit.clips.filter((k) => k.id !== c.id);
+        this.sel.delete(c.id);
+        parts.forEach(([a, b], i) => {
+          const n: Clip = { ...JSON.parse(JSON.stringify(c)), id: uid() };
+          n.in = a;
+          n.dur = qf(Math.max(1 / FPS, (b - a) / sp));
+          n.start = qf(c.start + (a - c.in) / sp);
+          n.fadeIn = 0.01;
+          n.fadeOut = 0.02;
+          n.name = named(a, b) ?? `${stemName(c.stem)} ${i + 1}`;
+          delete n.xin;
+          this.edit.clips.push(n);
+          made.push(n.id);
+        });
+      }
+    });
+    this.sel = new Set(made);
+    if (waiting) this.host.toast("The waveform is still loading. Try again in a moment");
+    this.host.onChange("sel");
+  }
   private wave(g: CanvasRenderingContext2D, cl: Clip, x0: number, y: number, w: number, h: number, col: string) {
     const p = peaksOf(cl.film);
     const key = cl.stem === "vocals" ? "voice" : cl.stem || "mix";
@@ -2005,6 +2152,7 @@ export class Engine {
       let m = 0;
       for (let i = Math.floor(ta * rate); i <= Math.floor(tb * rate) && i < arr.length; i++) if (i >= 0 && arr[i] > m) m = arr[i];
       const v = Math.min(1, (m / 255) * gain) * this.envAt(cl, (x - x0) / this.pps);
+      if (v < 0.01) continue; // silence: nothing drawn (the dotted line says so)
       const hh = Math.max(0.6, v * h * 0.5);
       g.fillRect(x, mid - hh, 1.4, hh * 2);
     }

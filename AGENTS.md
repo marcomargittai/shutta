@@ -2,6 +2,17 @@
 
 Shutta (formerly Film Board) is a film board as a Mac app (Electron). Boards live in `~/Documents/Shutta` (moved from `~/Documents/Film Board` on the first start as Shutta). The hidden app folder in Library, the Keychain item, the signing certificate and the `FILM_BOARD_*` settings keep the old name on purpose. Read `README.md` for what it is and how to run it. No em dashes in copy. Design: only Shutta's own neutral design system (its theme variables); no brand colours, never pink.
 
+## Show only what you need
+
+Marco's rule for every screen: at any moment you see only what you need. Everything else is in a drawer: behind a small icon (a tooltip says what it is and its key; no label when the icon is clear), in a right-click menu (rows with icons), behind a drag, or shown only once intent is clear (hover, selection, the moment you start that task). An opened drawer is neatly organised. In practice:
+
+- Default hidden. A control earns a permanent place only when it is needed most of the time (Play, Export).
+- No always-visible hint sentences: shortcuts go in tooltips and the ? list, empty states are one short line.
+- Show state once (a count, kept or skipped, the pick), not in two places.
+- Things that are not there are not drawn: a silent stretch of a sound lane is a dotted line, the beat strip is off until turned on (⇧B), mute and solo show on the hovered lane or where they are on.
+- Selection drives the details panel: a selected sound clip gets a player there (src/studio/ClipPlayer.tsx).
+- Words: "annotation" for notes pinned on a moment (C), not "comment"; the data stays `comments` / `edit.notes`.
+
 ## Never pop windows over the user's work
 
 When you launch the app or dev mode to check something, run it hidden and inspect it through the debug port:

@@ -29,7 +29,7 @@ import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
 import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
 import { exportCut } from "./studio/render";
-import { ThemeToggle } from "./theme";
+import { getThemePref, setThemePref, ThemeToggle } from "./theme";
 import type { Piece } from "./studio/model";
 import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, usePeople, type Me } from "./Together";
 import type { Person } from "./live";
@@ -42,7 +42,7 @@ import { Review, type ReviewPart } from "./review/Review";
 import { exportFiles, Strip } from "./Strip";
 import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
-import { Composer, type Draft, type Setup } from "./Composer";
+import { ClaudePicker, Composer, type Draft, type Setup } from "./Composer";
 import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
 import { Viewer } from "./Viewer";
 import { useDismiss } from "./dismiss";
@@ -1686,13 +1686,13 @@ function Canvas({
   const matches = useMemo(() => {
     const raw = search.q.trim().toLowerCase();
     if (!search.open || !raw) return null;
-    // "is:liked", "is:commented", "is:skipped" filter; the rest of the words search the text.
+    // "is:starred", "is:annotated" (or "is:commented"), "is:skipped" filter; the rest of the words search the text.
     const words = raw.split(/\s+/);
     const flags = words.filter((w) => w.startsWith("is:")).map((w) => w.slice(3));
     const q = words.filter((w) => !w.startsWith("is:")).join(" ");
     return new Set(
       shown
-        .filter((n) => flags.every((f) => (f === "liked" || f === "starred" ? n.liked : f === "commented" ? n.comments?.length : f === "skipped" ? n.skipped : true)))
+        .filter((n) => flags.every((f) => (f === "liked" || f === "starred" ? n.liked : f === "annotated" || f === "commented" ? n.comments?.length : f === "skipped" ? n.skipped : true)))
         .filter((n) => !q || [n.title, n.text, n.caption, n.prompt, n.url, n.name && `@${n.name}`, ...(n.comments ?? []).map((c) => c.text)].some((t) => t?.toLowerCase().includes(q)))
         .map((n) => n.id),
     );
@@ -2485,7 +2485,7 @@ function Canvas({
         dw > 0 || dh > 0 ? [sectionId] : [],
       ),
     }));
-    setReceipt(`Arranged: ${mode}. Click Arrange again for ${LAYOUTS[(next + 1) % LAYOUTS.length].toLowerCase()}.`);
+    setReceipt(`Arranged: ${mode}`);
   };
 
   /** Show another version of a made picture. */
@@ -3000,7 +3000,7 @@ function Canvas({
     const fit = { x: Math.round(section.x), y: Math.round(section.y), w: Math.round(section.w), h: Math.round(section.h) };
     await commit((st) => ({ ...st, nodes: [...(had ? st.nodes.map((n) => (n.id === section.id ? { ...n, ...fit } : n)) : [...st.nodes, { ...section, ...fit }]), ...fresh] }));
     const where = section.page !== pageId ? ` (on ${pages.find((pg) => pg.id === section.page)?.name ?? "another page"})` : "";
-    setReceipt(`${fresh.length === 1 ? "Added to" : `${fresh.length} pictures added to`} the look${where}.${lookOf(live.current.every)?.note ? "" : " Right-click the look to have Claude write its note."}`);
+    setReceipt(`${fresh.length === 1 ? "Added to" : `${fresh.length} pictures added to`} the look${where}`);
   };
 
   /** Claude looks at the look's pictures and writes (or rewrites) its note in words a generator understands. */
@@ -3485,7 +3485,8 @@ function Canvas({
   }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
   const showClaude = rightTab === "claude" && chatOpen;
   // The right panel: the details of one selected thing (it opens again for the next thing you select), or Claude.
-  const rightOpen = ui && (showClaude || (panel && nodeSel.length === 1) || pinned);
+  // Several selected: the selection bar has what they need, so the details stay shut.
+  const rightOpen = ui && (showClaude || (nodeSel.length < 2 && ((panel && nodeSel.length === 1) || pinned)));
   /** Close the right panel, whatever it shows. */
   const closePanel = () => {
     setChatOpen(false);
@@ -3691,7 +3692,7 @@ function Canvas({
 
       {ui && loaded && !shown.length ? (
         <div className="empty-page">
-          {locked ? "This page is empty." : "Drop images or videos here, paste anything, or press N for a note and F for a section."}
+          {locked ? "This page is empty." : "Drop or paste anything · N note · F section"}
         </div>
       ) : null}
 
@@ -3801,7 +3802,7 @@ function Canvas({
               <input
                 ref={searchInput}
                 autoFocus
-                placeholder="Find text, prompts, comments · is:starred is:commented is:skipped"
+                placeholder="Find text, prompts, annotations · is:starred is:annotated is:skipped"
                 value={search.q}
                 onChange={(e) => setSearch((s) => ({ ...s, q: e.target.value, at: -1 }))}
                 onKeyDown={(e) => {
@@ -3901,6 +3902,19 @@ function Canvas({
                 <button onClick={() => setHelp((h) => !h)}>
                   Shortcuts<kbd>?</kbd>
                 </button>
+                <span className="menu-sep" />
+                {(
+                  [
+                    ["system", "Theme: follow the Mac"],
+                    ["light", "Theme: light"],
+                    ["dark", "Theme: dark"],
+                  ] as const
+                ).map(([pref, name]) => (
+                  <button key={pref} className={getThemePref() === pref ? "check" : undefined} onClick={() => setThemePref(pref)}>
+                    <span className="ck">{getThemePref() === pref ? "\u2713" : ""}</span>
+                    {name}
+                  </button>
+                ))}
               </div>
             ) : null}
           </div>
@@ -3908,7 +3922,7 @@ function Canvas({
           {ui ? (
             <div className="together" style={{ right: rightEdge + (!rightOpen ? 46 : 0) }} onPointerDown={(e) => e.stopPropagation()}>
               <People people={people} me={me} onGo={goToPerson} />
-              {!guest ? (
+              {!guest && writing ? (
                 <button
                   className={`follow-btn${follow ? " on" : ""}`}
                   title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
@@ -3920,7 +3934,6 @@ function Canvas({
                   {follow ? "Following Claude" : "Follow Claude"}
                 </button>
               ) : null}
-              <ThemeToggle />
               {!guest ? (
                 <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project">
                   {Icon.share}
@@ -3930,12 +3943,49 @@ function Canvas({
             </div>
           ) : null}
           {!rightOpen && ui ? (
-            <button className="bar icon panel-toggle" title={nodeSel.length === 1 ? "Show the details  ⌘J for Claude" : "Show Claude  ⌘J"} onPointerDown={(e) => e.stopPropagation()} onClick={togglePanel}>
-              {Icon.sidebar}
+            <button className="bar icon panel-toggle" title="Details" aria-label="Details" onPointerDown={(e) => e.stopPropagation()} onClick={togglePanel}>
+              {Icon.sidebarRight}
             </button>
           ) : null}
           {rightOpen && showClaude ? (
             <Chat
+              extra={
+                <>
+                  {!guest ? (
+                    <button
+                      className={`ghost${follow ? " on" : ""}`}
+                      title={follow ? "Following Claude: what Claude changes opens here" : "Follow Claude: watch what Claude changes, live"}
+                      aria-label="Follow Claude"
+                      onClick={() => {
+                        localStorage.setItem("follow-claude", follow ? "off" : "on");
+                        setFollow(!follow);
+                      }}
+                    >
+                      {Icon.eye}
+                    </button>
+                  ) : null}
+                  <ClaudePicker
+                    claudeEffort={claudeEffort}
+                    onClaudeEffort={(id) => {
+                      setClaudeEffort(id);
+                      try {
+                        localStorage.setItem("claudeEffort", id);
+                      } catch {
+                        /* remembered next time only */
+                      }
+                    }}
+                    claudeModel={claudeModel}
+                    onClaudeModel={(id) => {
+                      setClaudeModel(id);
+                      try {
+                        localStorage.setItem("claudeModel", id);
+                      } catch {
+                        /* remembered next time only */
+                      }
+                    }}
+                  />
+                </>
+              }
               tabs={panelTabs}
               messages={chat}
               live={liveReply}
@@ -3983,8 +4033,8 @@ function Canvas({
               cosmos={(() => {
                 const n = nodeSel.length === 1 ? nodeSel[0] : undefined;
                 if (!n || !(n.type === "image" || n.type === "video") || !n.src || n.whole || n.status) return undefined;
-                needFacts(n);
                 return {
+                  onOpen: () => needFacts(n),
                   seed: seedOf(n),
                   onBring: async (ids: string[]) => {
                     // picks from this shot's panel land in one section of their own ("From Cosmos: like Shot 7")
@@ -4060,24 +4110,6 @@ function Canvas({
                 receipt={receipt}
                 focus={composerFocus}
                 onAsk={(text) => void ask(text)}
-                claudeEffort={claudeEffort}
-                onClaudeEffort={(id) => {
-                  setClaudeEffort(id);
-                  try {
-                    localStorage.setItem("claudeEffort", id);
-                  } catch {
-                    /* remembered next time only */
-                  }
-                }}
-                claudeModel={claudeModel}
-                onClaudeModel={(id) => {
-                  setClaudeModel(id);
-                  try {
-                    localStorage.setItem("claudeModel", id);
-                  } catch {
-                    /* remembered next time only */
-                  }
-                }}
                 onRun={(words) => {
                   // Your own words, run as written (no Claude): a new picture from what is selected.
                   if (words) return void make([{ prompt: words, refs: nodeSel.filter((n) => n.type === "image" || n.type === "video").map((n) => n.id) }], target);
@@ -4207,8 +4239,8 @@ function Canvas({
       {error ? (
         <div className="bar toast" onPointerDown={(e) => e.stopPropagation()}>
           {error}
-          <button className="ghost" onClick={() => setError("")}>
-            Close
+          <button className="icon ghost" onClick={() => setError("")} title="Close" aria-label="Close">
+            {Icon.close}
           </button>
         </div>
       ) : null}
@@ -4219,124 +4251,142 @@ function Canvas({
           onClose={() => setMenu(null)}
           actions={
             nodeSel.length
-              ? [
-                  ["Copy", "⌘C", () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC", key: "c", metaKey: true }))],
-                  ["Duplicate", "⌘D", locked ? null : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", metaKey: true }))],
-                  ["Wrap in section", "⌘G", locked ? null : wrapInSection],
-                  "-",
-                  ["Bring to front", "⌥⌘]", locked ? null : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketRight", key: "]", metaKey: true, altKey: true }))],
-                  ["Send to back", "⌥⌘[", locked ? null : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketLeft", key: "[", metaKey: true, altKey: true }))],
-                  "-",
-                  ["Star or unstar", "L", () => void patchNodes(new Set(nodeSel.map((n) => n.id)), () => ({ liked: !nodeSel.every((n) => n.liked) }))],
-                  [
-                    "Comment",
-                    "C",
-                    () => {
-                      setPanel(true);
-                      setFocusComment((f) => f + 1);
-                    },
-                  ],
-                  ["Show in Finder", "", nodeSel.length === 1 && nodeSel[0].src ? () => void fetch(`/api/reveal?path=${encodeURIComponent(nodeSel[0].src!)}`, { method: "POST" }) : null],
-                  ["Copy prompt", "", nodeSel.some((n) => n.prompt || n.made) ? () => void copyText(nodeSel.map((n) => n.made?.prompt ?? n.prompt).filter(Boolean).join("\n\n")) : null],
-                  ["Zoom to selection", "⇧2", () => frame(nodeSel)],
-                  ...(nodeSel.length === 1 && nodeSel[0].type === "image" && nodeSel[0].shot
-                    ? (["-", ...boards.filter((b) => b.id !== board).map((b): MenuRow => [`Use in ${b.name}`, "", () => void useInProject(nodeSel[0], b).catch((err) => setError(String(err.message ?? err)))])] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length === 1 && nodeSel[0].type === "section" && nodes.some((n) => n.in === nodeSel[0].id && n.shot)
-                    ? ([
-                        "-",
-                        ["Fill shot facts with Claude", "", writing ? null : () => void queueFacts([nodeSel[0].id])],
-                        [nodes.some((n) => n.in === nodeSel[0].id && n.type === "sound") ? "Listen again" : "Break down the sound", "", () => void listen(nodeSel[0].id)],
-                        ...(nodes.some((n) => n.in === nodeSel[0].id && n.type === "sound") ? ([["Measure the sound design", "", () => void studySound(nodeSel[0].id)]] as MenuRow[]) : []),
-                        ["Break it down again (every shot)", "", writing ? null : () => void breakDownAgain(nodeSel[0].id)],
-                        "-",
-                        ["Make a recipe", "", writing ? null : () => makeRecipe(nodeSel[0].id)],
-                        ["New project from this film", "", () => void remake(nodeSel[0].id)],
-                      ] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length >= 2 && nodeSel.every((n) => n.type === "section" && nodes.some((k) => k.in === n.id && k.shot && /-shot-\d+$/.test(k.id)))
-                    ? (["-", ["Compare these films", "", writing ? null : () => compareFilms(nodeSel.map((n) => n.id))]] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length === 1 && studioVideoOf(nodeSel[0])
-                    ? (["-", ["Open in the Studio", "", () => setStudio(studioVideoOf(nodeSel[0]))]] as MenuRow[])
-                    : []),
-                  ...(filmShots(nodeSel).length >= 2
-                    ? ([["Start a film from these", `${filmShots(nodeSel).length} shots`, () => startFilm(nodeSel)]] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length === 1 && nodeSel[0].type === "link" && nodeSel[0].url
-                    ? (["-", ["Break this film down into shots", "", () => void breakDown(nodeSel[0].url!)]] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") && nodeSel[0].src
-                    ? (["-", ["More like this, on Cosmos", "", () => moreLike(nodeSel[0])], ["Ask Claude for the best like this", "", writing ? null : () => findSimilar(nodeSel[0])]] as MenuRow[])
-                    : []),
-                  ...(nodeSel.some((n) => n.type === "image" && n.src) && !nodeSel.every((n) => n.in && n.in === lookOf(nodes)?.section.id)
-                    ? ([["Add to the look", "", locked ? null : () => void addToLook(nodeSel)]] as MenuRow[])
-                    : []),
-                  ...(nodeSel.length === 1 && nodeSel[0].type === "section"
-                    ? ((nodeSel[0].look
-                        ? [
-                            "-",
-                            ["Write the look with Claude", "", writing ? null : () => writeLook(nodeSel[0])],
-                            ["Find more for the look on Cosmos", "", writing ? null : () => growLook(nodeSel[0])],
-                            ["Stop using as the look", "", locked ? null : () => setLook(nodeSel[0].id, false)],
-                          ]
-                        : ["-", ["Use as the project's look", "", locked ? null : () => setLook(nodeSel[0].id, true)]]) as MenuRow[])
-                    : []),
-                  "-",
-                  ["Delete", "⌫", locked ? null : () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }))],
-                ]
-              : [
-                  ...((() => {
-                    const miss = missingFacts(live.current.every);
-                    const clips = live.current.nodes.filter((n) => n.type === "video" && n.src && !n.whole).length;
-                    const rv: MenuRow[] = [[clips ? `Review the clips on this page (${clips})` : "Review footage", "", () => setReview(true)], "-"];
-                    return [
-                      ...rv,
-                      ...(miss.length
-                        ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))], "-"] as MenuRow[])
-                        : []),
-                    ];
-                  })()),
-                  [
-                    "Paste here",
-                    "⌘V",
-                    locked
-                      ? null
-                      : () =>
-                          void navigator.clipboard
-                            ?.readText()
-                            .then((text) => {
-                              const dt = new DataTransfer();
-                              dt.setData("text/plain", text);
-                              window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt }));
-                            })
-                            .catch(() => {}),
-                  ],
-                  [
-                    "Add note",
-                    "N",
-                    locked
-                      ? null
-                      : () => {
-                          const at = toWorld(menu.x, menu.y);
-                          add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text: "" }], true);
-                        },
-                  ],
-                  [
-                    "Add section",
-                    "F",
-                    locked
-                      ? null
-                      : () => {
-                          const at = toWorld(menu.x, menu.y);
-                          add([{ type: "section", x: Math.round(at.x), y: Math.round(at.y), w: 1200, h: 800, title: "" }], true);
-                        },
-                  ],
-                  ["Add image or video", "⇧⌘K", locked ? null : () => fileInput.current?.click()],
-                  "-",
-                  ["Fit all", "⇧1", () => frame(shown)],
-                  [nav ? "Hide pages panel" : "Show pages panel", "⌘.", () => setNav((v) => !v)],
-                ]
+              ? (() => {
+                  const one = nodeSel.length === 1 ? nodeSel[0] : undefined;
+                  // A submenu row, only when something in it applies.
+                  const group = (name: string, icon: React.ReactNode, rows: MenuRow[]): MenuRow[] =>
+                    rows.some((r) => r !== "-" && r[2]) ? [[name, "", null, { icon, sub: rows }]] : [];
+                  const breakdown: MenuRow[] = [
+                    ...(one?.type === "section" && nodes.some((n) => n.in === one.id && n.shot)
+                      ? ([
+                          ["Fill shot facts with Claude", "", writing ? null : () => void queueFacts([one.id])],
+                          [nodes.some((n) => n.in === one.id && n.type === "sound") ? "Listen again" : "Break down the sound", "", () => void listen(one.id)],
+                          ...(nodes.some((n) => n.in === one.id && n.type === "sound") ? ([["Measure the sound design", "", () => void studySound(one.id)]] as MenuRow[]) : []),
+                          ["Break it down again (every shot)", "", writing ? null : () => void breakDownAgain(one.id)],
+                          "-",
+                          ["Make a recipe", "", writing ? null : () => makeRecipe(one.id)],
+                          ["New project from this film", "", () => void remake(one.id)],
+                        ] as MenuRow[])
+                      : []),
+                    ...(nodeSel.length >= 2 && nodeSel.every((n) => n.type === "section" && nodes.some((k) => k.in === n.id && k.shot && /-shot-\d+$/.test(k.id)))
+                      ? ([["Compare these films", "", writing ? null : () => compareFilms(nodeSel.map((n) => n.id))]] as MenuRow[])
+                      : []),
+                    ...(one?.type === "link" && one.url ? ([["Break this film down into shots", "", () => void breakDown(one.url!)]] as MenuRow[]) : []),
+                  ];
+                  const look: MenuRow[] = [
+                    ...(nodeSel.some((n) => n.type === "image" && n.src) && !nodeSel.every((n) => n.in && n.in === lookOf(nodes)?.section.id)
+                      ? ([["Add to the look", "", locked ? false : () => void addToLook(nodeSel)]] as MenuRow[])
+                      : []),
+                    ...(one?.type === "section"
+                      ? ((one.look
+                          ? [
+                              ["Write the look with Claude", "", writing ? null : () => writeLook(one)],
+                              ["Find more for the look on Cosmos", "", writing ? null : () => growLook(one)],
+                              ["Stop using as the look", "", locked ? false : () => setLook(one.id, false)],
+                            ]
+                          : [["Use as the project's look", "", locked ? false : () => setLook(one.id, true)]]) as MenuRow[])
+                      : []),
+                  ];
+                  const useIn: MenuRow[] =
+                    one?.type === "image" && one.shot
+                      ? boards.filter((b) => b.id !== board).map((b): MenuRow => [b.name, "", () => void useInProject(one, b).catch((err) => setError(String(err.message ?? err)))])
+                      : [];
+                  const similar: MenuRow[] =
+                    one && (one.type === "image" || one.type === "video") && one.src
+                      ? [
+                          ["More like this, on Cosmos", "", () => moreLike(one)],
+                          ["Ask Claude for the best like this", "", writing ? null : () => findSimilar(one)],
+                        ]
+                      : [];
+                  const film: MenuRow[] = [
+                    ...(one && studioVideoOf(one) ? ([["Open in the Studio", "", () => setStudio(studioVideoOf(one)), { icon: Icon.film }]] as MenuRow[]) : []),
+                    ...(filmShots(nodeSel).length >= 2 ? ([["Start a film from these", `${filmShots(nodeSel).length} shots`, () => startFilm(nodeSel), { icon: Icon.film }]] as MenuRow[]) : []),
+                  ];
+                  const domain = [
+                    ...film,
+                    ...group("Breakdown", Icon.sound, breakdown),
+                    ...group("Look", Icon.image, look),
+                    ...group("Use in project", Icon.folder, useIn),
+                    ...group("Find similar", Icon.search, similar),
+                  ];
+                  return [
+                    ["Copy", "⌘C", () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC", key: "c", metaKey: true })), { icon: Icon.copy }],
+                    ["Duplicate", "⌘D", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", metaKey: true })), { icon: Icon.duplicate }],
+                    ["Wrap in section", "⌘G", locked ? false : wrapInSection, { icon: Icon.wrap }],
+                    "-",
+                    ["Bring to front", "⌥⌘]", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketRight", key: "]", metaKey: true, altKey: true }))],
+                    ["Send to back", "⌥⌘[", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketLeft", key: "[", metaKey: true, altKey: true }))],
+                    "-",
+                    [nodeSel.every((n) => n.liked) ? "Unstar" : "Star", "L", () => void patchNodes(new Set(nodeSel.map((n) => n.id)), () => ({ liked: !nodeSel.every((n) => n.liked) })), { icon: Icon.star(false) }],
+                    [
+                      "Annotate",
+                      "C",
+                      () => {
+                        setPanel(true);
+                        setFocusComment((f) => f + 1);
+                      },
+                      { icon: Icon.annotation },
+                    ],
+                    ["Show in Finder", "", one?.src ? () => void fetch(`/api/reveal?path=${encodeURIComponent(one.src!)}`, { method: "POST" }) : null, { icon: Icon.folder }],
+                    ["Copy prompt", "", nodeSel.some((n) => n.prompt || n.made) ? () => void copyText(nodeSel.map((n) => n.made?.prompt ?? n.prompt).filter(Boolean).join("\n\n")) : null],
+                    ["Zoom to selection", "⇧2", () => frame(nodeSel)],
+                    ...(domain.length ? (["-", ...domain] as MenuRow[]) : []),
+                    "-",
+                    ["Delete", "⌫", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" })), { icon: Icon.trash }],
+                  ] as MenuRow[];
+                })()
+              : (() => {
+                  const miss = missingFacts(live.current.every);
+                  const clips = live.current.nodes.filter((n) => n.type === "video" && n.src && !n.whole).length;
+                  return [
+                    [
+                      "Paste here",
+                      "⌘V",
+                      locked
+                        ? false
+                        : () =>
+                            void navigator.clipboard
+                              ?.readText()
+                              .then((text) => {
+                                const dt = new DataTransfer();
+                                dt.setData("text/plain", text);
+                                window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt }));
+                              })
+                              .catch(() => {}),
+                      { icon: Icon.copy },
+                    ],
+                    [
+                      "Add note",
+                      "N",
+                      locked
+                        ? false
+                        : () => {
+                            const at = toWorld(menu.x, menu.y);
+                            add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text: "" }], true);
+                          },
+                      { icon: Icon.note },
+                    ],
+                    [
+                      "Add section",
+                      "F",
+                      locked
+                        ? false
+                        : () => {
+                            const at = toWorld(menu.x, menu.y);
+                            add([{ type: "section", x: Math.round(at.x), y: Math.round(at.y), w: 1200, h: 800, title: "" }], true);
+                          },
+                      { icon: Icon.section },
+                    ],
+                    ["Add image or video", "⇧⌘K", locked ? false : () => fileInput.current?.click(), { icon: Icon.image }],
+                    ...(clips ? (["-", [`Review the clips (${clips})`, "", () => setReview(true), { icon: Icon.film }]] as MenuRow[]) : []),
+                    "-",
+                    ["Fit all", "⇧1", () => frame(shown)],
+                    [nav ? "Hide pages panel" : "Show pages panel", "⌘.", () => setNav((v) => !v)],
+                    ...(miss.length
+                      ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))]] as MenuRow[])
+                      : []),
+                  ] as MenuRow[];
+                })()
           }
         />
       ) : null}
@@ -4389,7 +4439,7 @@ function Skeleton({ item }: { item: Incoming }) {
       <div className="sk-note">
         <b>{item.error ? "Could not bring this film in" : "Bringing this film in"}</b>
         <span>{step}</span>
-        {item.error ? null : <small>{secs} s · it keeps going if you look elsewhere</small>}
+        {item.error ? null : <small>{secs} s</small>}
       </div>
       <div className="sk-shots">
         {Array.from({ length: 12 }, (_, i) => (
@@ -4456,6 +4506,7 @@ function SelectionBar({
 }) {
   const left = view.x + (box.x + box.w / 2) * view.k;
   const top = Math.max(60, view.y + box.y * view.k - (lift ? 76 : 54));
+  const [tidyOpen, setTidyOpen] = useState(false);
   // Only what you do most with this selection; everything else is in the right panel or the right-click menu.
   return (
     <div className="bar selbar" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
@@ -4463,7 +4514,7 @@ function SelectionBar({
         !locked ? (
           <>
             {flow !== undefined ? (
-              <button className={flow ? "icon on" : "icon"} title={flow ? "Auto layout is on: the shots follow the film's order and the section's width. Click to place them freely" : "Auto layout is off. Click to line the shots up in the film's order"} onClick={onFlow}>
+              <button className={flow ? "icon on" : "icon"} title="Auto layout" onClick={onFlow}>
                 {Icon.flow}
               </button>
             ) : null}
@@ -4497,15 +4548,24 @@ function SelectionBar({
           </button>
           {locked ? null : (
             <>
-              <button className="icon" title="Align left  ⌥A" onClick={() => onArrange("left")}>
-                {Icon.alignLeft}
-              </button>
-              <button className="icon" title="Align top  ⌥W" onClick={() => onArrange("top")}>
-                {Icon.alignTop}
-              </button>
-              <button className="icon" title="Tidy up  ⌃⌥T" onClick={() => onArrange("tidy")}>
-                {Icon.tidy}
-              </button>
+              <span className="selbar-tidy">
+                <button className={tidyOpen ? "icon on" : "icon"} title="Tidy and align" onClick={() => setTidyOpen((o) => !o)}>
+                  {Icon.tidy}
+                </button>
+                {tidyOpen ? (
+                  <div className="menu selbar-menu" onClick={() => setTidyOpen(false)}>
+                    <button onClick={() => onArrange("tidy")}>
+                      <span className="menu-ico">{Icon.tidy}</span>Tidy up<kbd>⌃⌥T</kbd>
+                    </button>
+                    <button onClick={() => onArrange("left")}>
+                      <span className="menu-ico">{Icon.alignLeft}</span>Align left<kbd>⌥A</kbd>
+                    </button>
+                    <button onClick={() => onArrange("top")}>
+                      <span className="menu-ico">{Icon.alignTop}</span>Align top<kbd>⌥W</kbd>
+                    </button>
+                  </div>
+                ) : null}
+              </span>
               <button className="icon" title="Wrap in a section  ⌘G" onClick={onWrap}>
                 {Icon.wrap}
               </button>
@@ -4525,32 +4585,68 @@ function SelectionBar({
   );
 }
 
-type MenuRow = [string, string, (() => void) | null] | "-";
+/**
+ * A right-click row: label, shortcut, action, and optionally an icon or a submenu. An action of null means the row does
+ * not apply and is left out; false means it is there but not allowed here (a locked page), so it shows greyed.
+ */
+type MenuRow = [string, string, (() => void) | null | false, { icon?: React.ReactNode; sub?: MenuRow[] }?] | "-";
+
+/** Rows that show: the ones that apply, with no separator at either end or twice in a row. */
+function visibleRows(rows: MenuRow[]) {
+  const out: MenuRow[] = [];
+  for (const r of rows) {
+    if (r === "-") {
+      if (out.length && out[out.length - 1] !== "-") out.push(r);
+      continue;
+    }
+    if (r[3]?.sub ? !visibleRows(r[3].sub).some((x) => x !== "-") : r[2] === null) continue;
+    out.push(r);
+  }
+  while (out[out.length - 1] === "-") out.pop();
+  return out;
+}
 
 function ContextMenu({ at, actions, onClose }: { at: { x: number; y: number }; actions: MenuRow[]; onClose: () => void }) {
+  const rows = visibleRows(actions);
+  const [sub, setSub] = useState<number | null>(null);
   // Keep the menu on screen near the right and bottom edges.
-  const height = actions.reduce((h, a) => h + (a === "-" ? 9 : 30), 10);
+  const height = rows.reduce((h, a) => h + (a === "-" ? 9 : 30), 10);
   const left = Math.max(8, Math.min(at.x, window.innerWidth - 228));
   const top = Math.max(8, Math.min(at.y, window.innerHeight - height - 8));
+  const flip = left > window.innerWidth - 470;
+  const row = (a: Exclude<MenuRow, "-">, i: number, inSub: boolean) => {
+    const kids = a[3]?.sub;
+    const button = (
+      <button
+        key={inSub ? `${i}:${a[0]}` : a[0]}
+        disabled={!kids && !a[2]}
+        className={kids && sub === i ? "on" : undefined}
+        onPointerEnter={inSub ? undefined : () => setSub(kids ? i : null)}
+        onClick={() => {
+          if (kids) return setSub(sub === i ? null : i);
+          if (a[2]) a[2]();
+          onClose();
+        }}
+      >
+        <span className="menu-ico">{a[3]?.icon ?? null}</span>
+        {a[0]}
+        {a[1] ? <kbd>{a[1]}</kbd> : null}
+        {kids ? <span className="menu-more">{Icon.chevron}</span> : null}
+      </button>
+    );
+    if (!kids || sub !== i) return button;
+    return (
+      <div key={a[0]} className="menu-subwrap">
+        {button}
+        <div className={`menu menu-sub${flip ? " flip" : ""}`}>
+          {visibleRows(kids).map((k, j) => (k === "-" ? <span key={j} className="menu-sep" /> : row(k, j, true)))}
+        </div>
+      </div>
+    );
+  };
   return (
-    <div className="menu" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
-      {actions.map((a, i) =>
-        a === "-" ? (
-          <span key={i} className="menu-sep" />
-        ) : (
-          <button
-            key={a[0]}
-            disabled={!a[2]}
-            onClick={() => {
-              a[2]?.();
-              onClose();
-            }}
-          >
-            {a[0]}
-            {a[1] ? <kbd>{a[1]}</kbd> : null}
-          </button>
-        ),
-      )}
+    <div className="menu ctx-menu" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
+      {rows.map((a, i) => (a === "-" ? <span key={i} className="menu-sep" /> : row(a, i, false)))}
     </div>
   );
 }
@@ -4667,9 +4763,9 @@ function Help() {
     ["Move", "Drag · shift locks the axis · alt-drag duplicates · ⌘ while dragging stops snapping · arrows (shift 10)"],
     ["Edit", "Double-click or Enter · ⌘D duplicate · ⌘C ⌘X ⌘V · ⌫ delete · ⌘Z ⇧⌘Z"],
     ["Arrange", "⌥A ⌥D ⌥W ⌥S align · ⌥H ⌥V centre · ⌃⌥T tidy · ⌘G wrap in section · ⌘] ⌘[ order"],
-    ["Mark", "L star · R skip · C comment"],
+    ["Mark", "L star · R skip · C annotate"],
     ["View", "⌘F find · ⌘. pages panel · ⌘\\ hide the interface · right-click for more"],
-    ["Make", "/ the bar · Enter asks Claude · ⌘Enter runs the prompt · hold ⌥Space to talk · ⌘J the Claude chat"],
+    ["Prompt", "/ the bar · Enter asks Claude · ⌘Enter runs the prompt · hold ⌥Space to talk · ⌘J the Claude chat"],
     ["Takes", "Space plays or pauses · ← → step frames · P picks for the film · L star · R skip"],
     ["Panel", "Drag pages and sections to reorder · drop a section on another to nest it · double-click renames · right-click for more"],
   ];

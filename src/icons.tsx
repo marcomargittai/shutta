@@ -145,6 +145,39 @@ export const Icon = {
       <path d="M4 5h12v8H9l-4 3v-3H4z" strokeLinejoin="round" />
     </svg>
   ),
+  /** An annotation: a pin with a note line. */
+  annotation: (
+    <svg {...s}>
+      <path d="M10 17s-5-4.6-5-8.5a5 5 0 0110 0C15 12.4 10 17 10 17z" strokeLinejoin="round" />
+      <path d="M8 8.5h4" strokeLinecap="round" />
+    </svg>
+  ),
+  copy: (
+    <svg {...s}>
+      <rect x="7" y="7" width="9" height="9" rx="1.5" />
+      <path d="M13 7V5.5A1.5 1.5 0 0011.5 4h-6A1.5 1.5 0 004 5.5v6A1.5 1.5 0 005.5 13H7" />
+    </svg>
+  ),
+  duplicate: (
+    <svg {...s}>
+      <rect x="7" y="7" width="9" height="9" rx="1.5" />
+      <path d="M13 7V5.5A1.5 1.5 0 0011.5 4h-6A1.5 1.5 0 004 5.5v6A1.5 1.5 0 005.5 13H7" />
+      <path d="M11.5 9.5v4M9.5 11.5h4" strokeLinecap="round" />
+    </svg>
+  ),
+  /** Follow: an eye. */
+  eye: (
+    <svg {...s}>
+      <path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z" strokeLinejoin="round" />
+      <circle cx="10" cy="10" r="2.2" />
+    </svg>
+  ),
+  compose: (
+    <svg {...s}>
+      <path d="M9 4H5.5A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16h9a1.5 1.5 0 001.5-1.5V11" strokeLinecap="round" />
+      <path d="M14.5 3.5l2 2L10 12l-2.6.6.6-2.6z" strokeLinejoin="round" />
+    </svg>
+  ),
   /** auto layout: cards in a wrap, with the arrow of the flow */
   flow: (
     <svg {...s}>
@@ -227,6 +260,12 @@ export const Icon = {
     <svg {...s}>
       <rect x="3" y="4" width="14" height="12" rx="2" />
       <path d="M8 4v12" />
+    </svg>
+  ),
+  sidebarRight: (
+    <svg {...s}>
+      <rect x="3" y="4" width="14" height="12" rx="2" />
+      <path d="M12 4v12" />
     </svg>
   ),
   chevron: (

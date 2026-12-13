@@ -74,7 +74,7 @@ export function Inspector({
   /** More like this, on Cosmos. */
   onMoreLike?: (n: Node) => void;
   /** A shot or picture: Cosmos shots like it lead the panel. */
-  cosmos?: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown> };
+  cosmos?: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown>; onOpen?: () => void };
   tabs?: React.ReactNode;
   onPatch: (id: string, patch: Partial<Node>) => void;
   onComment: (id: string, change: (c: Comment[]) => Comment[]) => void;
@@ -96,22 +96,16 @@ export function Inspector({
     return (
       <aside className="inspector" onPointerDown={(e) => e.stopPropagation()}>
         {tabs}
-        <p className="ins-hint">Select a shot, a picture or a section to see its details here.</p>
+        <p className="ins-hint">Nothing selected</p>
       </aside>
     );
   }
   if (picked.length > 1) {
-    const liked = picked.filter((n) => n.liked).length;
+    // The panel stays shut for several; the selection bar on the board has what they need.
     return (
-      <aside className="inspector" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.target as Element).closest("input, textarea, select") && e.stopPropagation()}>
+      <aside className="inspector" onPointerDown={(e) => e.stopPropagation()}>
         {tabs}
         <div className="ins-type">{picked.length} selected</div>
-        <div className="ins-row">
-          <button className={liked === picked.length ? "on" : ""} onClick={() => onPatchAll(() => ({ liked: liked !== picked.length }))}>
-            {Icon.heart(liked === picked.length)} Star all
-          </button>
-        </div>
-        <p className="ins-hint">Align, tidy and wrap in a section from the bar above the selection.</p>
       </aside>
     );
   }
@@ -140,7 +134,7 @@ export function Inspector({
         ? `Breakdown · ${shotsIn.length} shots · ${clock(Math.max(...shotsIn.map((k) => Number(k.shot!.start) + Number(k.shot!.seconds))))}`
         : n.beat
           ? `Block · ${cap(n.beat)}${n.seconds ? ` · ${n.seconds} s` : ""}`
-          : "Section"
+          : summary(kids)
       : n.made
         ? `Made ${n.type === "video" ? "clip" : "picture"}${m ? ` · ${m.name}` : ""}${(n.versions?.length ?? 0) > 1 ? ` · ${(n.shown ?? 0) + 1} of ${n.versions!.length}` : ""}`
         : n.type === "audio"
@@ -161,7 +155,13 @@ export function Inspector({
       {tabs}
       <div className="ins-header" title={n.id}>
         <div className="ins-titles">
-          <div className="ins-title">{title}</div>
+          {n.type === "section" ? (
+            <div className="ins-title ins-title-edit" title={locked ? undefined : "Click to rename"}>
+              <Text key={n.id} value={n.title ?? ""} placeholder="Section" locked={locked} onSave={(v) => onPatch(n.id, { title: v })} />
+            </div>
+          ) : (
+            <div className="ins-title">{title}</div>
+          )}
           <div className="ins-sub">{sub}</div>
         </div>
       </div>
@@ -191,7 +191,7 @@ export function Inspector({
           onFinder={onFinder}
           onWritePrompt={onWritePrompt}
           onMake={onMake}
-          more={cosmos ? <CosmosPanel key={`${n.id}:${cosmos.seed.q}:${cosmos.seed.id ?? ""}`} inline seed={cosmos.seed} onBring={cosmos.onBring} onClose={() => {}} /> : null}
+          more={cosmos ? <MoreLike key={n.id} cosmos={cosmos} id={n.id} /> : null}
         />
       ) : n.type !== "section" ? (
         <div className="ins-row">
@@ -222,7 +222,6 @@ export function Inspector({
 
       {n.type === "section" ? (
         <>
-          <Field label="Name" value={n.title ?? ""} locked={locked} onSave={(v) => onPatch(n.id, { title: v })} />
           {n.cast || /^to cast$/i.test(n.title ?? "") ? <Cast section={n} kids={kids} assets={assets} locked={locked} onPatch={onPatch} onMakeAsset={onMakeAsset} /> : null}
           {(() => {
             // A remake block: the reference shot plays next to the pick, at the same length.
@@ -297,11 +296,10 @@ export function Inspector({
                   <span>{(everyId.get(n.pick)!.caption ?? n.pick).split("\n")[0]}</span>
                 </button>
               ) : (
-                <p className="ins-hint">No take picked yet. Select a take and choose "Use in the film", or star one on its card.</p>
+                <p className="ins-hint">No pick yet</p>
               )}
             </>
           ) : null}
-          <p className="ins-hint">{summary(kids)}</p>
         </>
       ) : null}
       {n.type === "audio" ? (
@@ -348,17 +346,16 @@ export function Inspector({
               </optgroup>
             ))}
           </select>
-          <p className="ins-hint">Settings, takes per run and running are in the bar at the bottom.</p>
-          <label className="ins-label">Uses</label>
           {inputs.length ? (
-            <div className="ins-inputs">
-              {inputs.map((i) =>
-                i.type === "image" ? <img key={i.id} src={src(i.src ?? "")} alt="" title={i.caption} /> : <span key={i.id}>{(i.text ?? i.caption ?? i.id).split("\n")[0]}</span>,
-              )}
-            </div>
-          ) : (
-            <p className="ins-hint">Name assets with @ in the prompt, or drag from the dot on an image's right edge to this card.</p>
-          )}
+            <>
+              <label className="ins-label">Uses</label>
+              <div className="ins-inputs">
+                {inputs.map((i) =>
+                  i.type === "image" ? <img key={i.id} src={src(i.src ?? "")} alt="" title={i.caption} /> : <span key={i.id}>{(i.text ?? i.caption ?? i.id).split("\n")[0]}</span>,
+                )}
+              </div>
+            </>
+          ) : null}
           <button className="primary wide" disabled={!n.text || n.status === "queued" || n.status === "running"} onClick={() => onGenerate(n.id)}>
             Run  ⌘Enter
           </button>
@@ -406,6 +403,24 @@ export function Inspector({
       />
     </aside>
   );
+}
+
+/** Cosmos "More like this": a button first; the panel (and its search) starts only when asked. */
+function MoreLike({ cosmos, id }: { cosmos: { seed: CosmosSeed; onBring: (ids: string[]) => Promise<unknown>; onOpen?: () => void }; id: string }) {
+  const [open, setOpen] = useState(false);
+  if (!open)
+    return (
+      <button
+        className="ins-more"
+        onClick={() => {
+          setOpen(true);
+          cosmos.onOpen?.();
+        }}
+      >
+        More like this
+      </button>
+    );
+  return <CosmosPanel key={`${id}:${cosmos.seed.q}:${cosmos.seed.id ?? ""}`} inline seed={cosmos.seed} onBring={cosmos.onBring} onClose={() => setOpen(false)} />;
 }
 
 /** A field that saves when you leave it, and also when the panel closes or switches item mid-typing. */
@@ -533,26 +548,6 @@ function MediaPanel({
   const saveFact = (k: string, v: string) => onPatch(n.id, { shot: { ...shot, [k]: typeof shot[k] === "number" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : v } });
   return (
     <>
-      <div className="ins-actions">
-        <button className={n.liked ? "on" : ""} onClick={() => onPatch(n.id, { liked: !n.liked })} title="Star  L">
-          {Icon.heart(!!n.liked)}
-        </button>
-        {block && n.made ? (
-          <button className={block.pick === n.id ? "on pick" : ""} disabled={locked} onClick={() => onPick(block.id, block.pick === n.id ? undefined : n.id)} title={block.pick === n.id ? `In the film: ${block.title ?? ""}` : "Use in the film  P"}>
-            {Icon.film}
-          </button>
-        ) : null}
-        {n.made ? (
-          <button disabled={locked} onClick={() => onAgain()} title="More versions  ⌘Enter">
-            {Icon.again}
-          </button>
-        ) : null}
-        <button onClick={onFinder} disabled={!n.src} title="Show the file in Finder">
-          {Icon.folder}
-        </button>
-        {block?.pick === n.id ? <span className="ins-actions-note">In the film</span> : null}
-      </div>
-
       {versions.length > 1 ? (
         <div className="ins-versions">
           {versions.map((v, i) => (
@@ -574,7 +569,7 @@ function MediaPanel({
           }}
         >
           <summary>
-            Notes <span className="mono">for Claude · {Object.keys(shot).filter((k) => !["start", "seconds", "level"].includes(k) && String(shot[k]).trim() && String(shot[k]) !== "None").length} filled</span>
+            Shot facts <span className="mono">· {Object.keys(shot).filter((k) => !["start", "seconds", "level"].includes(k) && String(shot[k]).trim() && String(shot[k]) !== "None").length} filled</span>
           </summary>
           {n.factsBy === "claude" ? (
             <div className="ins-check">
@@ -653,11 +648,12 @@ function MediaPanel({
       ) : null}
 
       {isShot ? null : (
-        <>
-          <Field label="Name" value={n.name ? `@${n.name}` : ""} placeholder="@name it to use it in prompts" locked={locked} onSave={(v) => onPatch(n.id, { name: cleanName(v) || undefined })} />
-          <label className="ins-label">Note</label>
+        <details key={n.id} className="ins-group" open={!!(n.name || n.caption)}>
+          <summary>Caption and name</summary>
+          <label className="ins-label">Caption</label>
           <Text value={n.caption ?? ""} placeholder="What it is, what works, what does not" locked={locked} onSave={(v) => onPatch(n.id, { caption: v })} />
-        </>
+          <Field label="Name" value={n.name ? `@${n.name}` : ""} placeholder="@name it to use it in prompts" locked={locked} onSave={(v) => onPatch(n.id, { name: cleanName(v) || undefined })} />
+        </details>
       )}
     </>
   );
@@ -797,7 +793,7 @@ function Thumb({ node }: { node: Node }) {
 function summary(kids: Node[]) {
   const takes = kids.filter((k) => k.type === "image" || k.type === "video");
   const parts = [`${kids.length} ${kids.length === 1 ? "item" : "items"} inside`];
-  if (takes.length) parts.push(`${takes.length} ${takes.length === 1 ? "picture or clip" : "pictures and clips"}, ${takes.filter((t) => t.liked).length} liked`);
+  if (takes.length) parts.push(`${takes.length} ${takes.length === 1 ? "picture or clip" : "pictures and clips"}, ${takes.filter((t) => t.liked).length} starred`);
   const credits = kids.reduce((sum, k) => sum + (k.credits ?? 0), 0);
   if (credits) parts.push(`${credits} credits`);
   return parts.join(" · ");
@@ -849,11 +845,13 @@ function Comments({ comments, focus, onAdd, onRemove }: { comments: Comment[]; f
   };
   return (
     <details className="ins-comments ins-group" open={comments.length > 0 || focus > 0}>
-      <summary>For Claude{comments.length ? ` · ${comments.length}` : ""}</summary>
+      <summary>Annotations{comments.length ? ` · ${comments.length}` : ""}</summary>
       {comments.map((c, i) => (
         <div className="ins-comment" key={c.at + i}>
           <div className="ins-comment-head">
-            <b>{c.by}</b>
+            {c.t !== undefined || c.kind ? (
+              <b>{[c.t !== undefined ? `${Math.floor(c.t / 60)}:${(c.t % 60).toFixed(1).padStart(4, "0")}` : "", c.kind ?? ""].filter(Boolean).join(" · ")}</b>
+            ) : null}
             <span>{new Date(c.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
             <button className="ghost" onClick={() => onRemove(c.at)}>
               Delete
@@ -864,7 +862,7 @@ function Comments({ comments, focus, onAdd, onRemove }: { comments: Comment[]; f
       ))}
       <textarea
         ref={ref}
-        placeholder="What you like, what to change. Enter to add."
+        placeholder="Add an annotation · Enter to add"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {

@@ -215,11 +215,13 @@ export function summarize(edit, names = new Map()) {
  * speed   { op, id, speed }         (0.1..8; the shot's own sound follows)
  * transition { op, id, kind: "dissolve"|"black"|"white"|"none", dur? }   (how a main-line shot comes in)
  * text    { op, value, at?, dur?, size?, x?, y?, mono?, color?, weight?, track? }   (a text card on a picture layer)
- * note    { op, t, text, x?, y?, path? }   (a comment pinned at t seconds, at a spot x, y 0..1 on the picture; result: its id)
- * note-done   { op, id, done?: true|false, reply? }   (resolve a comment, saying in reply what you changed)
+ * note    { op, t, text, x?, y?, path? }   (an annotation pinned at t seconds, at a spot x, y 0..1 on the picture; result: its id)
+ * note-done   { op, id, done?: true|false, reply? }   (resolve an annotation, saying in reply what you changed)
  * note-remove { op, id }
+ * sounds  { op, ids }               (keep only the sounds: each sound clip becomes one clip per sound in it, its silent
+ *           stretches left out, each named after what the breakdown heard there; result: the new ids)
  *
- * Comments (edit.notes, in the summary as `notes`) are what the person wants changed at a moment of the cut, often with
+ * Annotations (edit.notes, in the summary as `notes`) are what the person wants changed at a moment of the cut, often with
  * a spot or a drawing on the picture. Fix what one asks, then resolve it with note-done and a short reply.
  *
  * The main line (the track the summary calls "main line") is magnetic: its clips always sit end to end from 0, in
@@ -626,6 +628,66 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
       case "note-remove": {
         need((edit.notes ?? []).some((x) => x.id === o.id), `No comment ${o.id}`);
         edit.notes = edit.notes.filter((x) => x.id !== o.id);
+        break;
+      }
+      case "sounds": {
+        need(Array.isArray(o.ids) && o.ids.length, "sounds needs ids: the sound clips to take apart");
+        need(opts.peaks, "No waveforms here");
+        const made = [];
+        for (const c of o.ids.map(clip)) {
+          need(c.kind === "audio", `${c.id} is not a sound clip`);
+          const p = await opts.peaks(c.film);
+          const arr = p?.[c.stem === "vocals" ? "voice" : c.stem || "mix"] ?? p?.mix;
+          need(Array.isArray(arr), `The waveform of ${c.film} is not there yet`);
+          const rate = p.rate || 100;
+          const sp = c.speed ?? 1;
+          const len = c.dur * sp;
+          const floor = 255 * 0.01 / (c.gain ?? 1);
+          const runs = [];
+          let open = -1;
+          const i1 = Math.min(arr.length, Math.ceil((c.in + len) * rate));
+          for (let i = Math.max(0, Math.floor(c.in * rate)); i < i1; i++) {
+            const on = arr[i] > floor;
+            if (on && open < 0) open = i;
+            if (!on && open >= 0) runs.push([open, i]), (open = -1);
+          }
+          if (open >= 0) runs.push([open, i1]);
+          const merged = [];
+          for (const r of runs) {
+            const last = merged.at(-1);
+            if (last && (r[0] - last[1]) / rate < 0.25) last[1] = r[1];
+            else merged.push([...r]);
+          }
+          const parts = merged.filter(([a, b]) => (b - a) / rate >= 0.06).map(([a, b]) => [Math.max(c.in, a / rate - 0.04), Math.min(c.in + len, b / rate + 0.04)]);
+          if (!parts.length || (parts.length === 1 && parts[0][1] - parts[0][0] > len - 0.1)) {
+            made.push(c.id);
+            continue;
+          }
+          // the tagger names effects and music; on the voice it guesses wildly, so voice pieces keep the clip's name
+          const sfx = c.stem === "voice" || c.stem === "vocals" ? [] : ((await manifestOf(c.film))?.sfx ?? []);
+          const named = (a, b) => {
+            let best = null;
+            for (const x of sfx) {
+              const ov = (Math.min(b, x.t + x.d) - Math.max(a, x.t)) * (x.stem === c.stem ? 1.5 : 1);
+              if (ov > 0.05 && (!best || ov > best.o)) best = { name: x.name, o: ov };
+            }
+            return best?.name;
+          };
+          edit.clips = edit.clips.filter((k) => k.id !== c.id);
+          parts.forEach(([a, b], i) => {
+            const n = { ...JSON.parse(JSON.stringify(c)), id: uid() };
+            n.in = a;
+            n.dur = qf(Math.max(1 / FPS, (b - a) / sp));
+            n.start = qf(c.start + (a - c.in) / sp);
+            n.fadeIn = 0.01;
+            n.fadeOut = 0.02;
+            n.name = named(a, b) ?? `${c.name} ${i + 1}`;
+            delete n.xin;
+            edit.clips.push(n);
+            made.push(n.id);
+          });
+        }
+        o.result = made;
         break;
       }
       case "split": {

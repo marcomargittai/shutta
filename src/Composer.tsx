@@ -78,7 +78,7 @@ function useCredits(on: boolean) {
  * Credits: a small ring for how much is left this period, and the price of the next run beside it. Click the ring for
  * the exact numbers. Prices are learned from your own runs (ElevenLabs does not tell them in advance).
  */
-function CreditsRing({ balance, each, rough, runs, known }: { balance: { left: number; limit: number }; each?: number; rough: boolean; runs: number; known: boolean }) {
+function CreditsRing({ balance, each, rough, runs }: { balance: { left: number; limit: number }; each?: number; rough: boolean; runs: number }) {
   const [open, setOpen] = useState(false);
   const share = balance.limit ? Math.max(0, Math.min(1, balance.left / balance.limit)) : 0;
   const r = 7;
@@ -90,10 +90,6 @@ function CreditsRing({ balance, each, rough, runs, known }: { balance: { left: n
           {rough ? "~" : "≈ "}
           {short(each * runs)}
         </b>
-      ) : known ? (
-        <span className="cp-credits-unknown" title="The price shows after the first run with this model (ElevenLabs does not tell it in advance)">
-          price after first run
-        </span>
       ) : null}
       <button className="cp-ring" onClick={() => setOpen((o) => !o)} title={`${Math.round(share * 100)}% of your ElevenLabs credits left (pictures, clips and sound; Claude is separate)`}>
         <svg viewBox="0 0 18 18" width="18" height="18">
@@ -101,7 +97,6 @@ function CreditsRing({ balance, each, rough, runs, known }: { balance: { left: n
           <circle cx="9" cy="9" r={r} className={`cp-ring-fg${share < 0.15 ? " low" : ""}`} strokeDasharray={`${c * share} ${c}`} transform="rotate(-90 9 9)" />
         </svg>
       </button>
-      <span className="cp-credits-who">ElevenLabs</span>
       {open ? (
         <span className="cp-credits-pop" onClick={() => setOpen(false)}>
           ElevenLabs: <b>{balance.left.toLocaleString()}</b> of {balance.limit.toLocaleString()} credits left · {Math.round(share * 100)}%. They pay for pictures, clips and sound; the chat with Claude does not use them.
@@ -134,10 +129,6 @@ export function Composer({
   strip,
   onAdd,
   onAsk,
-  claudeModel,
-  onClaudeModel,
-  claudeEffort,
-  onClaudeEffort,
   onRun,
   onDraft,
   onDetach,
@@ -163,11 +154,6 @@ export function Composer({
   /** The + menu: things to put on the board. */
   onAdd: (what: "note" | "text" | "section" | "file" | "shot" | "strip") => void;
   onAsk: (text: string) => void;
-  /** The Claude model for the chat, and changing it. */
-  claudeModel: string;
-  onClaudeModel: (id: string) => void;
-  claudeEffort: string;
-  onClaudeEffort: (id: string) => void;
   onRun: (words: string) => void;
   onDraft: (d: Draft) => void;
   onDetach: (id: string) => void;
@@ -185,6 +171,14 @@ export function Composer({
   }, [focus]);
   const closePop = useCallback(() => setOpen(""), []);
   useDismiss(!!open, ".cp-chip-wrap", closePop);
+  // Claude's last answer clears itself a few seconds after Claude stops writing.
+  const [faded, setFaded] = useState("");
+  useEffect(() => {
+    if (writing) return setFaded("");
+    if (!receipt) return;
+    const t = setTimeout(() => setFaded(receipt), 6000);
+    return () => clearTimeout(t);
+  }, [receipt, writing]);
   const picker = useMentionPicker(input, setText);
   const model = modelOf(draft.model);
   const params = draft.params ?? {};
@@ -232,7 +226,7 @@ export function Composer({
 
   return (
     <div className="composer-wrap" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      {(receipt || writing) && !chatShown ? (
+      {(writing || (receipt && faded !== receipt)) && !chatShown ? (
         <div className="cp-status">
           {writing ? <span className="cp-dot" /> : null}
           <span className="cp-status-text">{writing && !receipt ? "Claude is reading the board" : receipt}</span>
@@ -296,7 +290,7 @@ export function Composer({
                   [
                     ["note", Icon.note, "Text", "T"],
                     ["section", Icon.section, "Section", "F"],
-                    ["shot", Icon.section, "Shot", ""],
+                    ["shot", Icon.film, "Block", ""],
                     ["file", Icon.image, "Image or video", "⇧⌘K"],
                     ["strip", Icon.film, strip ? "Hide the film line" : "Show the film line", "⇧⌘F"],
                   ] as const
@@ -327,6 +321,14 @@ export function Composer({
                 setOpen("");
               }}
             />
+            {credits?.balance ? (
+              <div className="cp-models-credits">
+                <CreditsRing balance={credits.balance} each={costs && each !== undefined ? each : undefined} rough={rough} runs={runs} />
+                <span>
+                  {credits.balance.left.toLocaleString()} of {credits.balance.limit.toLocaleString()} ElevenLabs credits left
+                </span>
+              </div>
+            ) : null}
           </Pop>
           )}
           {(askOnly ? [] : chips).map((p) => {
@@ -345,15 +347,7 @@ export function Composer({
               </Pop>
             );
           })}
-          {(askOnly ? [] : (model?.params ?? []).filter((p) => p.type === "boolean")).map((p) => {
-            const on = (params[p.name] ?? p.default) === true;
-            return (
-              <button key={p.name} className={`cp-chip${on ? " on" : ""}`} onClick={() => setParam(p.name, !on)} title={NAMES[p.name] ?? p.name}>
-                {NAMES[p.name] ?? p.name} {on ? "on" : "off"}
-              </button>
-            );
-          })}
-          {askOnly ? null : (
+          {askOnly || model?.kind === "video" ? null : (
             <Pop id="count" open={open} onToggle={toggle} label={`${count} ${count === 1 ? "version" : "versions"}`} title="Versions per picture">
               <Choices title="Versions" options={[1, 2, 3, 4].map((n) => ({ value: n, label: `${n} ${n === 1 ? "version" : "versions"}`, off: model?.kind === "video" && n > 1 }))} value={count} onPick={(v) => (set({ count: Number(v) }), setOpen(""))} />
             </Pop>
@@ -376,37 +370,7 @@ export function Composer({
             </button>
           ) : null}
           <span className="cp-gap" />
-          <Pop id="claude" open={open} onToggle={toggle} label={`${claudeName(claudeModel)} · ${EFFORTS.find((e) => e.id === claudeEffort)?.name ?? "High"}`} caret title="Claude model and effort: Claude writes your prompts and changes the board">
-            <div className="cp-claude">
-              {CLAUDE_MODELS.map((m) => (
-                <button key={m.id} className={m.id === claudeModel ? "on" : ""} onClick={() => (onClaudeModel(m.id), setOpen(""))}>
-                  <span>
-                    <b>{m.name}</b>
-                    <small>{m.about}</small>
-                  </span>
-                  {m.id === claudeModel ? <span className="cp-check">✓</span> : null}
-                </button>
-              ))}
-              <div className="cp-effort-head">
-                <b>Effort</b>
-                <small>Higher thinks longer: slower, better on hard work</small>
-              </div>
-              <div className="cp-effort">
-                {EFFORTS.map((e) => (
-                  <button key={e.id} className={e.id === claudeEffort ? "on" : ""} onClick={() => onClaudeEffort(e.id)}>
-                    {e.name}
-                  </button>
-                ))}
-              </div>
-              <p>Claude writes your prompts and changes the board. Pictures and clips use the model on the left.</p>
-            </div>
-          </Pop>
-          {credits?.balance && !askOnly ? <CreditsRing balance={credits.balance} each={costs ? each : undefined} rough={rough} runs={runs} known={costs && !!costOf} /> : null}
-          {made && !text.trim() && !askOnly ? (
-            <button className="cp-again" onClick={run} title="More versions of this picture  ⌘Enter">
-              {Icon.again} Again
-            </button>
-          ) : null}
+          {credits?.balance && !askOnly && costs && text.trim() && each !== undefined ? <CreditsRing balance={credits.balance} each={each} rough={rough} runs={runs} /> : null}
           <button
             className={`icon cp-mic ${voice.state}`}
             title={voice.state === "denied" ? "Allow the microphone for Shutta in System Settings" : "Hold to talk  ⌥Space"}
@@ -428,6 +392,43 @@ export function Composer({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Claude's model and effort, a small chip in the chat header. */
+export function ClaudePicker({ claudeModel, onClaudeModel, claudeEffort, onClaudeEffort }: { claudeModel: string; onClaudeModel: (id: string) => void; claudeEffort: string; onClaudeEffort: (id: string) => void }) {
+  const [open, setOpen] = useState("");
+  const closePop = useCallback(() => setOpen(""), []);
+  useDismiss(!!open, ".cp-claude-wrap", closePop);
+  const toggle = (key: string) => setOpen(open === key ? "" : key);
+  return (
+    <span className="cp-claude-wrap">
+      <Pop id="claude" open={open} onToggle={toggle} label={`${claudeName(claudeModel)} · ${EFFORTS.find((e) => e.id === claudeEffort)?.name ?? "High"}`} caret title="Claude model and effort: Claude writes your prompts and changes the board">
+        <div className="cp-claude">
+          {CLAUDE_MODELS.map((m) => (
+            <button key={m.id} className={m.id === claudeModel ? "on" : ""} onClick={() => (onClaudeModel(m.id), setOpen(""))}>
+              <span>
+                <b>{m.name}</b>
+                <small>{m.about}</small>
+              </span>
+              {m.id === claudeModel ? <span className="cp-check">✓</span> : null}
+            </button>
+          ))}
+          <div className="cp-effort-head">
+            <b>Effort</b>
+            <small>Higher thinks longer: slower, better on hard work</small>
+          </div>
+          <div className="cp-effort">
+            {EFFORTS.map((e) => (
+              <button key={e.id} className={e.id === claudeEffort ? "on" : ""} onClick={() => onClaudeEffort(e.id)}>
+                {e.name}
+              </button>
+            ))}
+          </div>
+          <p>Claude writes your prompts and changes the board. Pictures and clips use the model in the bar below.</p>
+        </div>
+      </Pop>
+    </span>
   );
 }
 
@@ -554,7 +555,7 @@ function Settings({ model, params, only, onChange }: { model: Model; params: Rec
     onChange(cleanParams(model.id, next));
   };
   const all = model.params ?? [];
-  const list = only ? all.filter((p) => only.includes(p.name) && p.type !== "boolean") : all;
+  const list = only ? all.filter((p) => only.includes(p.name)) : all;
   const has = new Set(all.map((p) => p.name));
   return (
     <>

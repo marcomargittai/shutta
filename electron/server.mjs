@@ -1091,7 +1091,13 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           if (!id) return reply(400, { error: "Which edit? Send id (the video's node id on the board)" });
           const e = await load(id, film);
           if (!e) return reply(404, { error: "No edit for that id yet: send film too, to start from the film's own cut" });
-          await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t) });
+          // waveforms for "sounds": the film's peaks file from its breakdown
+          const peaks = async (film) => {
+            const m = await manifestOf(film);
+            const f = m?.peaks && inside(data, m.peaks);
+            return f ? JSON.parse(await readFile(f, "utf8")) : null;
+          };
+          await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t), peaks });
           e.history = [...(e.history ?? []), { at: Date.now(), by: by === "you" || by === "board" ? by : "claude", label: String(label || ops.map((o) => o.op).join(", ")).slice(0, 140) }].slice(-200);
           const full = fileOf(id);
           await mkdir(dir, { recursive: true });

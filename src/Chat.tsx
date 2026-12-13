@@ -27,7 +27,10 @@ export function Chat({
   tabs,
   past = [],
   onResume,
+  extra,
 }: {
+  /** Small icon controls for the header (follow Claude, Claude's model). */
+  extra?: React.ReactNode;
   past?: PastChat[];
   onResume?: (i: number) => void;
   tabs?: React.ReactNode;
@@ -50,8 +53,9 @@ export function Chat({
     <aside className="inspector chat" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.target as Element).closest("input, textarea") && e.stopPropagation()}>
       <div className="chat-head">{tabs}</div>
       <div className="chat-sub">
-        <span>{showPast ? "Earlier conversations" : "This project's conversation"}</span>
+        <span>{showPast ? "Earlier conversations" : ""}</span>
         <span className="chat-sub-actions">
+          {extra}
           {past.length ? (
             <button className={`ghost${showPast ? " on" : ""}`} onClick={() => setShowPast((v) => !v)} title="Open an earlier conversation" disabled={writing}>
               {Icon.history} {past.length}
@@ -63,10 +67,11 @@ export function Chat({
               setShowPast(false);
               onClear();
             }}
-            title="Put this conversation away (it stays under the clock) and start a fresh one"
+            title="New chat"
+            aria-label="New chat"
             disabled={writing || (!messages.length && !showPast)}
           >
-            New chat
+            {Icon.compose}
           </button>
         </span>
       </div>
@@ -86,15 +91,12 @@ export function Chat({
               </span>
             </button>
           ))}
-          <p className="ins-hint">Opening one puts the conversation you have now with these, so nothing is lost. Claude picks up where that one left off.</p>
         </div>
       ) : null}
       {ready && !ready.ready ? <SetupClaude reason={ready.reason} bin={ready.bin} pending={ready.signing} onCheck={onCheck} /> : null}
       <div className="chat-list">
         {messages.length || live ? null : (
-          <p className="ins-hint">
-            Select a shot, a card or a take, then say what you want in the bar below. Claude sees the block, its notes, the look and your named assets, and writes the prompt card for you.
-          </p>
+          <p className="ins-hint">Ask Claude anything about this board.</p>
         )}
         {messages.map((m, i) => (
           <Message key={i} m={m} onGo={onGo} nodeOf={nodeOf} />

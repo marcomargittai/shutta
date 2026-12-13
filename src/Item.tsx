@@ -133,8 +133,8 @@ export const Item = memo(function Item(p: Props) {
         {p.picked ? <span className="badge pick" title="In the film">{Icon.film}</span> : null}
         {node.liked ? <span className="badge like">{Icon.heart(true)}</span> : null}
         {node.comments?.length ? (
-          <span className="badge">
-            {Icon.comment}
+          <span className="badge" title={`${node.comments.length} annotation${node.comments.length === 1 ? "" : "s"}`}>
+            {Icon.annotation}
             {node.comments.length}
           </span>
         ) : null}
@@ -152,9 +152,8 @@ export const Item = memo(function Item(p: Props) {
       ) : (node.type === "image" || node.type === "video") && node.status === "error" ? (
         <div className="media failed">
           <span>{node.error ?? "This take failed."}</span>
-          {/charged/i.test(node.error ?? "") ? null : <span className="failed-note">Nothing was charged for it.</span>}
           <span className="failed-actions">
-            <button onPointerDown={(e) => e.stopPropagation()} onClick={() => on.retry(node)}>
+            <button onPointerDown={(e) => e.stopPropagation()} onClick={() => on.retry(node)} title={/charged/i.test(node.error ?? "") ? undefined : "Nothing was charged for it."}>
               Try again
             </button>
             <button onPointerDown={(e) => e.stopPropagation()} onClick={() => on.fix(node)}>
@@ -178,7 +177,6 @@ export const Item = memo(function Item(p: Props) {
               {node.audio.words?.length ? ` · ${node.audio.words.length} words` : ""}
               {node.audio.layers ? " · split into voice and music" : ""}
             </span>
-            <span className="mono">DOUBLE-CLICK FOR STEMS AND HITS</span>
           </div>
         ) : (
           <SoundStrip audio={node.audio} width={node.w - 24} />
@@ -241,9 +239,8 @@ function MadeMedia({ node, active, peek, on }: { node: Node; active: boolean; pe
     ) : v?.status === "error" ? (
       <div className="media failed">
         <span>{v.error ?? "This version failed."}</span>
-        {/charged/i.test(v.error ?? "") ? null : <span className="failed-note">Nothing was charged for it.</span>}
         <span className="failed-actions">
-          <button onPointerDown={stop} onClick={() => on.retry(node)}>
+          <button onPointerDown={stop} onClick={() => on.retry(node)} title={/charged/i.test(v.error ?? "") ? undefined : "Nothing was charged for it."}>
             Try again
           </button>
           <button onPointerDown={stop} onClick={() => on.fix(node)}>
@@ -956,10 +953,11 @@ function Generate({ node, inputs, takes, unknown, onGenerate }: { node: Node; in
       </div>
       <div className={node.text ? "gen-prompt" : "gen-prompt empty"}>{node.text ? <Mentions text={node.text} bad={bad} /> : "Double-click to write a prompt"}</div>
       <div className="gen-foot">
-        <span className="gen-inputs">
-          {[inputs ? `${inputs} connected` : "", takes ? `${takes} take${takes === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") ||
-              "Connect images, or name assets with @"}
-        </span>
+        {inputs || takes ? (
+          <span className="gen-inputs">{[inputs ? `${inputs} connected` : "", takes ? `${takes} take${takes === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")}</span>
+        ) : (
+          <span className="gen-inputs gen-hint">Connect images, or name assets with @</span>
+        )}
         <button
           className="gen-go"
           disabled={!node.text}

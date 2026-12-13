@@ -1,6 +1,7 @@
 import type React from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as RDragEvent, type PointerEvent as RPointerEvent } from "react";
-import { Engine, filmNames, HW, type Tool } from "./engine";
+import { Engine, filmNames, HW, RULER, type Tool } from "./engine";
+import { ClipPlayer, playClip } from "./ClipPlayer";
 import { onFileChange } from "../live";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, setVideoHost, soundFile, spriteCell, spriteOf, spriteReady, spriteUrl } from "./media";
 import { base, clamp, defaultEdit, end, FPS, fromDb, liftLayers, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
@@ -86,6 +87,15 @@ const I = memo(function I({ n }: { n: string }) {
     pen: '<path d="M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19z" stroke-linejoin="round"/><path d="M13.5 7l3.5 3.5"/>',
     erase: '<path d="M9 14l-4-4 5-5 9 9-5 5H9"/><path d="M20 20H9"/>',
         sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    lanes: '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 4v4M14 10v4M11 16v4"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+    mute: '<path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M16 9l5 6M21 9l-5 6"/>',
+    solo: '<circle cx="12" cy="12" r="8"/><path d="M14.5 9.5a2.5 2.5 0 0 0-5 0c0 3 5 2 5 5a2.5 2.5 0 0 1-5 0"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
+    metronome: '<path d="M9 3h6l4 18H5z" stroke-linejoin="round"/><path d="M12 15l5-9M7.5 15h9"/>',
+    rename: '<path d="M4 20h4L19 9l-4-4L4 16z" stroke-linejoin="round"/><path d="M13 20h7"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] ?? "" }} />;
 });
@@ -112,7 +122,7 @@ async function hear(p: { film: string; src: string; stem?: string; in: number; d
   s.buffer = b;
   const g = a.createGain();
   const t = a.currentTime + 0.01;
-  const d = Math.min(p.dur, 12);
+  const d = p.dur; // the whole piece: a click on it again stops it
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(1, t + 0.005);
   g.gain.setValueAtTime(1, t + Math.max(0.006, d - 0.03));
@@ -196,7 +206,8 @@ function MiniWave({ film, stem, a, b, w = 150, h = 22 }: { film: string; stem?: 
 }
 
 // ---------- right-click menus ----------
-type MenuItem = [string, string, () => void, boolean?] | "-";
+/** label, key, run, enabled, icon (a name in the icon map) */
+type MenuItem = [string, string, () => void, boolean?, string?] | "-";
 type MenuState = { x: number; y: number; items: MenuItem[] } | null;
 /** Set by the open Studio: what right-clicking a piece in the library offers. */
 let pieceMenu: (p: Piece, x: number, y: number) => void = () => {};
@@ -234,7 +245,10 @@ function Menu({ menu, close }: { menu: NonNullable<MenuState>; close: () => void
               it[2]();
             }}
           >
-            <span>{it[0]}</span>
+            <span className="st-mi">
+              {menu.items.some((m) => m !== "-" && m[4]) ? <i className="st-mi-ic">{it[4] ? <I n={it[4]} /> : null}</i> : null}
+              {it[0]}
+            </span>
             <span className="mono">{it[1]}</span>
           </button>
         ),
@@ -353,11 +367,11 @@ const FilmTiles = memo(
               {current ? " · open" : used ? " · in this cut" : ""}
             </span>
           </button>
-          <span className="stx-film-whole" {...dragProps(film, onAdd)} title="Drag the whole film">
+          <span className="stx-film-whole stx-onhover" {...dragProps(film, onAdd)} title="Drag the whole film">
             Whole film
           </span>
           {!current && !v.piece ? (
-            <button className="stx-link" onClick={onOpen} title="Open this film's own timeline as a tab">
+            <button className="stx-link stx-onhover" onClick={onOpen} title="Open this film's own timeline as a tab">
               Open
             </button>
           ) : null}
@@ -444,6 +458,11 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
           <b>{v.name}</b>
           <span className="stx-film-meta">{st}</span>
         </span>
+        {!current && !v.piece && show === "all" ? (
+          <button className="st-ib stx-onhover" onClick={(e) => (e.stopPropagation(), onOpen())} title="Open its timeline" aria-label="Open its timeline">
+            <I n="film" />
+          </button>
+        ) : null}
         <span className="st-chev">
           <I n="chev" />
         </span>
@@ -457,11 +476,6 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
                 Try again
               </button>
             </div>
-          ) : null}
-          {!current && !v.piece && show === "all" ? (
-            <button className="st-pill ghost small" onClick={onOpen}>
-              Open its timeline
-            </button>
           ) : null}
           {want("shots") ? <div className="st-group">
             <h4>
@@ -490,13 +504,12 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
               stems.map((p) => {
                 const share = m?.stems?.find((s) => s.id === p.stem)?.share;
                 return (
-                  <div key={p.stem} className="st-piece stem" {...dragProps(p, onAdd)}>
-                    <button className="st-ib" onClick={() => void hear(p)} title={`Hear ${p.name}`} aria-label={`Hear ${p.name}`}>
+                  <div key={p.stem} className="st-piece stem" {...dragProps(p, onAdd)} title={share != null ? `${p.name}: ${Math.round(share)}% of the sound` : p.name}>
+                    <button className="st-ib stx-onhover" onClick={() => void hear(p)} title={`Hear ${p.name}`} aria-label={`Hear ${p.name}`}>
                       <I n="ear" />
                     </button>
                     <span className="st-stem-name">
                       <b>{p.name}</b>
-                      <span className="mono">{share != null ? `${Math.round(share)}% OF THE SOUND` : ""}</span>
                     </span>
                     <MiniWave film={v.film} stem={p.stem} a={0} b={m?.dur ?? 1} w={110} />
                   </div>
@@ -507,7 +520,7 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
             ) : (
               <>
                 <div className="st-piece stem" {...dragProps({ kind: "stem", film: v.film, name: "Film sound", in: 0, dur: m?.dur ?? 0, src: v.film, stem: "mix" }, onAdd)}>
-                  <button className="st-ib" onClick={() => void hear({ film: v.film, src: v.film, stem: "mix", in: 0, dur: m?.dur ?? 10 })} aria-label="Hear the film's sound" title="Hear the film's sound">
+                  <button className="st-ib stx-onhover" onClick={() => void hear({ film: v.film, src: v.film, stem: "mix", in: 0, dur: m?.dur ?? 10 })} aria-label="Hear the film's sound" title="Hear the film's sound">
                     <I n="ear" />
                   </button>
                   <span className="st-stem-name">
@@ -611,12 +624,8 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
               </div>
             );
           })()}
-          {hits.length && want("hits") ? (
-            <div className="st-group">
-              <h4>
-                Hits <span className="mono">{hits.length}</span>
-              </h4>
-              {[...byStem].map(([stem, list]) => (
+          {hits.length && want("hits") ? (() => {
+            const body = [...byStem].map(([stem, list]) => (
                 <div key={stem} className="st-hits">
                   <span className="mono" style={{ color: `var(--stem-${stem === "vocals" ? "voice" : stem === "mix" ? "pic" : stem})` }}>
                     {stemName(stem)}
@@ -635,9 +644,20 @@ function FilmEntryImpl({ v, open: opened, current, show: show0, q = "", onToggle
                     ) : null}
                   </div>
                 </div>
-              ))}
-            </div>
-          ) : null}
+              ));
+            return show === "hits" ? (
+              <div className="st-group">
+                <h4>
+                  Hits <span className="mono">{hits.length}</span>
+                </h4>
+                {body}
+              </div>
+            ) : (
+              <Fold id="media-hits" title="Hits" sub={String(hits.length)}>
+                {body}
+              </Fold>
+            );
+          })() : null}
         </div>
       ) : null}
     </section>
@@ -742,7 +762,7 @@ function TimelineWait({ film, view }: { film: string; view: "main" | "lanes" }) 
     </div>
   );
 }
-const RULER_H = 48; // the ruler and the events strip (RULER + EVENTS in engine.ts)
+const RULER_H = RULER; // the ruler only: the beat strip under it is off until asked for (⇧B)
 
 /** Something you take with you by dragging it: onto the board, into a timeline or onto a tab. No buttons. */
 function DragChip({ p, label, sub, m, onAdd }: { p: Piece; label: string; sub: string; m?: Manifest; onAdd: (p: Piece) => void }) {
@@ -769,8 +789,8 @@ function History({ edit }: { edit: Edit | null }) {
   const h = (edit?.history ?? []).slice(-14).reverse();
   if (!h.length) return null;
   return (
-    <div className="st-history">
-      <h4>Changes</h4>
+    <Fold id="history" title="Changes" sub={ago(h[0].at)}>
+      <div className="st-history">
       <ol>
         {h.map((c, i) => (
           <li key={i} className={c.by}>
@@ -780,7 +800,8 @@ function History({ edit }: { edit: Edit | null }) {
           </li>
         ))}
       </ol>
-    </div>
+      </div>
+    </Fold>
   );
 }
 
@@ -811,7 +832,7 @@ function Num({ label, value, set, step = 1 / 30, min = 0, unit = "S" }: { label:
   );
 }
 
-type Cmd = { label: string; key?: string; run: () => void };
+type Cmd = { label: string; key?: string; run: () => void; /** a name in the icon map */ icon?: string };
 /** ⌘K: what applies to the selection right now, each with its key; anything else you type goes to Claude. */
 function Palette({ head, cmds, onAsk, onClose }: { head: string; cmds: Cmd[]; onAsk?: (text: string) => void; onClose: () => void }) {
   const [q, setQ] = useState("");
@@ -843,7 +864,10 @@ function Palette({ head, cmds, onAsk, onClose }: { head: string; cmds: Cmd[]; on
         <div className="st-pal-list">
           {list.map((c, k) => (
             <button key={c.label} className={`st-pal-item${k === i ? " on" : ""}${c.ask ? " ask" : ""}`} onMouseEnter={() => setI(k)} onClick={() => go(c)}>
-              <span>{c.label}</span>
+              <span className="st-mi">
+                {list.some((x) => x.icon) ? <i className="st-mi-ic">{c.icon ? <I n={c.icon} /> : null}</i> : null}
+                {c.label}
+              </span>
               {c.key ? <span className="mono">{c.key}</span> : c.ask ? <span className="mono">↵ SENDS IT</span> : null}
             </button>
           ))}
@@ -1035,8 +1059,7 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
         </div>
       ) : null}
       {c.kind === "video" ? (
-        <div className="stx-group">
-          <div className="stx-label">Speed</div>
+        <Fold id="speed" title="Speed" sub={(c.speed ?? 1) !== 1 ? `${c.speed}×` : undefined}>
           <div className="st-seg">
             {[0.25, 0.5, 1, 1.5, 2, 4].map((v) => (
               <button
@@ -1057,11 +1080,10 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
               </button>
             ))}
           </div>
-        </div>
+        </Fold>
       ) : null}
       {main && others.some((x) => Math.abs(end(x) - c.start) < 1e-3) ? (
-        <div className="stx-group">
-          <div className="stx-label">From the shot before</div>
+        <Fold id="transition" title="From the shot before" sub={c.xin ? (({ dissolve: "Dissolve", black: "To black", white: "To white" }) as Record<string, string>)[c.xin.kind] ?? c.xin.kind : "Cut"}>
           <div className="st-seg">
             {(
               [
@@ -1077,7 +1099,7 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
             ))}
           </div>
           {c.xin ? <Slide eng={eng} label="Transition length" value={c.xin.dur} def={0.5} min={0.1} max={Math.max(0.2, Math.min(2, c.dur))} set={(v) => (c.xin = { ...c.xin!, dur: v })} done="Transition length" fmt={(v) => `${v.toFixed(2)} s`} /> : null}
-        </div>
+        </Fold>
       ) : null}
       {c.kind !== "text" ? (
         <Fold id="colour" title="Colour" sub={graded ? "Changed" : undefined}>
@@ -1127,7 +1149,9 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
               ) : null}
             </label>
           ) : null}
-          <Scope eng={eng} />
+          <Fold id="levels" title="Levels">
+            <Scope eng={eng} />
+          </Fold>
           <div className="stx-row">
             <button className="st-pill ghost small" disabled={!graded} onClick={() => eng.change(() => ((c.grade = undefined), (eng.label = `Clean colour on ${c.name}`)))}>
               Reset colour
@@ -1165,7 +1189,7 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
           className="st-code mono"
           spellCheck={false}
           value={code}
-          placeholder="return c; // the colour. uv, t, a b cc d, at(offset)"
+          placeholder="return c; // the colour. uv, t, a b cc d, at(offset). Or ask Claude (⌘K) for one"
           onChange={(e) => setCode(e.target.value)}
           onBlur={() => {
             if (code === (c.fx?.code ?? "")) return;
@@ -1181,7 +1205,6 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
               <Slide key={n} eng={eng} label={`Dial ${n.toUpperCase().slice(0, 1)}`} value={c.fx!.params?.[i] ?? 0.5} def={0.5} min={0} max={1} set={(v) => { const p = [...(c.fx!.params ?? [0.5, 0.5, 0.5, 0.5])] as [number, number, number, number]; p[i] = v; c.fx = { ...c.fx!, params: p }; }} done={`${c.fx!.name} dial`} />
             ))
           : null}
-        <p className="st-hint">Ask Claude (⌘K) for a new one: &quot;a code layer that makes the lights streak&quot;.</p>
       </Fold>
     </>
   );
@@ -1269,10 +1292,10 @@ function lookSource(c: Clip): { src: HTMLCanvasElement; w: number; h: number } |
   return { src: cv, w: sp.tw, h: sp.th };
 }
 
-/** What the details panel needs to list the cut's comments and act on them. */
+/** What the details panel needs to list the cut's annotations (notes in the edit) and act on them. */
 type NoteApi = { list: Note[]; open: string | null; showDone: boolean; setShowDone: (v: boolean) => void; go: (id: string) => void; toggle: (id: string) => void; start: () => void; askAll?: () => void };
 
-function Comments({ nt }: { nt: NoteApi }) {
+function Annotations({ nt }: { nt: NoteApi }) {
   const all = [...nt.list].sort((a, b) => a.t - b.t);
   const done = all.filter((n) => n.done).length;
   const shown = all.filter((n) => nt.showDone || !n.done);
@@ -1280,12 +1303,8 @@ function Comments({ nt }: { nt: NoteApi }) {
   return (
     <div className="stx-notes">
       <div className="stx-notes-head">
-        <h4>Comments{open ? <span className="stx-count">{open}</span> : null}</h4>
-        <button className="st-pill ghost small" onClick={nt.start} title="Comment on a moment  C">
-          <I n="note" /> Comment
-        </button>
+        <h4>Annotations{open ? <span className="stx-count">{open}</span> : null}</h4>
       </div>
-      {!all.length ? <p className="st-hint">Press C, then click the picture to pin a note on that moment. Draw on it if that is quicker. Claude reads every comment.</p> : null}
       {shown.length ? (
         <ol className="stx-notes-list">
           {shown.map((n) => (
@@ -1342,6 +1361,7 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
           {what}
           {c.kind !== "text" ? ` from ${from}` : ""} · {c.dur.toFixed(1)} s
         </p>
+        {c.kind === "audio" ? <ClipPlayer clip={c} onPlay={() => eng.pause()} /> : null}
         {c.kind === "audio" ? (
           <Slider
             label="Volume"
@@ -1359,12 +1379,11 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
         <Fold id="fades" title="Fade in and out" sub={c.fadeIn || c.fadeOut ? "On" : undefined}>
           <Slider label="Fade in" value={c.fadeIn ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeIn = Math.min(v, c.dur - (c.fadeOut ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
           <Slider label="Fade out" value={c.fadeOut ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeOut = Math.min(v, c.dur - (c.fadeIn ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
-          <p className="st-hint">Or drag the round handles on the clip&apos;s top corners.</p>
         </Fold>
         {c.alts && c.alts.length > 1 ? (
           <div className="stx-group">
             <div className="stx-label">Takes in this slot</div>
-            <div className="st-takes">
+            <div className="st-takes" title="↑ and ↓ flip through them. ⌥-drop another clip on it to add a take">
               {c.alts.map((a, i) => (
                 <button key={i} className={`st-take${i === (c.pick ?? 0) ? " on" : ""}`} onClick={() => i !== (c.pick ?? 0) && eng.flipAlt(c.id, ((i - (c.pick ?? 0) + c.alts!.length) % c.alts!.length === 1 ? 1 : -1) as 1 | -1)}>
                   <span>{a.name}</span>
@@ -1372,7 +1391,6 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
                 </button>
               ))}
             </div>
-            <p className="st-hint">↑ and ↓ flip through them. ⌥-drop another clip on it to add a take.</p>
             <button className="st-pill ghost small" onClick={() => eng.keepAlt(c.id)}>
               Keep this take
             </button>
@@ -1405,14 +1423,6 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
               </label>
             ))}
           </div>
-          <div className="stx-label">Take it to the board</div>
-          <div className="st-chipsrow">
-            <DragChip p={piece} m={bm} onAdd={onAdd} label={c.kind === "audio" ? "This sound" : "This clip"} sub={`${c.dur.toFixed(1)} S · DRAG UP`} />
-            {c.kind === "video" && under ? (
-              <DragChip p={{ kind: "frame", film: c.film, name: `${c.name} · frame`, in: c.in + eng.head - c.start, dur: 2, src: "" }} m={bm} onAdd={onAdd} label="This frame" sub={`AT ${(c.in + eng.head - c.start).toFixed(2)} S`} />
-            ) : null}
-          </div>
-          <p className="st-hint">Drag up to the top edge for the board, or onto another film&apos;s tab. Right-click the clip for more.</p>
         </Fold>
       </div>
     );
@@ -1424,7 +1434,6 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
         <p className="stx-sub">
           {tc(Math.min(...sel.map((c) => c.start)))} to {tc(Math.max(...sel.map(end)))}
         </p>
-        <p className="st-hint">Right-click for split, duplicate and delete.</p>
       </div>
     );
   const m = b.manifest;
@@ -1440,7 +1449,6 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
         {tc(eng.length)} · {pics.length} {pics.length === 1 ? "clip" : "clips"}
         {mixed ? ` from ${films.length} films` : ""}
       </p>
-      {!pics.length ? <p className="st-hint">Empty. Drag clips in from Media on the left, or double-click one.</p> : null}
       {b.state === "done" ? null : (
         <ol className="st-stages">
           {STAGES.map(([k, label], i) => (
@@ -1468,7 +1476,7 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
           </button>
         </div>
       ) : null}
-      <Comments nt={nt} />
+      {nt.list.length ? <Annotations nt={nt} /> : null}
       {eng.range ? (
         <div className="stx-group">
           <div className="stx-label">Marked part</div>
@@ -1481,42 +1489,15 @@ function Inspector({ eng, tab, rev, onAdd, nt }: { eng: Engine; tab: Tab; rev: n
             </button>
             <DragChip p={eng.sub(eng.range[0], eng.range[1], `${tab.name} · ${tc(eng.range[0])} to ${tc(eng.range[1])}`)} m={m} onAdd={onAdd} label="This part" sub="DRAG UP TO THE BOARD" />
           </div>
-          <p className="st-hint">Esc clears it. With loop on, it plays over and over.</p>
         </div>
       ) : null}
       <History edit={eng.edit} />
       <Fold id="cut-more" title="More">
-        {m?.stems?.length && !mixed ? (
-          <>
-            <div className="stx-label">The sound, split</div>
-            {m.stems.map((s) => (
-              <div key={s.id} className="st-share">
-                <span>{s.name || stemName(s.id)}</span>
-                <span className="st-prog thin">
-                  <i style={{ width: `${Math.round(s.share ?? 0)}%`, background: `var(--stem-${s.id === "vocals" ? "voice" : s.id})` }} />
-                </span>
-                <span className="mono">{Math.round(s.share ?? 0)}%</span>
-              </div>
-            ))}
-          </>
-        ) : null}
         <div className="stx-label">Take it to the board</div>
         <div className="st-chipsrow">
           <DragChip p={eng.sub(0, eng.length, tab.name)} m={m} onAdd={onAdd} label="The whole cut" sub={`${eng.length.toFixed(1)} S · DRAG UP`} />
         </div>
-        {tab.edit?.touched ? (
-          <button
-            className="st-pill ghost small"
-            onClick={() => {
-              const e = defaultEdit(tab.film, m);
-              eng.change(() => Object.assign(eng.edit, e, { touched: false, notes: eng.edit.notes, history: eng.edit.history }));
-            }}
-          >
-            Back to the original cut
-          </button>
-        ) : null}
       </Fold>
-      <p className="st-hint stx-tips">Drag clips from Media into the timeline. C comments on a moment, ⌘K asks Claude, ? shows every key.</p>
     </div>
   );
 }
@@ -1591,7 +1572,7 @@ function NoteStage({ noting, draft, setDraft, pen, setPen, open, at }: { noting:
           {shown.x != null && shown.y != null ? <span className={`stx-pin${open?.done && !draft ? " done" : ""}`} style={{ left: `${shown.x * 100}%`, top: `${shown.y * 100}%` }} /> : null}
         </>
       ) : null}
-      {noting && !draft ? <span className="stx-notehint">Click where you want to comment, or drag to draw. C or Esc cancels</span> : null}
+      {noting && !draft ? <span className="stx-notehint">Click where you want to annotate, or drag to draw. C or Esc cancels</span> : null}
     </div>
   );
 }
@@ -1732,7 +1713,7 @@ function CaptionLayer({ e }: { e: Engine }) {
 /** The draft as it is right now, for the pointer handlers above (they run between renders). */
 const draftRef: { current: Draft | null } = { current: null };
 
-/** Under the picture: writing a comment, or reading one. */
+/** Under the picture: writing an annotation, or reading one. */
 function NoteCard({ draft, setDraft, pen, setPen, open, onSave, onCancel, onClose, onToggle, onDelete, onAsk }: {
   draft: Draft | null;
   setDraft: (d: Draft | null) => void;
@@ -1748,9 +1729,9 @@ function NoteCard({ draft, setDraft, pen, setPen, open, onSave, onCancel, onClos
 }) {
   if (draft)
     return (
-      <div className="stx-notecard" role="dialog" aria-label="New comment" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="stx-notecard" role="dialog" aria-label="New annotation" onPointerDown={(e) => e.stopPropagation()}>
         <div className="stx-notecard-head">
-          <span>Comment at {tc(draft.t)}</span>
+          <span>Annotation at {tc(draft.t)}</span>
           <button className="st-x" onClick={onCancel} aria-label="Cancel">
             <I n="close" />
           </button>
@@ -1787,14 +1768,14 @@ function NoteCard({ draft, setDraft, pen, setPen, open, onSave, onCancel, onClos
             Cancel
           </button>
           <button className="st-pill small" disabled={!draft.text.trim() && !draft.path.length} onClick={onSave}>
-            Add comment
+            Add
           </button>
         </div>
       </div>
     );
   if (!open) return null;
   return (
-    <div className={`stx-notecard${open.done ? " done" : ""}`} role="dialog" aria-label="Comment" onPointerDown={(e) => e.stopPropagation()}>
+    <div className={`stx-notecard${open.done ? " done" : ""}`} role="dialog" aria-label="Annotation" onPointerDown={(e) => e.stopPropagation()}>
       <div className="stx-notecard-head">
         <span>
           {tc(open.t)} · {open.by === "claude" ? "Claude" : "You"}
@@ -1816,7 +1797,7 @@ function NoteCard({ draft, setDraft, pen, setPen, open, onSave, onCancel, onClos
           </button>
         ) : null}
         <span className="st-sp" />
-        <button className="st-ib danger" onClick={() => onDelete(open.id)} title="Delete the comment" aria-label="Delete the comment">
+        <button className="st-ib danger" onClick={() => onDelete(open.id)} title="Delete the annotation" aria-label="Delete the annotation">
           <I n="trash" />
         </button>
       </div>
@@ -1837,10 +1818,11 @@ const KEYS: [string, string][] = [
   ["I / O", "Range in and out at the playhead (⌫ takes it out)"],
   ["↑ ↓", "Flip the takes stacked in a slot"],
   ["T", "A text card at the playhead"],
-  ["C", "Comment on this moment: click the picture, type, draw if you like"],
+  ["C", "Annotate this moment: click the picture, type, draw if you like"],
   ["⌥ drop", "Drop a clip on another as a second take"],
   ["⌘K", "Commands, and asking Claude to edit"],
   ["⇧L", "Compact or sound lanes view"],
+  ["⇧B", "Show or hide the beat (when the cut has music)"],
   ["N", "Snapping on or off"],
   ["U", "Linked sound on or off (off: every clip moves on its own)"],
   ["⌫", "Delete the selection"],
@@ -1901,6 +1883,8 @@ export function Studio({
   const [more, setMore] = useState<"words" | "moves" | "frames" | "cuts">("words");
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [menu, setMenu] = useState<MenuState>(null);
+  /** A track being renamed in place (from its header's right-click menu). */
+  const [laneName, setLaneName] = useState<{ id: string; x: number; y: number; name: string } | null>(null);
   const [toastMsg, setToast] = useState("");
   const [toastAct, setToastAct] = useState<{ label: string; run: () => void } | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);
@@ -2082,9 +2066,9 @@ export function Studio({
         pending.current = null;
         void fetch(`/api/file?path=${encodeURIComponent(editPath(t))}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(e) })
           .then((r) => {
-            setSaved(r.ok ? "SAVED" : "NOT SAVED");
+            // only trouble is shown: a good save says nothing, a failed one stays until the next save works
             clearTimeout(savedT.current);
-            savedT.current = window.setTimeout(() => setSaved(""), 1600);
+            setSaved(r.ok ? "" : "NOT SAVED");
           })
           .catch(() => setSaved("NOT SAVED"));
       }, 500);
@@ -2326,6 +2310,7 @@ export function Studio({
       }
       else if ((k === "arrowup" || k === "arrowdown") && e.sel.size === 1) used = e.flipAlt([...e.sel][0], k === "arrowup" ? -1 : 1);
       else if (k === "l" && ev.shiftKey) (e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), setRev((r) => r + 1);
+      else if (k === "b" && ev.shiftKey && e.hasMusic()) e.setBeat(!e.showBeat), setRev((r) => r + 1);
       else if (k === "n") (e.snap = !e.snap), setRev((r) => r + 1), toast(e.snap ? "Snapping on" : "Snapping off");
       else if (k === "u") (e.link = !e.link), setRev((r) => r + 1), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own");
       else if (k === "l") (e.loop = !e.loop), setRev((r) => r + 1);
@@ -2592,10 +2577,10 @@ export function Studio({
       x,
       y,
       items: forHere([
-        ["Add at the playhead", "DOUBLE-CLICK", () => addAtHead(p)],
-        ["Put on the board", "", () => void putOnBoard(p)],
-        ...(sound ? ([["Hear it", "", () => void hear(p)]] as MenuItem[]) : []),
-        ...(p.kind === "film" ? ([["Open its timeline", "", () => { const v = videos.find((x) => x.film === p.film); if (v) openVideo(v); }]] as MenuItem[]) : []),
+        ["Add at the playhead", "DOUBLE-CLICK", () => addAtHead(p), true, "plus"],
+        ["Put on the board", "", () => void putOnBoard(p), true, "board"],
+        ...(sound ? ([["Hear it", "", () => void hear(p), true, "ear"]] as MenuItem[]) : []),
+        ...(p.kind === "film" ? ([["Open its timeline", "", () => { const v = videos.find((x) => x.film === p.film); if (v) openVideo(v); }, true, "film"]] as MenuItem[]) : []),
       ]),
     });
   };
@@ -2604,19 +2589,37 @@ export function Studio({
     const en = eng.current;
     if (!en || !canvas.current) return;
     const r = canvas.current.getBoundingClientRect();
+    // a track's header: its own menu (solo, mute, rename)
+    if (ev.clientX - r.left < HW) {
+      const t = en.edit.tracks[en.trackAt(ev.clientY - r.top)];
+      if (t) {
+        const pic = t.kind === "video";
+        return setMenu({
+          x: ev.clientX,
+          y: ev.clientY,
+          items: [
+            ...(pic ? [] : ([[t.solo ? "Solo off" : "Solo", "", () => en.setTrack(t.id, { solo: !t.solo }), true, "solo"]] as MenuItem[])),
+            [pic ? (t.mute ? "Show" : "Hide") : t.mute ? "Unmute" : "Mute", "", () => en.setTrack(t.id, { mute: !t.mute }), true, pic ? "still" : "mute"],
+            ["Rename", "", () => setLaneName({ id: t.id, x: ev.clientX, y: ev.clientY, name: t.name }), true, "rename"],
+            ...(pic ? [] : (["-", ["Keep only the sounds on this lane", "", () => en.keepSounds(en.edit.clips.filter((k) => k.track === t.id).map((k) => k.id)), true, "split"]] as MenuItem[])),
+          ],
+        });
+      }
+    }
     const c = en.clipAt(ev.clientX - r.left, ev.clientY - r.top);
     if (!c) {
       return setMenu({
         x: ev.clientX,
         y: ev.clientY,
         items: [
-          ["Split everything at the playhead", "S", () => en.splitAtHead()],
-          ["New sound track", "", () => en.change(() => en.addTrack("audio"))],
-          ["New picture track", "", () => en.change(() => en.addTrack("video", 0))],
+          ["Split everything at the playhead", "S", () => en.splitAtHead(), true, "split"],
+          ["New sound track", "", () => en.change(() => en.addTrack("audio")), true, "ear"],
+          ["New picture track", "", () => en.change(() => en.addTrack("video", 0)), true, "still"],
           "-",
-          ["Fit the timeline", "⇧Z", () => en.fit()],
-          [en.snap ? "Snapping off" : "Snapping on", "N", () => ((en.snap = !en.snap), setRev((v) => v + 1))],
-          ...(en.edit.touched ? (["-", ["Back to the original cut", "", () => en.change(() => Object.assign(en.edit, defaultEdit(tab.film, breakdown(tab.film).manifest), { touched: false, history: en.edit.history, notes: en.edit.notes }))]] as MenuItem[]) : []),
+          ["Fit the timeline", "⇧Z", () => en.fit(), true, "fit"],
+          [en.snap ? "Snapping off" : "Snapping on", "N", () => ((en.snap = !en.snap), setRev((v) => v + 1)), true, "magnet"],
+          ...(en.hasMusic() ? ([[en.showBeat ? "Hide the beat" : "Show the beat", "⇧B", () => (en.setBeat(!en.showBeat), setRev((v) => v + 1)), true, "metronome"]] as MenuItem[]) : []),
+          ...(en.edit.touched ? (["-", ["Back to the original cut", "", () => en.change(() => Object.assign(en.edit, defaultEdit(tab.film, breakdown(tab.film).manifest), { touched: false, history: en.edit.history, notes: en.edit.notes })), true, "undo"]] as MenuItem[]) : []),
         ],
       });
     }
@@ -2629,22 +2632,24 @@ export function Studio({
       x: ev.clientX,
       y: ev.clientY,
       items: forHere([
-        ...(c.kind === "audio" ? ([["Hear it", "", () => void hear(c)]] as MenuItem[]) : []),
-        ["Split at the playhead", "S", () => en.splitAtHead(), under],
-        [many ? `Duplicate ${en.sel.size} clips` : "Duplicate", "⌘D", () => en.duplicate()],
-        ...(c.kind === "audio" ? ([[muted ? "Unmute" : "Mute", "", () => ((en.label = `${muted ? "Unmuted" : "Muted"} ${c.name}`), en.change(() => (c.gain = muted ? 1 : 0)))]] as MenuItem[]) : []),
+        // a sound plays in the details panel's player: as long as it is, with a place to scrub and step
+        ...(c.kind === "audio" && !many ? ([["Play it", "", () => (setInsp(true), playClip(c.id)), true, "ear"]] as MenuItem[]) : []),
+        ...(c.kind === "audio" ? ([[many ? "Keep only the sounds" : "Keep only the sounds in it", "", () => en.keepSounds(), true, "split"]] as MenuItem[]) : []),
+        ["Split at the playhead", "S", () => en.splitAtHead(), under, "split"],
+        [many ? `Duplicate ${en.sel.size} clips` : "Duplicate", "⌘D", () => en.duplicate(), true, "copy"],
+        ...(c.kind === "audio" ? ([[muted ? "Unmute" : "Mute", "", () => ((en.label = `${muted ? "Unmuted" : "Muted"} ${c.name}`), en.change(() => (c.gain = muted ? 1 : 0))), true, "mute"]] as MenuItem[]) : []),
         "-",
-        ["Put on the board", "", () => void putOnBoard(piece)],
-        ...(c.kind === "video" ? ([["Put this frame on the board", "", () => void stillToBoard(c.film, c.in + en.head - c.start), under]] as MenuItem[]) : []),
-        ...(c.kind === "video" && !c.alpha && !many ? ([["Cut out the subject", "", () => void cutOut(c)]] as MenuItem[]) : []),
-        ...((c.kind === "video" || c.kind === "still") && !many && onMoreLike ? ([["More like this, on Cosmos", "", () => onMoreLike(c.film, c.in + 0.05)]] as MenuItem[]) : []),
+        ["Put on the board", "", () => void putOnBoard(piece), true, "board"],
+        ...(c.kind === "video" ? ([["Put this frame on the board", "", () => void stillToBoard(c.film, c.in + en.head - c.start), under, "still"]] as MenuItem[]) : []),
+        ...(c.kind === "video" && !c.alpha && !many ? ([["Cut out the subject", "", () => void cutOut(c), true, "pop"]] as MenuItem[]) : []),
+        ...((c.kind === "video" || c.kind === "still") && !many && onMoreLike ? ([["More like this, on Cosmos", "", () => onMoreLike(c.film, c.in + 0.05), true, "search"]] as MenuItem[]) : []),
         ["Show in Media", "", () => {
           setLib(true);
           setPane("clips");
           setFolded((x) => new Set([...x].filter((f) => f !== c.film)));
-        }],
+        }, true, "left"],
         "-",
-        [many ? `Delete ${en.sel.size} clips` : "Delete", "⌫", () => en.remove()],
+        [many ? `Delete ${en.sel.size} clips` : "Delete", "⌫", () => en.remove(), true, "trash"],
       ]),
     });
   };
@@ -2707,7 +2712,7 @@ export function Studio({
     onAsk(text, { id: tab.id, film: tab.film, path: editPath(tab) });
     toast("Asked Claude. The change shows up here, under Changes, when it is ready");
   };
-  // ---------- comments ----------
+  // ---------- annotations (notes in the edit) ----------
   const startComment = () => {
     const en = eng.current;
     if (!en) return;
@@ -2728,13 +2733,13 @@ export function Studio({
     const d = draftRef.current;
     if (!en || !d || (!d.text.trim() && !d.path.length)) return;
     const n: Note = { id: `n${uid()}`, t: +d.t.toFixed(3), x: +d.x.toFixed(4), y: +d.y.toFixed(4), ...(d.path.length ? { path: d.path } : {}), text: d.text.trim() || "See the drawing", by: "you", at: Date.now() };
-    en.label = `Comment at ${tc(d.t)}`;
+    en.label = `Annotation at ${tc(d.t)}`;
     en.change(() => (en.edit.notes ??= []).push(n));
     setDraft(null);
     setNoting(false);
     setPen(false);
     setOpenNote(n.id);
-    toast("Comment added. Claude reads it too");
+    toast("Annotation added. Claude reads it too");
   };
   const goNote = (id: string) => {
     const en = eng.current;
@@ -2751,7 +2756,7 @@ export function Studio({
     const n = en?.edit.notes?.find((x) => x.id === id);
     if (!en || !n) return;
     const was = !!n.done;
-    en.label = was ? "Opened a comment again" : "Resolved a comment";
+    en.label = was ? "Opened an annotation again" : "Resolved an annotation";
     en.change(() => {
       const k = en.edit.notes?.find((x) => x.id === id);
       if (k?.done) delete k.done;
@@ -2761,16 +2766,16 @@ export function Studio({
   const deleteNote = (id: string) => {
     const en = eng.current;
     if (!en) return;
-    en.label = "Deleted a comment";
+    en.label = "Deleted an annotation";
     en.change(() => (en.edit.notes = (en.edit.notes ?? []).filter((x) => x.id !== id)));
     setOpenNote(null);
-    toast("Comment deleted. ⌘Z brings it back");
+    toast("Annotation deleted. ⌘Z brings it back");
   };
   const where = (n: Note) => (n.x != null && n.y != null ? `, at ${Math.round(n.x * 100)}% across and ${Math.round(n.y * 100)}% down the picture` : "");
-  const askNote = (n: Note) => askClaude(`Fix this comment on the cut: at ${tc(n.t)}${where(n)}${n.path?.length ? ", with a drawing" : ""} (note ${n.id}): "${n.text}". Then resolve it with note-done and a short reply.`);
+  const askNote = (n: Note) => askClaude(`Fix this annotation on the cut: at ${tc(n.t)}${where(n)}${n.path?.length ? ", with a drawing" : ""} (note ${n.id}): "${n.text}". Then resolve it with note-done and a short reply.`);
   const askAllNotes = () => {
     const open = (eng.current?.edit.notes ?? []).filter((n) => !n.done).sort((a, b) => a.t - b.t);
-    if (open.length) askClaude(`Fix the open comments on this cut, then resolve each with note-done and a short reply: ${open.map((n) => `at ${tc(n.t)}${where(n)} (note ${n.id}): "${n.text}"`).join("; ")}.`);
+    if (open.length) askClaude(`Fix the open annotations on this cut, then resolve each with note-done and a short reply:${open.map((n) => `at ${tc(n.t)}${where(n)} (note ${n.id}): "${n.text}"`).join("; ")}.`);
   };
   const noteKeys = useRef({ noting: false, open: null as string | null, cancel: cancelNote, start: startComment, go: goNote });
   noteKeys.current = { noting: noting || !!draft, open: openNote, cancel: cancelNote, start: startComment, go: goNote };
@@ -2796,8 +2801,8 @@ export function Studio({
     const sel = [...e.sel].map(e.clip).filter((c): c is Clip => !!c);
     const out: Cmd[] = [
       { label: "Add text at the playhead", key: "T", run: () => (e.addText(), typeWords()) },
-      { label: "Comment on this moment", key: "C", run: () => startComment() },
-      ...((e.edit.notes ?? []).some((n) => !n.done) && onAsk ? [{ label: "Ask Claude to fix the open comments", run: () => askAllNotes() }] : []),
+      { label: "Annotate this moment", key: "C", run: () => startComment(), icon: "note" },
+      ...((e.edit.notes ?? []).some((n) => !n.done) && onAsk ? [{ label: "Ask Claude to fix the open annotations", run: () => askAllNotes() }] : []),
       { label: e.edit.captions?.on ? "Live captions off" : "Live captions (follow the cut)", run: () => e.liveCaptions() },
       { label: "Captions as text cards", run: () => e.captions(linesOfCut()) },
     ];
@@ -2829,7 +2834,8 @@ export function Studio({
       { label: "Split at the playhead", key: "S", run: () => e.splitAtHead() },
       { label: "Mark in at the playhead", key: "I", run: () => e.mark("in") },
       { label: "Mark out at the playhead", key: "O", run: () => e.mark("out") },
-      { label: e.view === "main" ? "Show the sound lanes" : "Compact timeline", key: "⇧L", run: () => ((e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), re()) },
+      { label: e.view === "main" ? "Show the sound lanes" : "Compact timeline", key: "⇧L", run: () => ((e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), re()), icon: "lanes" },
+      ...(e.hasMusic() ? [{ label: e.showBeat ? "Hide the beat" : "Show the beat", key: "⇧B", run: () => (e.setBeat(!e.showBeat), re()), icon: "metronome" }] : []),
       { label: "Select tool", key: "V", run: () => ((e.tool = "select"), re()) },
       { label: "Blade tool", key: "B", run: () => ((e.tool = "blade"), re()) },
       { label: "Range tool", key: "R", run: () => ((e.tool = "range"), re()) },
@@ -2843,7 +2849,7 @@ export function Studio({
       { label: "Show the board", run: () => goBoard() },
       { label: "Undo", key: "⌘Z", run: () => e.undo() },
       { label: "Redo", key: "⇧⌘Z", run: () => e.undo(true) },
-      { label: "All keys", key: "?", run: () => setKeys(true) },
+      { label: "Show every key", key: "?", run: () => setKeys(true), icon: "keys" },
     );
     return out.filter((c) => !appOnly(c.label));
   };
@@ -2870,7 +2876,7 @@ export function Studio({
               }}
               onContextMenu={(ev) => {
                 ev.preventDefault();
-                setMenu({ x: ev.clientX, y: ev.clientY, items: [[away ? "Back to the Studio" : "Show the board", "", () => (away ? back() : goBoard())], ["Close the Studio", "Esc", onClose]] });
+                setMenu({ x: ev.clientX, y: ev.clientY, items: [[away ? "Back to the Studio" : "Show the board", "", () => (away ? back() : goBoard()), true, "board"], ["Close the Studio", "Esc", onClose, true, "close"]] });
               }}
               title="The board. Drag a piece here and hold: the Studio steps aside so you can drop it on the board"
             >
@@ -2893,11 +2899,11 @@ export function Studio({
                     x: ev.clientX,
                     y: ev.clientY,
                     items: [
-                      ["New cut of this film", "", () => newCut(t, false)],
-                      ["Duplicate this cut", "", () => newCut(t, true)],
-                      ...(t.id.includes("~") ? ([["Rename this cut", "", () => setRenaming(t.id)]] as MenuItem[]) : []),
-                      ["Close", "", () => closeTab(t.id)],
-                      ...(tabs.length > 1 ? ([["Close the others", "", () => (setTabs((ts) => ts.filter((x) => x.id === t.id)), setCur(t.id))]] as MenuItem[]) : []),
+                      ["New cut of this film", "", () => newCut(t, false), true, "plus"],
+                      ["Duplicate this cut", "", () => newCut(t, true), true, "copy"],
+                      ...(t.id.includes("~") ? ([["Rename this cut", "", () => setRenaming(t.id), true, "rename"]] as MenuItem[]) : []),
+                      ["Close", "", () => closeTab(t.id), true, "close"],
+                      ...(tabs.length > 1 ? ([["Close the others", "", () => (setTabs((ts) => ts.filter((x) => x.id === t.id)), setCur(t.id)), true, "close"]] as MenuItem[]) : []),
                     ],
                   });
                 }}
@@ -3030,6 +3036,30 @@ export function Studio({
         </div>
       ) : null}
       {menu ? <Menu menu={menu} close={() => setMenu(null)} /> : null}
+      {laneName ? (
+        <input
+          className="st-rename st-lane-rename"
+          style={{ left: laneName.x, top: laneName.y }}
+          autoFocus
+          defaultValue={laneName.name}
+          aria-label="Lane name"
+          onFocus={(ev) => ev.currentTarget.select()}
+          onBlur={(ev) => {
+            const v = ev.currentTarget.value.trim();
+            const en = eng.current;
+            if (en && v && v !== laneName.name) {
+              en.label = `Renamed a lane to ${v}`;
+              en.setTrack(laneName.id, { name: v });
+            }
+            setLaneName(null);
+          }}
+          onKeyDown={(ev) => {
+            ev.stopPropagation();
+            if (ev.key === "Enter") ev.currentTarget.blur();
+            if (ev.key === "Escape") (ev.currentTarget.value = laneName.name), ev.currentTarget.blur();
+          }}
+        />
+      ) : null}
       <div
         className={`studio ${mode}${lib ? "" : " no-lib"}${insp ? "" : " no-insp"}`}
         aria-hidden={away}
@@ -3058,23 +3088,18 @@ export function Studio({
               <I n="close" />
             </button>
           )}
-          <span className="st-title">Studio</span>
           {tabsNav}
           <span className="st-sp" />
-          <span className="mono st-status">{busy ? `${busy}…` : saved}</span>
+          {busy || saved ? <span className="mono st-status">{busy ? `${busy}…` : saved}</span> : null}
           {web?.notice ? <span className="stx-web-notice">{web.notice}</span> : null}
-          <button className="st-ib st-shortcuts" onClick={() => setKeys(true)} title="Keyboard shortcuts  ?" aria-label="Keyboard shortcuts">
-            <I n="keys" />
+          {/* the board has its own theme switch; the Studio on its own (web) keeps one here */}
+          {web ? themeToggle : null}
+          <button className={`st-ib tog${lib ? " on" : ""}`} onClick={() => setLib((v) => !v)} title="Media  [" aria-label="Media" aria-pressed={lib}>
+            <I n="left" />
           </button>
-          {themeToggle}
-          <span className="stx-panels" role="group" aria-label="Panels">
-            <button className={lib ? "on" : ""} onClick={() => setLib((v) => !v)} title="The clips you can add  [" aria-pressed={lib}>
-              Media
-            </button>
-            <button className={insp ? "on" : ""} onClick={() => setInsp((v) => !v)} title="Settings of what you selected  ]" aria-pressed={insp}>
-              Details
-            </button>
-          </span>
+          <button className={`st-ib tog${insp ? " on" : ""}`} onClick={() => setInsp((v) => !v)} title="Details  ]" aria-label="Details" aria-pressed={insp}>
+            <I n="right" />
+          </button>
           {web ? null : <button className="st-ib st-modebtn" onClick={() => onMode(mode === "full" ? "pop" : "full")} title={mode === "full" ? "As a window over the board" : "Full size"} aria-label="Switch window size">
             <I n={mode === "full" ? "pop" : "full"} />
           </button>}
@@ -3106,7 +3131,14 @@ export function Studio({
                   ["more", "More"],
                 ] as const
               ).map(([k, n]) => (
-                <button key={k} role="tab" aria-selected={pane === k} className={pane === k ? "on" : ""} onClick={() => setPane(k)}>
+                <button
+                  key={k}
+                  role="tab"
+                  aria-selected={pane === k}
+                  className={pane === k ? "on" : ""}
+                  onClick={() => setPane(k)}
+                  title={k === "clips" ? "Drag a clip into the timeline, or double-click to add it at the playhead" : k === "sound" ? "Each film's sound, split into voice, music and the rest. Hover a row and click the ear to listen, drag to use" : "Words, camera moves, stills and other cuts"}
+                >
                   {n}
                 </button>
               ))}
@@ -3121,7 +3153,14 @@ export function Studio({
                     ["cuts", "Cuts"],
                   ] as const
                 ).map(([k, n]) => (
-                  <button key={k} role="tab" aria-selected={more === k} className={more === k ? "on" : ""} onClick={() => setMore(k)}>
+                  <button
+                    key={k}
+                    role="tab"
+                    aria-selected={more === k}
+                    className={more === k ? "on" : ""}
+                    onClick={() => setMore(k)}
+                    title={k === "words" ? "What is said in each film. Drag a line in, or make captions for the whole cut" : k === "moves" ? "Drop a camera move onto a clip, or select clips and click one" : k === "frames" ? "Single frames from each shot, to hold as a still" : "Other versions of a film's cut. Click one to open it as a tab"}
+                  >
                     {n}
                   </button>
                 ))}
@@ -3129,19 +3168,6 @@ export function Studio({
             ) : null}
           </div>
           <div className="st-lib-list">
-            <p className="stx-media-tip">
-              {pane === "clips"
-                ? "Drag a clip into the timeline, or double-click to add it at the playhead."
-                : pane === "sound"
-                  ? "Each film's sound, split into voice, music and the rest. Click the ear to listen, drag to use."
-                  : more === "words"
-                    ? "What is said in each film. Drag a line in, or make captions for the whole cut."
-                    : more === "moves"
-                      ? "Drop a camera move onto a clip, or select clips and click one."
-                      : more === "frames"
-                        ? "Single frames from each shot, to hold as a still."
-                        : "Other versions of a film's cut. Click one to open it as a tab."}
-            </p>
             {pane === "more" && more === "words" ? (
               <button className="st-pill small stx-media-cta" onClick={() => e?.liveCaptions()}>
                 {e?.edit.captions?.on ? "Live captions off" : "Live captions for this cut"}
@@ -3288,8 +3314,8 @@ export function Studio({
             {vz.s > 1.01 ? <span className="st-zl mono">{vz.s.toFixed(1)}×</span> : null}
           </div>
           <div className="st-transport">
-            <button className={`st-pill ghost small stx-commentbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title="Comment on this moment  C" aria-pressed={noting}>
-              <I n="note" /> {noting ? "Cancel" : "Comment"}
+            <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate this moment  C"} aria-label={noting ? "Cancel the annotation" : "Annotate this moment"} aria-pressed={noting}>
+              <I n="note" />
             </button>
             {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
             <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
@@ -3330,18 +3356,15 @@ export function Studio({
                 </button>
               ))}
             </span>
-            <span className="st-seg st-viewsw" role="group" aria-label="Timeline view">
-              {(
-                [
-                  ["main", "Compact", "The pictures big, their sound folded into thin bands  ⇧L"],
-                  ["lanes", "Sound lanes", "Every sound lane at full height, with mute and solo  ⇧L"],
-                ] as const
-              ).map(([v, label, title]) => (
-                <button key={v} className={e?.view === v ? "on" : ""} onClick={() => e && ((e.view = v), e.clampView(), e.dirty(), setRev((r) => r + 1))} title={title}>
-                  {label}
-                </button>
-              ))}
-            </span>
+            <button
+              className={`st-ib tog${e?.view === "lanes" ? " on" : ""}`}
+              onClick={() => e && ((e.view = e.view === "lanes" ? "main" : "lanes"), e.clampView(), e.dirty(), setRev((r) => r + 1))}
+              title="Sound lanes  ⇧L"
+              aria-label="Sound lanes"
+              aria-pressed={e?.view === "lanes"}
+            >
+              <I n="lanes" />
+            </button>
             <span className="st-sep" />
             <button className={`st-ib tog${e?.snap ? " on" : ""}`} onClick={() => e && ((e.snap = !e.snap), setRev((r) => r + 1))} title="Snap to cuts, hits and edges  N" aria-label="Snapping">
               <I n="magnet" />
@@ -3357,26 +3380,21 @@ export function Studio({
             <button className="st-ib" onClick={() => e?.splitAtHead()} title="Split at the playhead  S" aria-label="Split at the playhead">
               <I n="split" />
             </button>
-            <span className="st-sep" />
-            <button className="st-ib" onClick={() => e?.undo()} disabled={!e?.undoS.length} title="Undo  ⌘Z" aria-label="Undo">
-              <I n="undo" />
-            </button>
-            <button className="st-ib" onClick={() => e?.undo(true)} disabled={!e?.redoS.length} title="Redo  ⇧⌘Z" aria-label="Redo">
-              <I n="redo" />
-            </button>
+            {e?.undoS.length || e?.redoS.length ? <span className="st-sep" /> : null}
+            {e?.undoS.length ? (
+              <button className="st-ib" onClick={() => e?.undo()} title="Undo  ⌘Z" aria-label="Undo">
+                <I n="undo" />
+              </button>
+            ) : null}
+            {e?.redoS.length ? (
+              <button className="st-ib" onClick={() => e?.undo(true)} title="Redo  ⇧⌘Z" aria-label="Redo">
+                <I n="redo" />
+              </button>
+            ) : null}
             <span className="st-sp" />
-            <span className="st-hint-inline">{!e?.edit.clips.length ? "Empty. Drag clips in from Media" : e?.edit.touched ? "" : "The film as it was shot. Drag clips in to change it"}</span>
-            <button className="st-ib" onClick={() => e && e.change(() => e.addTrack("audio"))} title="Add a sound track" aria-label="Add a sound track">
-              <I n="plus" />
-            </button>
-            <button className="st-ib" onClick={() => e?.zoomAt(1 / 1.5)} title="Zoom out  −" aria-label="Zoom out">
-              <I n="zout" />
-            </button>
-            <button className="st-ib" onClick={() => e?.fit()} title="Fit  ⇧Z" aria-label="Fit">
+            {e && !e.edit.clips.length ? <span className="st-hint-inline">Empty. Drag clips in from Media</span> : null}
+            <button className="st-ib" onClick={() => e?.fit()} title="Fit  ⇧Z  (pinch or ⌘-scroll to zoom)" aria-label="Fit">
               <I n="fit" />
-            </button>
-            <button className="st-ib" onClick={() => e?.zoomAt(1.5)} title="Zoom in  +" aria-label="Zoom in">
-              <I n="zin" />
             </button>
           </div>
           <div className="st-cv" onContextMenu={timelineMenu} onDragOver={onTlDragOver} onDragLeave={() => e?.clearGhost()} onDrop={onTlDrop}>

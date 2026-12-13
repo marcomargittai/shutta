@@ -239,8 +239,7 @@ export function Sidebar({
           openMenu(e, [
             ["Rename", () => setRename(key)],
             [p.locked ? "Unlock" : "Lock", () => setLock(p, !p.locked)],
-            "-",
-            [counts.get(p.id) ? "Delete page\u2026" : "Delete page", pages.length < 2 ? null : () => onDeletePage(p.id)],
+            ...(pages.length < 2 ? [] : (["-", [counts.get(p.id) ? "Delete page\u2026" : "Delete page", () => onDeletePage(p.id)]] as MenuItem[])),
           ])
         }
         {...dragProps({ kind: "page", id: p.id })}
@@ -252,7 +251,7 @@ export function Sidebar({
         {name(key, p.name, (v) => onPages(pages.map((q) => (q.id === p.id ? { ...q, name: v } : q))))}
         <button
           className={`sb-lock${p.locked ? " locked" : ""}`}
-          title={p.locked ? "Locked: look, like and comment only. Click to unlock." : "Lock this page"}
+          title={p.locked ? "Locked: look, star and annotate only. Click to unlock." : "Lock this page"}
           onClick={(e) => {
             e.stopPropagation();
             setLock(p, !p.locked);
@@ -292,7 +291,7 @@ export function Sidebar({
             openMenu(e, [
               ["Rename", locked ? null : () => setRename(key)],
               ["New section inside", locked ? null : () => setRename(`s:${onNewSection(s.id)}`)],
-              ["Delete section (keeps what is in it)", locked ? null : () => onDeleteSection(s.id)],
+              ["Ungroup section", locked ? null : () => onDeleteSection(s.id)],
             ])
           }
           {...dragProps({ kind: "section", id: s.id }, !locked)}
@@ -351,7 +350,9 @@ export function Sidebar({
                     : ([...Object.entries(STRUCTURES).map(([key, s]): MenuItem => [`New ${s.name.toLowerCase()} project`, () => onNewProject(key as Structure)]), ["Join a shared project…", () => onJoinProject?.()], "-"] as MenuItem[])),
                   ["Edit beats", onEditBeats],
                   ["Rename project", () => setRename("board")],
-                  ...(guest ? [] : ([[`Recently deleted${trash.length ? ` (${trash.length})` : ""}`, trash.length ? () => setTrashOpen(true) : null]] as MenuItem[])),
+                  ...(guest || !trash.length ? [] : ([[`Recently deleted (${trash.length})`, () => setTrashOpen(true)]] as MenuItem[])),
+                  // The Connectors pop lives at the foot of the panel; its own button is hidden, this opens it.
+                  ...(guest ? [] : ([["Connectors\u2026", () => document.querySelector<HTMLButtonElement>(".sidebar .connectors .conn-btn")?.click()]] as MenuItem[])),
                   ...(guest ? [] : ([["Delete project…", onDeleteProject]] as MenuItem[])),
                 ],
                 true,
@@ -413,7 +414,7 @@ export function Sidebar({
           }}
         >
           {(kids.get("") ?? []).map((s) => sectionRow(s, 0))}
-          {!sections.length ? <div className="sb-empty">{locked ? "No sections." : "No sections yet. Press F on the canvas, or +."}</div> : null}
+          {!sections.length ? <div className="sb-empty">No sections</div> : null}
           <div className={`sb-tail${over?.key === "s:" ? " drop-after" : ""}`} />
         </div>
       </div>
