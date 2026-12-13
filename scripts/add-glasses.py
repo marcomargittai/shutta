@@ -5,7 +5,7 @@ markers) and a Studio edit with the picture and every sound clip of that version
 the sound editor's arrangement JSON) on its own lane, at the gains, starts and trims set there, with the cut's glue set
 to how that version was mastered (so Shutta plays and exports what the final mix sounds like).
 
-Usage, with Shutta closed (or on test data):
+Usage, with Shutta closed (or on test data), or with Shutta open: add --api at the end:
   "$HOME/Library/Application Support/Film Board/audio-env/bin/python" -I add-glasses.py <data folder> <board> <version>
 Versions: see VERSIONS. Run again, it replaces its own section and edit in place. (v26 was added by add-glasses-v26.py.)"""
 import json, os, shutil, subprocess, sys, time, uuid
@@ -20,8 +20,24 @@ VERSIONS = {
     "v28": {"film": "preview_v28_unvrs_reviewed.mp4", "picture": "picture-v26.mp4", "final": "sound_v28_unvrs_reviewed.wav",
             "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
             "about": "The Tunnelvision glasses film, v28, in the UNVRS / SLAPS direction: no beat. Ambience, the scanner and lens mechanics, and the label text typing on, then the logo rams in.\n9.8 s, 9:16."},
+    # v31: the Hookline Drive song (logo ending) in layers, a scramble sound on every text, quieter details, an echo after the logo.
+    "v31": {"film": "preview_v31_quieter_details.mp4", "picture": "picture-v29.mp4", "final": "sound_v31_quieter_details.wav",
+            "glue": {"gain": 2.9, "ceiling": 0.85, "knee": 0.5},
+            "about": "The Tunnelvision glasses film, v31. The Hookline Drive song in layers under the sound: a downbeat on the ram-in, it drops out on the charge and its own final hit lands on the logo. The labels scramble in, each with its own scramble sound. After the logo lands big, everything stops and only a faint echo rings on.\n9.8 s, 9:16."},
 }
 CFG = VERSIONS[V]
+# --api: Shutta is open. Read and save the board and the edit through its local API (the board save carries the version
+# it was read at, so a change made in the open window meanwhile is never overwritten). Media still goes straight to DATA.
+API = "--api" in sys.argv
+import urllib.request
+def api_get(rel):
+    with urllib.request.urlopen(f"http://127.0.0.1:3126/api/file?path={rel}") as r:
+        return json.load(r), r.headers.get("X-Board-Version")
+def api_put(rel, value, version=None):
+    h = {"content-type": "application/json", "x-film-board": "1", **({"x-board-version": version} if version else {})}
+    req = urllib.request.Request(f"http://127.0.0.1:3126/api/file?path={rel}", data=json.dumps(value).encode(), headers=h, method="PUT")
+    with urllib.request.urlopen(req) as r:
+        return json.load(r)
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GV = "/Users/marcomargittai/Tunnelvision/glasses-3d/video-ref"
 SE = f"{GV}/sound-editor"
@@ -33,7 +49,7 @@ cid = lambda: uuid.uuid4().hex[:10]
 ab = lambda rel: os.path.join(DATA, rel)
 
 bp = os.path.join(DATA, "boards", f"{BOARD}.json")
-board = json.load(open(bp))
+board, BV = api_get(f"boards/{BOARD}.json") if API else (json.load(open(bp)), None)
 
 
 def put(src, rel):
@@ -130,14 +146,17 @@ tracks = [t for t in tracks if t["kind"] == "video" or t["id"] in used]
 
 e = {"version": 1, "film": film, "length": round(END, 4), "glue": CFG["glue"], "tracks": tracks, "clips": clips, "main": "pic", "touched": True,
      "history": [{"at": int(time.time() * 1000), "by": "you", "label": f"The glasses film, {V}"}]}
-ep = os.path.join(DATA, "studio", BOARD, f"{whole}.json")
-os.makedirs(os.path.dirname(ep), exist_ok=True)
-with open(ep + ".tmp", "w") as f:
-    json.dump(e, f, indent=2)
-os.replace(ep + ".tmp", ep)
-
 board["nodes"] += nodes
-with open(bp + ".tmp", "w") as f:
-    json.dump(board, f, indent=2)
-os.replace(bp + ".tmp", bp)
+ep = os.path.join(DATA, "studio", BOARD, f"{whole}.json")
+if API:
+    api_put(f"studio/{BOARD}/{whole}.json", e)
+    api_put(f"boards/{BOARD}.json", board, BV)        # 409 if the board changed since it was read: run again
+else:
+    os.makedirs(os.path.dirname(ep), exist_ok=True)
+    with open(ep + ".tmp", "w") as f:
+        json.dump(e, f, indent=2)
+    os.replace(ep + ".tmp", ep)
+    with open(bp + ".tmp", "w") as f:
+        json.dump(board, f, indent=2)
+    os.replace(bp + ".tmp", bp)
 print(f"added {len(nodes)} nodes at x {X}; edit {whole}: {len(clips) - len(pic)} sound clips on {len(tracks) - 1} lanes")
