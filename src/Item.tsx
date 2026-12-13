@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { Icon } from "./icons";
+import { hold, poke, register } from "./load";
 import { modelOf } from "./make";
 import { useMentionPicker } from "./Mentions";
 import { Player, clock, playerFor, setSolo, usePlayhead, useScrubKeys, useSolo, useStepped, useUnderPlayhead } from "./Player";
@@ -609,32 +610,18 @@ const WIDTHS = [160, 320, 480, 640, 960, 1280];
 const widthFor = (px: number) => WIDTHS.find((w) => w >= px) ?? 0;
 
 /**
- * Pictures on the board ask for a sharper copy only once you stop zooming, and only the ones on screen. One listener
- * for all of them: each registers a check that compares its size on screen with what it has.
- */
-const sharpen = new Set<() => void>();
-let sharpenT = 0;
-const sharpenSoon = () => {
-  clearTimeout(sharpenT);
-  sharpenT = window.setTimeout(() => sharpen.forEach((f) => f()), 280);
-};
-if (typeof window !== "undefined") {
-  window.addEventListener("wheel", sharpenSoon, { passive: true });
-  window.addEventListener("pointerup", sharpenSoon);
-  window.addEventListener("keyup", sharpenSoon);
-  window.addEventListener("resize", sharpenSoon);
-}
-
-/**
  * A file that answers 504 (still coming back from iCloud) or does not answer is asked for again, a little later each
- * time; one that is not there (404) is missing. Returns the attempt number to add to the address.
+ * time; one that is not there (404) is missing. Returns the attempt number to add to the address, and whether a retry
+ * is being waited for.
  */
 function useRetry() {
   const [tries, setTries] = useState(0);
   const [missing, setMissing] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const failed = (url: string) => {
+    setWaiting(true);
     void fetch(url, { method: "HEAD" })
       .then((r) => r.status)
       .catch(() => 0)
@@ -642,123 +629,245 @@ function useRetry() {
         if (status === 404 || status === 403 || tries >= 12) return setMissing(true);
         // the file is there now (the first try ran into a slow answer): load it again at once
         const wait = status >= 200 && status < 300 ? 0 : Math.min(30000, 2000 * 1.6 ** tries);
-        timer.current = window.setTimeout(() => setTries((n) => n + 1), wait);
+        timer.current = window.setTimeout(() => {
+          setWaiting(false);
+          setTries((n) => n + 1);
+        }, wait);
       });
   };
-  return { tries, missing, failed };
+  const reset = () => {
+    clearTimeout(timer.current);
+    setTries(0);
+    setMissing(false);
+    setWaiting(false);
+  };
+  return { tries, missing, waiting, failed, reset };
 }
 const again = (url: string, tries: number) => (tries ? `${url}${url.includes("?") ? "&" : "?"}r=${tries}` : url);
 
 /**
+ * A picture (or a film's frame at `t`) loaded in steps through the board's one queue (src/load.ts), which goes by
+ * where you look: a small copy first, the moment it is on screen, then a sharp one for the size it is shown at, once
+ * you stop zooming. Off-screen cards wait; the cards in the middle of the screen go first.
+ */
+function useStaged(el: React.RefObject<Element | null>, path: string, t?: number) {
+  const [shown, setShown] = useState<{ url: string; w: number } | null>(null);
+  const retry = useRetry();
+  const asked = useRef<{ url: string; w: number } | null>(null);
+  const state = useRef({ shown, retry });
+  state.current = { shown, retry };
+  useEffect(() => {
+    setShown(null);
+    retry.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, t]);
+  useEffect(() => {
+    if (!path) return;
+    return register({
+      el: () => el.current,
+      want(px) {
+        const { shown, retry } = state.current;
+        if (retry.missing || retry.waiting) return null;
+        // a film's frame is never the whole film: 1280 at the most
+        const target = widthFor(px) || (t !== undefined ? WIDTHS.at(-1)! : 0);
+        const url = (w: number) => again(w ? small(path, w, t) : src(path), retry.tries);
+        if (!shown) {
+          const low = target && target <= 320 ? target : 160;
+          asked.current = { url: url(low), w: low };
+          return { url: asked.current.url, sharp: false };
+        }
+        if (shown.w && px > shown.w * 1.15 && target !== shown.w) {
+          asked.current = { url: url(target), w: target };
+          return { url: asked.current.url, sharp: true };
+        }
+        return null;
+      },
+      got(url, ok) {
+        const a = asked.current;
+        if (!a || a.url !== url) return;
+        if (ok) setShown(a);
+        else state.current.retry.failed(url);
+      },
+    });
+  }, [el, path, t]);
+  // a retry (or a change of state) means the card wants something again
+  useEffect(() => poke(), [retry.tries, retry.waiting]);
+  return { url: shown?.url, missing: retry.missing };
+}
+
+/**
  * A picture on the board: a well with a soft shimmer at its own size, then a small copy fading in, then a sharper one
- * once it is shown larger than that (zoomed in). Off-screen pictures are not loaded. A file still coming back from
+ * once it is shown larger than that (zoomed in), all in the order of the board's queue. A file still coming back from
  * iCloud keeps the shimmer and is asked for again; a missing file says so.
  */
 function Picture({ path, contain }: { path: string; contain: boolean }) {
   const ref = useRef<HTMLImageElement>(null);
+  const { url, missing } = useStaged(ref, path);
   const [ready, setReady] = useState(false);
-  // the width asked for: 0 is the original file; starts at a card's usual size and only ever grows
-  const [want, setWant] = useState(480);
-  const { tries, missing, failed } = useRetry();
-  const url = again(want ? small(path, want) : src(path), tries);
-  useEffect(() => {
-    setReady(false);
-    setWant(480);
-  }, [path]);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let seen = false;
-    const check = () => {
-      if (!seen || !want) return;
-      const px = el.getBoundingClientRect().width * (window.devicePixelRatio || 1);
-      if (px > want * 1.15) {
-        const w = widthFor(px);
-        // preload the sharper copy, then swap: the picture never goes blank while zooming in
-        const next = w ? small(path, w) : src(path);
-        const img = new Image();
-        img.onload = () => setWant(w);
-        img.src = next;
-      }
-    };
-    const io = new IntersectionObserver(([e]) => {
-      seen = e.isIntersecting;
-      if (seen) check();
-    });
-    io.observe(el);
-    sharpen.add(check);
-    return () => {
-      io.disconnect();
-      sharpen.delete(check);
-    };
-  }, [path, want]);
+  useEffect(() => setReady(false), [path]);
   if (missing) return <div className="missing">Missing file</div>;
   return (
     <>
       {ready ? null : <span className="media-wait" aria-hidden />}
-      <img
-        ref={ref}
-        src={url}
-        alt=""
-        draggable={false}
-        loading="lazy"
-        decoding="async"
-        className={`${contain ? "contain " : ""}fade${ready ? " in" : ""}`}
-        onLoad={() => setReady(true)}
-        onError={() => failed(url)}
-      />
+      <img ref={ref} src={url} alt="" draggable={false} decoding="async" className={`${contain ? "contain " : ""}fade${ready ? " in" : ""}`} onLoad={() => setReady(true)} />
     </>
   );
 }
 
+/** What the server says about playing a film: a light copy to start with (`low`), when that helps. */
+const plans = new Map<string, Promise<{ low: string | null }>>();
+const planFor = (path: string) => {
+  if (!plans.has(path))
+    plans.set(
+      path,
+      fetch(`${src(path)}?plan=1`)
+        .then((r) => (r.ok ? r.json() : { low: null }))
+        .catch(() => ({ low: null })),
+    );
+  return plans.get(path)!;
+};
+
 /**
- * A film card: its frame first (a small picture, at once), the film itself only when you want it: the pointer on it,
+ * A film card: its frame first (through the board's queue), the film itself only when you want it: the pointer on it,
  * or the card selected. Then it plays, muted and looping, and fades in over the frame once it has a picture.
+ *
+ * The film you want comes before everything else: while it starts, the board's pictures load one at a time. When the
+ * film is large or far away (a guest through the tunnel), a light copy plays first and the full film loads under it;
+ * once the full film can play through, it takes over at the same moment, so the light one only shows for a moment.
+ * A film you leave stops loading and lets go of its memory after a while.
  */
 function Video({ path, active }: { path: string; active: boolean }) {
-  const ref = useRef<HTMLVideoElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const lowRef = useRef<HTMLVideoElement>(null);
+  const fullRef = useRef<HTMLVideoElement>(null);
+  const swapping = useRef(false);
   const [hover, setHover] = useState(false);
   const [woke, setWoke] = useState(false);
-  const [live, setLive] = useState(false);
+  const [plan, setPlan] = useState<{ low: string | null } | null>(null);
+  const [lowLive, setLowLive] = useState(false);
+  const [live, setLive] = useState(false); // the full film has a picture
+  const [through, setThrough] = useState(false); // the full film can play to the end
   const [poster, setPoster] = useState(false);
-  const pic = useRetry();
+  const pic = useStaged(box, path, 0.1);
   const film = useRetry();
   const want = hover || active;
+  const low = plan?.low && !through ? plan.low : null;
+  const cur = () => (low && !live ? lowRef.current : fullRef.current);
   useEffect(() => {
-    if (want) setWoke(true);
+    setWoke(false);
+    setPlan(null);
+    setLowLive(false);
+    setLive(false);
+    setThrough(false);
+    setPoster(false);
+    swapping.current = false;
+  }, [path]);
+  useEffect(() => {
+    if (want) {
+      setWoke(true);
+      return;
+    }
+    // left alone for a while: let go of the film (the frame stays)
+    const t = window.setTimeout(() => {
+      setWoke(false);
+      setLowLive(false);
+      setLive(false);
+      setThrough(false);
+    }, 20000);
+    return () => clearTimeout(t);
   }, [want]);
   useEffect(() => {
-    const v = ref.current;
-    if (!v || !woke) return;
-    if (want) void v.play().catch(() => {});
-    else v.pause();
-  }, [want, woke]);
-  const frame = again(small(path, 480, 0.1), pic.tries);
+    if (!woke || plan) return;
+    let on = true;
+    void planFor(path).then((p) => on && setPlan(p));
+    return () => {
+      on = false;
+    };
+  }, [woke, plan, path]);
+  // the film you are looking at goes first: the board's pictures step aside until it plays through
+  const starting = want && woke && !through && !film.missing;
+  useEffect(() => {
+    if (!starting) return;
+    const release = hold();
+    // a film that never gets going does not keep the board waiting
+    const t = window.setTimeout(release, 8000);
+    return () => {
+      clearTimeout(t);
+      release();
+    };
+  }, [starting]);
+  useEffect(() => {
+    for (const v of [lowRef.current, fullRef.current]) {
+      if (!v) continue;
+      if (want && v === cur()) void v.play().catch(() => {});
+      else v.pause();
+    }
+  });
   const file = again(src(path), film.tries);
+  // the full film waits until the light copy shows, so the light copy gets the line first
+  const loadFull = woke && plan && (!plan.low || lowLive || through);
+  const swap = (v: HTMLVideoElement) => {
+    if (through || swapping.current) return;
+    const l = lowRef.current;
+    const done = () => {
+      swapping.current = false;
+      setThrough(true);
+      setLive(true);
+      if (want) void v.play().catch(() => {});
+    };
+    if (!l || !low) return done();
+    // take over at the light copy's moment, once the full film has found it
+    swapping.current = true;
+    v.addEventListener("seeked", done, { once: true });
+    v.currentTime = l.currentTime;
+  };
   return (
-    <div className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
-      <RangeMark film={path} name={path.split("/").pop()!.replace(/\.[^.]+$/, "")} time={() => ref.current?.currentTime ?? 0} length={() => ref.current?.duration ?? 0}>
-        {poster || live || pic.missing ? null : <span className="media-wait" aria-hidden />}
-        {pic.missing ? null : <img className={`media-poster fade${poster ? " in" : ""}`} src={frame} alt="" draggable={false} loading="lazy" decoding="async" onLoad={() => setPoster(true)} onError={() => pic.failed(frame)} />}
+    <div ref={box} className="media" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
+      <RangeMark film={path} name={path.split("/").pop()!.replace(/\.[^.]+$/, "")} time={() => cur()?.currentTime ?? 0} length={() => cur()?.duration ?? 0}>
+        {poster || live || lowLive || pic.missing ? null : <span className="media-wait" aria-hidden />}
+        {pic.missing ? null : <img className={`media-poster fade${poster ? " in" : ""}`} src={pic.url} alt="" draggable={false} decoding="async" onLoad={() => setPoster(true)} />}
         {film.missing ? (
           <div className="missing">Missing file</div>
-        ) : woke ? (
-          <video
-            ref={ref}
-            className={`fade${live ? " in" : ""}`}
-            src={file}
-            muted
-            loop
-            playsInline
-            preload="auto"
-            onLoadedData={(ev) => {
-              setLive(true);
-              if (want) void ev.currentTarget.play().catch(() => {});
-            }}
-            onError={() => film.failed(file)}
-          />
-        ) : null}
-        {want && woke && !live && !film.missing ? <span className="media-loading" aria-hidden /> : null}
+        ) : (
+          <>
+            {woke && low ? (
+              <video
+                ref={lowRef}
+                className={`fade${lowLive && !live ? " in" : ""}`}
+                src={low}
+                muted
+                loop
+                playsInline
+                preload="auto"
+                onLoadedData={(ev) => {
+                  setLowLive(true);
+                  if (want) void ev.currentTarget.play().catch(() => {});
+                }}
+                onError={() => setPlan({ low: null })}
+              />
+            ) : null}
+            {loadFull ? (
+              <video
+                ref={fullRef}
+                className={`fade${live && (!low || through) ? " in" : ""}`}
+                src={file}
+                muted
+                loop
+                playsInline
+                preload="auto"
+                onLoadedData={(ev) => {
+                  if (!low) {
+                    setLive(true);
+                    if (want) void ev.currentTarget.play().catch(() => {});
+                  }
+                }}
+                onCanPlayThrough={(ev) => swap(ev.currentTarget)}
+                onError={() => film.failed(file)}
+              />
+            ) : null}
+          </>
+        )}
+        {want && woke && !live && !lowLive && !film.missing ? <span className="media-loading" aria-hidden /> : null}
       </RangeMark>
     </div>
   );

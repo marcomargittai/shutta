@@ -54,9 +54,18 @@ function run(args, away) {
   });
 }
 
+const keyed = (full, s, w, at, ext) => {
+  const key = createHash("sha1").update(`${full}|${s.size}|${Math.floor(s.mtimeMs)}|${w}|${at}`).digest("hex");
+  return path.join(dir, key.slice(0, 2), `${key}.${ext}`);
+};
+const LOW = SIZES[0];
+
 /**
  * The small version of `full` (absolute), made if needed. Returns its path, or null when the original should be sent
  * as it is (not a picture or film, or an error making it: the board then shows the full file, as before).
+ *
+ * The board asks for the smallest copy first (it is on screen at once) and a sharper one next: whichever is made
+ * first, the same ffmpeg run makes the smallest one too, so the original is read once.
  */
 export async function thumb(full, wanted, t) {
   if (!thumbable(full)) return null;
@@ -66,24 +75,33 @@ export async function thumb(full, wanted, t) {
   const w = SIZES.find((x) => x >= wanted) ?? SIZES.at(-1);
   const film = FILM.test(full);
   const at = film ? Math.max(0, Number.isFinite(t) ? Math.round(t * 10) / 10 : 0.1) : 0;
-  const key = createHash("sha1").update(`${full}|${s.size}|${Math.floor(s.mtimeMs)}|${w}|${at}`).digest("hex");
   // a PNG may see through (logos): it stays a PNG
   const ext = /\.png$/i.test(full) ? "png" : "jpg";
-  const out = path.join(dir, key.slice(0, 2), `${key}.${ext}`);
+  const out = keyed(full, s, w, at, ext);
   if (await stat(out).catch(() => null)) return out;
   if (Date.now() - (failed.get(out) ?? 0) < 300000) return null;
   if (!making.has(out)) {
+    const low = w === LOW ? null : keyed(full, s, LOW, at, ext);
+    const withLow = low && !making.has(low) && !(await stat(low).catch(() => null));
     const job = (async () => {
       await mkdir(path.dirname(out), { recursive: true });
       const tmp = `${out}.${process.pid}.tmp.${ext}`;
+      const tmpLow = withLow ? `${low}.${process.pid}.tmp.${ext}` : null;
+      if (tmpLow) await mkdir(path.dirname(low), { recursive: true });
       // never larger than the original; even sizes for the encoder
-      const scale = `scale='min(${w},iw)':-2:flags=bicubic`;
+      const scale = (x) => `scale='min(${x},iw)':-2:flags=bicubic`;
+      const q = ext === "jpg" ? ["-q:v", "4"] : [];
+      const args = [...(film ? ["-ss", String(at)] : []), "-i", full];
+      if (tmpLow) args.push("-filter_complex", `[0:v]split=2[a][b];[a]${scale(w)}[o];[b]${scale(LOW)}[l]`, "-map", "[o]", "-frames:v", "1", ...q, "-y", tmp, "-map", "[l]", "-frames:v", "1", ...q, "-y", tmpLow);
+      else args.push("-frames:v", "1", "-vf", scale(w), ...q, "-y", tmp);
       try {
-        await run([...(film ? ["-ss", String(at)] : []), "-i", full, "-frames:v", "1", "-vf", scale, ...(ext === "jpg" ? ["-q:v", "4"] : []), "-y", tmp], s.size > 0 && s.blocks === 0);
+        await run(args, s.size > 0 && s.blocks === 0);
         await rename(tmp, out);
+        if (tmpLow) await rename(tmpLow, low).catch(() => {});
         return out;
       } catch {
         await rm(tmp, { force: true });
+        if (tmpLow) await rm(tmpLow, { force: true });
         failed.set(out, Date.now());
         return null;
       }
@@ -91,4 +109,79 @@ export async function thumb(full, wanted, t) {
     making.set(out, job);
   }
   return making.get(out);
+}
+
+// Light copies of films, for playing at once while the full film loads under it (the board's film cards): 540p, no
+// sound (cards play muted), made once in the background and kept next to the small pictures.
+const BIG = 24 * 1024 * 1024;
+const lightLine = { running: 0, limit: 1, waiting: [] };
+const lights = new Map(); // cache file -> promise
+
+const lightPath = (full, s) => keyed(full, s, "light540", 0, "mp4");
+
+/** The light copy of a film if it is made already, else null. */
+export async function lightOf(full) {
+  if (!FILM.test(full)) return null;
+  const s = await stat(full).catch(() => null);
+  if (!s?.isFile()) return null;
+  const out = lightPath(full, s);
+  return (await stat(out).catch(() => null)) ? out : null;
+}
+
+/** Make the light copy (once). Resolves to its path, or null on failure. */
+function makeLight(full, s) {
+  const out = lightPath(full, s);
+  if (lights.has(out)) return lights.get(out);
+  if (Date.now() - (failed.get(out) ?? 0) < 600000) return Promise.resolve(null);
+  const job = (async () => {
+    await mkdir(path.dirname(out), { recursive: true });
+    const tmp = `${out}.${process.pid}.tmp.mp4`;
+    const go = () =>
+      new Promise((resolve, reject) => {
+        lightLine.running++;
+        const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+        // the Mac's own encoder: a 1 min film takes a few seconds
+        const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", full, "-an", "-vf", "scale=-2:'min(540,ih)'", "-c:v", "h264_videotoolbox", "-b:v", "1400k", "-movflags", "+faststart", "-y", tmp];
+        const child = spawn("ffmpeg", args, { env, stdio: "ignore" });
+        const stop = setTimeout(() => child.kill("SIGKILL"), 600000);
+        child.on("error", reject);
+        child.on("close", (code) => {
+          clearTimeout(stop);
+          lightLine.running--;
+          lightLine.waiting.shift()?.();
+          code === 0 ? resolve() : reject(new Error(`ffmpeg ${code}`));
+        });
+      });
+    try {
+      await new Promise((ok) => (lightLine.running < lightLine.limit ? ok() : lightLine.waiting.push(ok)));
+      await go();
+      await rename(tmp, out);
+      return out;
+    } catch {
+      await rm(tmp, { force: true });
+      failed.set(out, Date.now());
+      return null;
+    }
+  })().finally(() => lights.delete(out));
+  lights.set(out, job);
+  return job;
+}
+
+/**
+ * How a film card should start playing `full`: with its light copy (`light: true`) when one helps (a large film, or a
+ * guest far away through the tunnel) and it is made, else with the film itself. A light copy that is not made yet is
+ * started in the background for next time; a guest waits for it a little, since the full film is slow to reach them.
+ */
+export async function filmPlan(full, guest) {
+  if (!FILM.test(full)) return { light: false };
+  const s = await stat(full).catch(() => null);
+  if (!s?.isFile()) return { light: false };
+  if (!guest && s.size < BIG) return { light: false };
+  if (await stat(lightPath(full, s)).catch(() => null)) return { light: true };
+  // a file iCloud has taken off this Mac would be downloaded for it: the full film is no slower
+  if (s.size > 0 && s.blocks === 0) return { light: false };
+  const job = makeLight(full, s);
+  if (!guest) return { light: false };
+  const made = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 15000))]);
+  return { light: !!made };
 }

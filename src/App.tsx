@@ -23,6 +23,7 @@ import {
 } from "./geometry";
 import { Icon } from "./icons";
 import { Inspector } from "./Inspector";
+import { moved as viewMoved, pause as pauseLoading } from "./load";
 import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
 import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
@@ -434,6 +435,9 @@ function Canvas({
   const [studioAway, setStudioAway] = useState(false);
   /** Review: the open page's clips, one by one, keep or skip (src/review/). */
   const [review, setReview] = useState(false);
+  // The Studio full size or Review covers the board: it loads nothing meanwhile.
+  const covered = (!!studio && studioMode === "full" && !studioAway) || review;
+  useEffect(() => pauseLoading(covered), [covered]);
   // under a full-size Studio the board neither plays nor draws: all of the Mac goes to the timeline
   useEffect(() => {
     if (!studio || studioMode !== "full" || studioAway) return;
@@ -533,6 +537,8 @@ function Canvas({
   const locked = !!current.locked;
   // a film's sound is data for Claude and the shot facts, and a timeline in the Studio: the board shows pictures only
   const shown = useMemo(() => nodes.filter((n) => (n.page ?? pages[0].id) === pageId && !hiddenOnBoard(n, nodes)), [nodes, pages, pageId]);
+  // Pictures load in the order of where you look (src/load.ts): a moved view orders them again.
+  useEffect(() => viewMoved(), [view, pageId]);
   /** The film a node stands for in the Studio: a video, or a breakdown shot (its section's whole film). */
   const studioVideoOf = (n: Node | undefined): StudioVideo | null => {
     if (!n) return null;
@@ -3555,7 +3561,7 @@ function Canvas({
     <AssetsContext.Provider value={assets}>
     <div
       ref={area}
-      className={`canvas tool-${tool}${locked ? " locked" : ""}${(studio && studioMode === "full" && !studioAway) || review ? " covered" : ""}`}
+      className={`canvas tool-${tool}${locked ? " locked" : ""}${covered ? " covered" : ""}`}
       style={
         {
           ...dotGrid(view),

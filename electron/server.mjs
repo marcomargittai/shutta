@@ -52,7 +52,7 @@ import { createHash } from "node:crypto";
 import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
 import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
 import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
-import { thumb, thumbable } from "./thumbs.mjs";
+import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
 import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
 import { tmpdir } from "node:os";
 import { createReadStream, existsSync, watch } from "node:fs";
@@ -153,6 +153,28 @@ export async function sendFile(req, res, full) {
     else stream(full, res);
   }
   return true;
+}
+
+/**
+ * ?plan=1 on a film: how a board card should start playing it ({ low: address of a light copy, or null }), and
+ * ?v=low: that light copy (electron/thumbs.mjs). Returns false when neither was asked.
+ */
+async function sendFilmPlan(req, res, url, full) {
+  if (url.searchParams.has("plan")) {
+    const { light } = await filmPlan(full, !!req.guest);
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    res.end(JSON.stringify({ low: light ? `${url.pathname}?v=low` : null }));
+    return true;
+  }
+  if (url.searchParams.get("v") === "low") {
+    const light = await lightOf(full);
+    if (light && (await sendFile(req, res, light))) return true;
+    res.statusCode = 404;
+    res.end();
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -1232,6 +1254,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           return res.end();
         }
         const full = inside(data, pathname.slice("/files/".length));
+        if (full && (await sendFilmPlan(req, res, url, full))) return;
         if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
         res.statusCode = 404;
@@ -1240,6 +1263,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       // Board paths that start with "/" live in <data>/public/.
       if (pathname !== "/") {
         const full = inside(path.join(data, "public"), pathname);
+        if (full && (await sendFilmPlan(req, res, url, full))) return;
         if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
       }
