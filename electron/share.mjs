@@ -6,9 +6,9 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { toolPath } from "./tools.mjs";
 
 export function createShare({ dir, port }) {
   const file = path.join(dir, "invites.json");
@@ -32,7 +32,7 @@ export function createShare({ dir, port }) {
   function startTunnel() {
     if (tunnel) return Promise.resolve(tunnel.url);
     if (starting) return starting;
-    const bin = ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"].find((p) => existsSync(p));
+    const bin = toolPath("cloudflared"); // bundled, the app's own, Homebrew, then PATH (electron/tools.mjs)
     if (!bin) return Promise.reject(new Error("Sharing needs cloudflared. Install it once in Terminal: brew install cloudflared"));
     starting = new Promise((resolve, reject) => {
       const proc = spawn(bin, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port()}`], { stdio: ["ignore", "pipe", "pipe"] });

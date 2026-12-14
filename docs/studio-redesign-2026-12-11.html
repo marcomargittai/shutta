@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shutta Studio redesign</title>
+<meta name="claude:search" content="A redesign proposal for a film-board app's video editor: the board as a library of reusable shots and sounds, and an editor that people and an AI edit through the same open edit file. Includes a wireframe of the new editor, the timeline model, colour matching, deeper breakdowns and a phased plan. Like a product spec or design review document.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design review for one person, decision first, calm and dense
+   IDEA an editor's spec sheet: greyscale, caps headlines, mono only for small facts (Shutta's own design system)
+   PICTURE a wireframe of the new Studio over the board, with the drag-out path drawn on it
+   COLOUR white ground, ink #111, greys; one muted tint per stem, as in the app
+   TYPE Inter SemiBold caps headlines + Inter body; IBM Plex Mono for labels only
+   LAYOUT title and ask across the top, wireframe full width beneath; sections in two columns, one on phones */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f0f10);--s1:light-dark(#f4f4f4,#18181a);--s2:light-dark(#e9e9e9,#222225);--s3:light-dark(#dcdcdc,#2c2c30);--line:light-dark(#e2e2e2,#2a2a2e);--ink:light-dark(#111,#f2f2f2);--body:light-dark(#2b2b2b,#d6d6d6);--mute:light-dark(#6b6b6b,#9a9a9a);--voice:light-dark(#7d8fb0,#93a6c8);--drums:light-dark(#a07a82,#bf9aa2);--bass:light-dark(#7c9a84,#93b39b);--other:light-dark(#9a8db0,#b0a4c6);--pic:light-dark(#8a8a8a,#9a9a9a)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--body);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:600;text-transform:uppercase;color:var(--ink);letter-spacing:-.01em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(22px,2.6vw,30px);margin-bottom:14px}
+h3{font-size:16px;margin:22px 0 6px;letter-spacing:0}
+p{margin:0 0 12px;max-width:68ch}
+ul,ol{margin:0 0 12px;padding-left:20px;max-width:68ch}
+li{margin:4px 0}
+b{color:var(--ink);font-weight:600}
+.m{font:12.5px/1.4 "IBM Plex Mono",ui-monospace,monospace;text-transform:uppercase;color:var(--mute);letter-spacing:.02em}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:40px;align-items:end}
+.lede{font-size:18px;color:var(--ink);max-width:56ch}
+.ask{background:var(--s1);border-radius:16px;padding:20px 22px}
+.ask ol{padding-left:18px;margin:8px 0 0}
+.ask li{margin:8px 0}
+.nav{display:flex;gap:8px;overflow-x:auto;padding:12px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg)}
+.nav a{flex:none;color:var(--ink);text-decoration:none;font-size:13px;font-weight:500;padding:7px 14px;border-radius:999px;background:var(--s1)}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+.fig{border-radius:16px;background:var(--s1);padding:14px;overflow-x:auto}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+.card{background:var(--s1);border-radius:14px;padding:18px 20px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:12.5px/1.3 "IBM Plex Mono",ui-monospace,monospace;text-transform:uppercase;color:var(--mute);font-weight:400}
+td b{white-space:nowrap}
+.phase{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:16px;padding:16px 0;border-bottom:1px solid var(--line)}
+.phase:last-child{border:0}
+.pill{display:inline-block;background:var(--ink);color:var(--bg);font:600 11.5px/1 Inter,sans-serif;text-transform:uppercase;letter-spacing:.04em;padding:8px 14px;border-radius:999px}
+.own{border-left:3px solid var(--ink);padding-left:16px}
+svg text{font-family:Inter,system-ui,sans-serif}
+@media(max-width:860px){.top,.cols{grid-template-columns:minmax(0,1fr)}.phase{grid-template-columns:minmax(0,1fr);gap:4px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0}.stack td::before{content:attr(data-l);display:block;font:12px "IBM Plex Mono",monospace;text-transform:uppercase;color:var(--mute)}}
+</style>
+</head>
+<body>
+<header class="band">
+ <div class="wrap top">
+  <div>
+   <p class="m">Shutta · Studio redesign · 11 Dec 2026 · proposal</p>
+   <h1>The board is the material.<br>The Studio is the workbench.</h1>
+   <p class="lede" style="margin-top:18px">Every film on the board becomes reusable shots, frames, words and sounds. The Studio is where you remix them, and Claude edits the same cut you do, in the open, as normal clips you can change.</p>
+  </div>
+  <div class="ask">
+   <b>Three decisions before I build</b>
+   <ol>
+    <li><b>Timeline:</b> one magnetic main line for picture, sound attached under each shot, plus a one-click Lanes view that lays the same sound out by type (Sequence does exactly this). I recommend this over free tracks.</li>
+    <li><b>Board breakdown:</b> keep the film and its shot grid, drop the sound strip and voice element from the board. Sound lives in the Studio.</li>
+    <li><b>Order:</b> start with Phase 1 (the remix loop: tabs, drag out to the board, closable panels, organised library, right-click menus, the edit file Claude can use).</li>
+   </ol>
+  </div>
+ </div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+ <a href="#studio">New Studio</a><a href="#hands-on">Tried in Sequence</a><a href="#missed">What I missed</a><a href="#ai">AI native</a><a href="#board">Board</a><a href="#timeline">Timeline</a><a href="#color">Colour</a><a href="#effects">Effects &amp; menus</a><a href="#deeper">Go deeper</a><a href="#plan">Plan</a>
+</nav>
+
+<section class="band" id="studio">
+ <div class="wrap">
+  <h2>The new Studio, over the board</h2>
+  <p>Tabs like a browser across the top: the board is always the first tab, every open film or cut is another. Drag any piece past the Studio's edge and the Studio slides down into its tab, the board is under your cursor, you drop. Hold over a tab and it springs back open.</p>
+  <div class="fig"><svg id="wf" viewBox="0 0 1200 640" width="100%" style="min-width:760px;display:block" role="img" aria-label="Wireframe of the new Studio"></svg></div>
+  <div class="grid3" style="margin-top:14px">
+   <div class="card"><b>1 · Tabs</b><p>Board, then one tab per open cut. Switch with ⌘1 to ⌘9 or a click. A cut tab keeps its playhead, zoom and undo.</p></div>
+   <div class="card"><b>2 · Library</b><p>Filters instead of one long scroll: All, Shots, Frames, Sound, Hits, Words. Scope: this film, open tabs, the whole board. Grid or list, size slider, favourites (F).</p></div>
+   <div class="card"><b>3 · Panels</b><p>Drag a panel smaller and it snaps shut below its smallest useful size. Reopen with its edge tab or a key: library ⌘⇧1, inspector ⌘⇧4, timeline ⌘⇧2.</p></div>
+   <div class="card"><b>4 · Inspector</b><p>Tabs that follow the selection: Clip, Color, Audio, Effects, Facts. Facts holds the shot's breakdown: camera, light, beat, prompt.</p></div>
+   <div class="card"><b>5 · Tool pill</b><p>One floating pill, single keys: Select V, Blade B, Trim T, Range R, Text T⇧, Hand H. Hold a key to use a tool for a moment.</p></div>
+   <div class="card"><b>6 · Ask bar ⌘K</b><p>Commands and Claude in one place: "use the UNVRS drums under shots 3 to 7", "match the look to this". Work shows as task cards.</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="hands-on">
+ <div class="wrap cols">
+  <div>
+   <h2>Tried in Sequence, in your project</h2>
+   <p>I dragged a clip in, detached its sound, opened every menu and panel, then undid it all. What I'm taking:</p>
+   <ul>
+    <li><b>Sound folds into the shot</b> as a band inside the clip; ⌥D pulls it out as its own clip right under the shot, still attached. That is how our stems should arrive.</li>
+    <li><b>Every right-click item shows its key:</b> Cut, Copy, Paste, Copy / Paste properties, Disable, Nest, Stack ▸, Scale ▸, Align ▸, Playback mode ▸, Speed ▸, Detach audio, Mute, Reveal in library.</li>
+    <li><b>Stacks</b> (Create, Duplicate as stack, Duplicate from original, Expand) hold alternates in one slot. Our "three hooks from three ads".</li>
+    <li><b>⌘K knows what is selected:</b> it opens as "Timeline › Dia.mp4" and lists only what applies, each with its key.</li>
+   </ul>
+  </div>
+  <div>
+   <ul>
+    <li><b>Colour is a list of folding sections,</b> each with its own on/off and reset: Blend, Look, Light, Colour, Curves, Warper. Nothing open until you need it.</li>
+    <li><b>Clip height</b> (Short, Medium, Tall) right in the inspector's header.</li>
+    <li><b>Time Travel</b> is a bar over the timeline with bookmarks, Revert and Duplicate timeline.</li>
+    <li><b>The assistant waits in a corner</b> as "What are we editing?" with ready suggestions: strongest opening shot, alternate takes, a tighter cut, an effect on these clips.</li>
+    <li><b>Sound types are set once per project</b> (Dialogue, Music, Effects, Ambiance, each a colour). We fill them from the stems.</li>
+    <li><b>The address holds the view</b> (selection, tab, zoom), so any state can be reopened, handy for Claude too.</li>
+   </ul>
+   <p><b>Not for us now:</b> workspace and team chrome, Upload and Review (screenings with frame comments), camera log LUTs, multicam, channel routing.</p>
+  </div>
+ </div>
+ <div class="wrap" style="margin-top:28px">
+  <h3>Second, longer session: I built a real cut</h3>
+  <p>Three clips, an overlay, a blade, a title, a stack, a speed change, a look, every inspector, a custom effect and one task for the assistant. Then I cleared it all again. What changed my mind or sharpened the plan:</p>
+  <div class="cols">
+   <div>
+    <ul>
+     <li><b>Two views of one edit.</b> A "Reflow view / Track view" switch sits in the tool bar. Track view turns each clip's sound into its own lane, named by type (Dialogue). We take the same idea, so the main line vs tracks question goes away.</li>
+     <li><b>Effects are small shader programs.</b> A new custom effect opens a GLSL editor (frame, time, size as inputs). Every input you declare becomes a slider in the inspector, saved as JSON. This is the code layer from the AI native section: Claude writes it, you tune the sliders.</li>
+     <li><b>The assistant really edits.</b> I asked "make the title 2 seconds and close the gap". In about 20 s it read the timeline, moved the title's end 2.1 s earlier, explained what moved in plain words, and pointed out that I had a different clip selected. Its log lists each step with the clip as a clickable chip. That log is what our "by Claude" history should look like.</li>
+     <li><b>It follows you everywhere:</b> the assistant panel stays open across Overview, Upload, Edit and Review.</li>
+     <li><b>Info shows where a source is used</b> (Timeline 1, three places, with lengths). Our board shots should say "used in 2 cuts" the same way.</li>
+    </ul>
+   </div>
+   <div>
+    <ul>
+     <li><b>Blade cuts everything under the playhead,</b> overlays included. Ours cuts only the selected lane, and everything when nothing is selected.</li>
+     <li><b>Speed and drops ripple.</b> 200% halved the clip and pulled the rest in. Dropping a clip onto a stacked clip inserted it and pushed the rest along instead of adding a take. Ours: hold ⌥ while dropping onto a shot to add it as an alternate.</li>
+     <li><b>Titles went into the main line</b> as a 4 s clip, though I drew one above the picture. Their inspector has text, font, size, layout, fill and stroke. Ours sit above the shot they belong to.</li>
+     <li><b>Looks are just names in a menu</b> (Analog Indie, Bleach Bypass, Noir and others), with no preview. Ours show each look as a thumbnail of the current frame.</li>
+     <li><b>Per clip sound tools:</b> volume, EQ presets, denoise, de-hum, de-hiss, reverb, delay, compressor and a loudness target. We need at least loudness and a compressor on each sound lane.</li>
+     <li><b>Panels:</b> <code>[</code> hides the sidebar and the timeline folds away when dragged down, but the media panel stops at a minimum width. Ours closes when dragged past its minimum.</li>
+     <li><b>Small bug worth avoiding:</b> Cancel on a new effect still saved an empty one. In ours nothing is saved until you press Save.</li>
+    </ul>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="missed" style="background:var(--s1)">
+ <div class="wrap cols">
+  <div>
+   <h2>What I missed last round</h2>
+   <p>The reviews checked whether my build worked. None asked whether it was the right build. That was on me.</p>
+  </div>
+  <div class="own">
+   <ul>
+    <li><b>The breakdown lives twice.</b> The board shows the film, its sound strip and its shots; the Studio's library shows the same again.</li>
+    <li><b>Buttons where dragging should be.</b> "Put on board" and "Still to board" are buttons. Dragging out of the Studio should simply land on the board.</li>
+    <li><b>Panels never really close,</b> and their smallest size is still large.</li>
+    <li><b>The library is one long scroll</b> of shots, frames, stems and hits for every film.</li>
+    <li><b>Plain tracks:</b> no main line, sound does not follow its shot, picture and sound are not clearly apart, and adding a picture track is hidden.</li>
+    <li><b>Shot facts are missing</b> on 10 of 17 breakdowns: the board asks Claude for them once, at capture, only if Claude is connected then, and never retries.</li>
+    <li><b>Not AI native:</b> I can change a cut today only by writing its file blindly. You cannot see what I did.</li>
+   </ul>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="ai">
+ <div class="wrap">
+  <h2>AI native: one edit file, two editors</h2>
+  <div class="cols">
+   <div>
+    <p>Every cut is one open file that says what is in it: clips, cuts, text, effects, grades, fades, levels. The Studio draws that file. Claude changes it through Shutta's local API with the same steps the buttons use, never by rewriting it.</p>
+    <ul>
+     <li><b>You watch it happen.</b> With the cut open, my changes appear live on the timeline.</li>
+     <li><b>Everything I add is a normal clip:</b> a title is a text clip, a grade is the Color tab filled in, a speed ramp is a speed curve on the clip.</li>
+     <li><b>History says who did what:</b> "by Claude: added 4 drum hits on cuts 3 to 7". Undo works per step; a time slider brings back any earlier version, or copies it to a new cut.</li>
+     <li><b>Same picture everywhere:</b> the preview and the export use one drawing engine, so the file you get is what you saw.</li>
+     <li><b>Code layers for the special stuff:</b> a custom animated title is a clip whose settings show as sliders and fields in the inspector.</li>
+    </ul>
+   </div>
+   <div class="scroll">
+    <table class="stack">
+     <thead><tr><th>Base</th><th>Good at</th><th>Problem for us</th></tr></thead>
+     <tbody>
+      <tr><td><b>Remotion</b></td><td>Motion graphics as React code; renders every frame in a browser</td><td>An edit made as code can't be changed by dragging in the editor. Licence needed for companies</td></tr>
+      <tr><td><b>Edit file + Shutta engine</b> (recommended)</td><td>You and Claude edit the same thing; everything is visible and undoable</td><td>We build the drawing engine (WebGL) and the exporter (ffmpeg), the work of Phases 1 and 3</td></tr>
+      <tr><td><b>Remotion-style code layers</b> inside it</td><td>Bespoke titles and graphics with sliders</td><td>Used only where a normal clip can't do it</td></tr>
+     </tbody>
+    </table>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="board" style="background:var(--s1)">
+ <div class="wrap cols">
+  <div>
+   <h2>The board: a recycling machine</h2>
+   <p>The board is where material waits to be reused. What helps there is what you can see and grab at a glance: the film and its shots. Sound is heard and cut, so it belongs in the Studio.</p>
+  </div>
+  <div>
+   <ul>
+    <li><b>A breakdown section:</b> the whole film, then its shots in a grid. The sound strip and the voice element leave the board.</li>
+    <li><b>Shots skim on hover</b> (sound with ⇧), and a shot's facts show in the inspector with a clear state: filled, filling, or a "Fill facts" button. Facts fill in a queue that retries, and missing ones are caught up for the 10 films.</li>
+    <li><b>Pieces dragged out of the Studio land as cards</b> that remember where they came from: click one to open that film at that moment.</li>
+    <li><b>Range then drag:</b> press I and O while skimming a film card to take just that part.</li>
+    <li><b>A finished cut, or a group of clips,</b> drags back to the board as one card (a compound clip).</li>
+   </ul>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="timeline">
+ <div class="wrap cols">
+  <div>
+   <h2>Timeline: main line, attached sound</h2>
+   <p>Final Cut Pro and Sequence both use one magnetic main line for picture, with everything else attached to it. For remixing it is simpler than tracks: nobody manages gaps, and a shot's sound moves with the shot.</p>
+   <ul>
+    <li><b>Main line:</b> shots close up around gaps. Drop between two shots to insert, on top of one to replace it.</li>
+    <li><b>Attached clips:</b> an overlay above a shot, or a sound under it, rides with that shot.</li>
+    <li><b>Sound lanes by type:</b> Voice, Music, Effects, filled from the stems automatically, each with mute and solo, and a clear band between picture and sound. A Main line / Lanes switch shows the same edit both ways, so nobody has to choose once and for all.</li>
+   </ul>
+  </div>
+  <div>
+   <ul>
+    <li><b>Several cuts per film:</b> the original cut, then "New cut" (empty) or "Duplicate cut". They sit in the library's Cuts filter and open as tabs.</li>
+    <li><b>More picture layers:</b> drop above the main line, or the + in the picture band.</li>
+    <li><b>Alternates in one slot:</b> stack three hooks from three ads on the same spot, flip with the arrow keys, keep one.</li>
+    <li><b>Beat grid:</b> song parts, bars and beats from the music stem; clip edges and the blade snap to it.</li>
+    <li><b>Keys:</b> Q attach, W insert, E append, D replace; J K L play; I O range; ⌘B blade; ⌥[ ] trim to the playhead.</li>
+   </ul>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="color" style="background:var(--s1)">
+ <div class="wrap cols">
+  <div>
+   <h2>Colour: steal a look</h2>
+   <p>Remixes cut together shots from ads that were graded differently, so the first job is making them belong together. Sequence has no automatic balance or matching; Final Cut Pro added Match Color in June 2026. On a board full of references, looks are the material.</p>
+   <ol>
+    <li><b>Match to a shot:</b> drop any shot from the board onto a clip, or pick one in the Color tab. Its look carries over, with a strength slider.</li>
+    <li><b>Looks from your board:</b> every film's grade becomes a look in the library, named after the film.</li>
+    <li><b>Auto balance</b> as one click for a cast or a dark shot.</li>
+   </ol>
+  </div>
+  <div>
+   <h3>Then the manual stack, in this order</h3>
+   <ol>
+    <li>On / off to compare</li>
+    <li>Look with intensity (or a .cube LUT)</li>
+    <li>Light: exposure, contrast, highlights, shadows, whites, blacks</li>
+    <li>Colour: temperature, tint, saturation, vibrance</li>
+    <li>Wheels: shadows, mids, highlights</li>
+    <li>Curves: RGB and hue against saturation</li>
+    <li>Finish: vignette, grain</li>
+   </ol>
+   <p>Copy and paste a grade (⌥C, ⌥V). Scopes as a panel you can hide. Preview in WebGL, export with the same look through ffmpeg.</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="effects">
+ <div class="wrap cols">
+  <div>
+   <h2>Effects, text and right-click</h2>
+   <ul>
+    <li><b>Effects browser</b> as a library filter: transitions, titles, speed, blur, grain, letterbox, stabilise. Skimming one previews it on your clip; drag it on.</li>
+    <li><b>Text</b> as clips above the picture, in the board's fonts.</li>
+    <li><b>Speed:</b> a speed bar over the clip: 50 %, 200 %, freeze, reverse, ramps.</li>
+    <li><b>Audio:</b> fade handles, a level line on the clip, voice clean-up, loudness to a target.</li>
+   </ul>
+  </div>
+  <div>
+   <h3>Right-click on a clip</h3>
+   <p>Cut, copy, paste · Duplicate · Split at playhead · Delete / Delete and close gap · Detach sound · Speed ▸ · Colour ▸ Match to…, Auto balance, Copy grade, Paste grade · Sound ▸ Clean voice, Fade in/out · Replace with selected piece · Make alternates · Show on board · Go deeper on this shot · Rename · Disable (V)</p>
+   <p>On a piece in the library: Add at playhead · Attach under selected shot · Favourite · Show on board · Go deeper.</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="deeper" style="background:var(--s1)">
+ <div class="wrap">
+  <h2>Go deeper, on demand</h2>
+  <p>Stage one runs by itself and stays fast. Stage two is a button on a film or a single shot, and runs heavier models in the background. Each result becomes pieces you can drag.</p>
+  <div class="scroll">
+   <table class="stack">
+    <thead><tr><th>What</th><th>Stage one, automatic</th><th>Stage two, "Go deeper"</th><th>Candidate models, all local</th></tr></thead>
+    <tbody>
+     <tr><td><b>Picture</b></td><td>Shots, keyframes, stills</td><td>Shot facts and prompts, camera move, on-screen text, palette and look, cut-outs of people and objects</td><td>Claude vision, optical flow, Apple Vision text, colour stats, SAM 2 masks</td></tr>
+     <tr><td><b>Voice</b></td><td>Voice stem</td><td>Every word with its time, so a single line or word is a piece</td><td>Whisper with word timings</td></tr>
+     <tr><td><b>Music</b></td><td>Music stems, hits</td><td>Tempo, key, bars, beats, song parts; guitar and piano stems</td><td>Beat and downbeat tracker, music structure model, Demucs 6-stem</td></tr>
+     <tr><td><b>Effects</b></td><td>Onsets in the "other" stem</td><td>Each sound named (whoosh, impact, footsteps) and cut out on its own</td><td>Sound tagging (PANNs or CLAP), text-prompted separation</td></tr>
+    </tbody>
+   </table>
+  </div>
+  <p class="m" style="margin-top:10px">Model names are candidates to test on this Mac, not decisions.</p>
+ </div>
+</section>
+
+<section class="band" id="plan">
+ <div class="wrap">
+  <h2>Plan in four phases</h2>
+  <div class="phase"><span class="pill">Phase 1</span><div><b>The remix loop.</b> Tabs with the board first · drag out of the Studio onto the board, buttons gone · panels that snap shut · library filters and scopes · right-click menus · the edit file with an operations API so Claude can edit live, with history · board breakdown trimmed · shot facts queue and catch-up.</div></div>
+  <div class="phase"><span class="pill">Phase 2</span><div><b>A real timeline.</b> Main line and attached clips · sound lanes by type · several cuts per film · alternates · beat grid · Q W E D keys · range on board cards · compound clips back to the board · tool pill and ⌘K.</div></div>
+  <div class="phase"><span class="pill">Phase 3</span><div><b>Picture.</b> WebGL engine shared by preview and export · colour (match, looks from the board, the manual stack, scopes) · text clips · speed · transitions and effects · code layers.</div></div>
+  <div class="phase"><span class="pill">Phase 4</span><div><b>Go deeper.</b> Words, beats and song parts, named sound effects, cut-outs, camera moves; each one as pieces in the library.</div></div>
+ </div>
+</section>
+
+<footer class="band" style="background:var(--s1)"><div class="wrap"><p class="m">Sources: sequence.film editor and docs (read 11 Dec 2026), and hands-on in your Sequence project · Apple Final Cut Pro guide and release notes to 13.0 · four UX reviews of the current Studio.</p></div></footer>
+
+<script>
+{
+const s=document.getElementById('wf');
+const r=(x,y,w,h,f,rx=8,extra='')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}" ${extra}/>`;
+const t=(x,y,txt,sz=13,f='var(--ink)',w=500,anchor='start')=>`<text x="${x}" y="${y}" font-size="${sz}" font-weight="${w}" fill="${f}" text-anchor="${anchor}">${txt}</text>`;
+const num=(x,y,n)=>`<circle cx="${x}" cy="${y}" r="11" fill="var(--ink)"/>${t(x,y+4.5,n,12,'var(--bg)',600,'middle')}`;
+let o='';
+// board behind
+o+=r(0,0,1200,640,'var(--s2)',14);
+for(let i=0;i<9;i++)o+=r(30+i*130,560,110,62,'var(--s3)',6);
+o+=t(30,548,'BOARD',11,'var(--mute)',600);
+// studio window
+o+=r(16,14,1168,520,'var(--bg)',12,'stroke="var(--line)"');
+// tabs
+const tabs=[['Board',70],['adidas · cut 1',120],['UNVRS · original',140],['New cut',90]];
+let x=30;tabs.forEach(([n,w],i)=>{o+=r(x,24,w,28,i==1?'var(--s2)':'transparent',14);o+=t(x+14,43,n,12.5,i==1?'var(--ink)':'var(--mute)',i==1?600:500);x+=w+6});
+o+=t(x+4,43,'+',16,'var(--mute)');o+=num(22,38,1);
+// library
+o+=r(26,62,250,318,'var(--s1)',10);
+const chips=['All','Shots','Frames','Sound','Hits','Words'];let cx=36;chips.forEach((c,i)=>{const w=c.length*7+18;o+=r(cx,72,w,22,i==1?'var(--ink)':'var(--s2)',11);o+=t(cx+9,87,c,11,i==1?'var(--bg)':'var(--body)',500);cx+=w+5});
+o+=t(36,114,'THIS FILM · OPEN TABS · BOARD',10,'var(--mute)',500);
+for(let i=0;i<9;i++)o+=r(36+(i%3)*78,124+Math.floor(i/3)*82,70,70,'var(--s3)',6);
+o+=num(270,74,2);
+// viewer
+o+=r(288,62,520,318,'var(--s1)',10);
+o+=r(470,72,156,278,'var(--ink)',6,'opacity=".85"');
+o+=`<circle cx="548" cy="365" r="11" fill="var(--ink)"/>`;
+// inspector
+o+=r(820,62,300,318,'var(--s1)',10);
+['Clip','Color','Audio','Effects','Facts'].forEach((n,i)=>{o+=r(830+i*57,72,52,22,i==1?'var(--ink)':'var(--s2)',11);o+=t(856+i*57,87,n,10.5,i==1?'var(--bg)':'var(--body)',500,'middle')});
+o+=t(834,122,'Match to a shot',13,'var(--ink)',600);o+=r(834,132,272,40,'var(--bg)',8,'stroke="var(--line)" stroke-dasharray="4 3"');o+=t(970,157,'drop a shot here',11.5,'var(--mute)',500,'middle');
+['Look','Light','Colour','Wheels','Curves'].forEach((n,i)=>{o+=t(834,198+i*30,n,12,'var(--body)',500);o+=r(910,190+i*30,196,4,'var(--s3)',2);o+=r(910,190+i*30,60+i*25,4,'var(--mute)',2)});
+o+=num(1114,74,4);
+// rail
+o+=r(1128,62,44,318,'var(--s1)',10);for(let i=0;i<5;i++)o+=r(1138,74+i*36,24,24,'var(--s2)',6);
+o+=num(1150,400,3);
+// timeline
+o+=r(26,392,1146,134,'var(--s1)',10);
+o+=t(36,412,'PICTURE',10,'var(--mute)',600);
+const shots=[90,60,120,80,70,110,95,140,60];let sx=110;shots.forEach((w,i)=>{o+=r(sx,400,w-3,34,'var(--pic)',5,'opacity=".55"');sx+=w});
+o+=r(330,402,90,14,'var(--ink)',4,'opacity=".7"');o+=t(336,413,'TITLE',9,'var(--bg)',600);
+o+=`<line x1="36" y1="442" x2="1160" y2="442" stroke="var(--line)" stroke-width="2"/>`;
+[['VOICE','--voice'],['MUSIC','--drums'],['EFFECTS','--other']].forEach(([n,c],i)=>{const y=450+i*24;o+=t(36,y+13,n,10,'var(--mute)',600);
+ if(i==2){[160,300,455,610,800].forEach(xx=>o+=r(xx,y,26,18,`var(${c})`,4,'opacity=".7"'))}else o+=r(i?110:200,y,i?1040:520,18,`var(${c})`,4,'opacity=".45"')});
+o+=`<line x1="520" y1="396" x2="520" y2="522" stroke="var(--ink)" stroke-width="1.5"/>`;
+// tool pill
+o+=r(470,506,260,28,'var(--ink)',14);['V','B','T','R','Aa','H'].forEach((k,i)=>o+=t(500+i*40,525,k,12,'var(--bg)',600,'middle'));
+o+=num(744,520,5);
+// ask
+o+=r(800,506,300,28,'var(--bg)',14,'stroke="var(--line)"');o+=t(816,525,'⌘K  Ask or type a command',12,'var(--mute)');o+=num(1112,520,6);
+// drag out path
+o+=`<path d="M150 250 C 120 420, 300 520, 370 588" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 5"/>`;
+o+=r(340,574,80,40,'var(--ink)',6,'opacity=".9"');o+=t(380,598,'drop',11,'var(--bg)',600,'middle');
+o+=r(430,586,330,30,'var(--bg)',15);o+=t(446,606,'Drag past the edge: the Studio slides away',12,'var(--ink)',600);
+s.innerHTML=o;
+}
+</script>
+</body>
+</html>

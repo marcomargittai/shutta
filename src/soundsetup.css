@@ -1,0 +1,18 @@
+/* One click sound tools (src/SoundSetup.tsx): one small card bottom right, a progress line while it works. Theme variables only. */
+.ss-card {
+  position: fixed; right: 16px; bottom: 64px; z-index: 1000; width: 300px; padding: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: var(--shadow-2);
+  font-size: 13px;
+}
+.ss-line { padding: 8px 10px 10px; gap: 6px; }
+.ss-row { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.ss-title { flex: 1; font-weight: 600; }
+.ss-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-pct { color: var(--ink-muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.ss-x { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; color: var(--ink-muted); }
+.ss-note { margin: 0; color: var(--ink-muted); line-height: 1.45; }
+.ss-error { margin: 0; color: var(--ink); line-height: 1.45; }
+.ss-go { align-self: flex-end; }
+.ss-bar { height: 2px; border-radius: 1px; background: var(--line); overflow: hidden; }
+.ss-bar > div { height: 100%; background: var(--ink); transition: width 0.6s var(--ease, ease); }

@@ -3,7 +3,7 @@
  * directly, the canvas renders it. Key order in each node: id, type, in, x, y, w, h, then content.
  */
 
-export type NodeType = "section" | "note" | "text" | "image" | "video" | "link" | "generate" | "sound" | "audio";
+export type NodeType = "section" | "note" | "text" | "image" | "video" | "link" | "generate" | "sound" | "audio" | "swatch" | "doc";
 
 /**
  * A broken-down film's sound, measured: loudness every tenth of a second (0 silent to 100 loud), the quiet stretches,
@@ -18,11 +18,73 @@ export type Audio = {
   cuts: number[];
   /** The sound in layers: the voice and the rest as their own files, the music's parts and each effect, named. */
   layers?: { voice: { src: string; env: number[] }; rest: { src: string; env: number[] }; music: SoundEvent[]; effects: SoundEvent[] } | null;
+  /** The sound design, measured per film (electron/sound-study.py). The per-shot part goes onto the shots' facts. */
+  study?: SoundStudy | null;
 };
+/**
+ * A moment where the picture jumps (a cut, a flash of brightness, a zoom or scale punch) and what the sound does
+ * within 100 ms of it: a hit or not, how many dB the mix rises, which stem carries it (drums, bass, other, voice).
+ */
+export type SyncEvent = { t: number; kind: "cut" | "flash" | "punch"; detail?: string | null; hit: boolean; db: number; stem: string | null };
+/** A film's sound design, measured. dB values are against the film's loudest moment; shares are % of the energy. */
+export type SoundStudy = {
+  version: number;
+  dur: number;
+  /** Energy share per stem (drums, bass, other, voice), in %. */
+  share_pct: Record<string, number>;
+  /** Loudness in tenths of the film, dB against its loudest tenth. */
+  arc_db: number[];
+  range_db: number;
+  hits: number;
+  hits_per_s: number;
+  /** Every hit: [time, dB rise, the stem that carries it]. */
+  hit_list: [number, number, string | null][];
+  cuts: number;
+  cuts_with_hit_pct: number;
+  hits_on_cuts_pct: number;
+  /** How much of the film has music (bass and other) running under it, in %. */
+  music_under_pct: number;
+  bpm: number | null;
+  key: string | null;
+  key_conf: number;
+  /** Quiet dips: [start, length, how loud what follows is (dB against the peak)]. */
+  dips: [number, number, number | null][];
+  /** Risers: [start, length]. */
+  risers: [number, number][];
+  last_big_hit_from_end: number | null;
+  last_hit_ring_s: number | null;
+  tail_db: number;
+  end_dominant: string;
+  /** Band balance, dB against the whole mix: sub, low, lowmid, mid, pres, air. */
+  bands: Record<string, number>;
+  fps: number;
+  sync: {
+    events: number;
+    cuts: number;
+    cuts_with_hit_pct: number | null;
+    flashes: number;
+    flashes_with_hit_pct: number | null;
+    punches: number;
+    punches_with_hit_pct: number | null;
+    /** Flashes and punches together. */
+    visual_with_hit_pct: number | null;
+    /** Of all the sound's hits, how many land on something the picture does. */
+    hits_on_picture_pct: number | null;
+    hit_db_avg: number | null;
+    hit_stems: Record<string, number>;
+  };
+  events: SyncEvent[];
+};
+/** One shot's sound, measured: level against the film's peak, stem mix in %, the hit at its cut, what happens inside. */
+export type ShotStudy = { start: number; seconds: number; db: number | null; mix: Record<string, number>; cut: { hit: boolean; db: number; stem: string | null } | null; hits: number; events: SyncEvent[] };
 /** One named sound in a film: where it starts, how long, what it is, how sure the tagger is (0 to 1). */
 export type SoundEvent = { t: number; d: number; label: string; kind: "music" | "effect"; score: number };
 
-export type Comment = { by: string; text: string; at: string };
+/** A comment. `t`: on a clip, the moment it is about, in seconds from the clip's start (set in Review with C). */
+/** kind (Review): must = keep this moment, out = leave it out, look = pay attention, idea = how to use it. */
+export type Comment = { by: string; text: string; at: string; t?: number; kind?: "must" | "out" | "look" | "idea" };
+/** A good part of a clip, in seconds from its start (Review: I and O). */
+export type KeepRange = { in: number; out: number };
 
 export type Node = {
   id: string;
@@ -41,7 +103,28 @@ export type Node = {
   text?: string;
   /** text */
   size?: number;
-  /** section: the beat this block plays, one of the project's beats (BoardFile.beats). A section with a beat is a block. */
+  /** text: auto width (it grows with what you type, like Figma's); missing is a fixed width (`w`), the lines wrap. */
+  autoWidth?: boolean;
+  /** text: the typeface (a key of FONTS in src/textStyle.ts: sans, serif, mono, display); missing is sans. */
+  font?: string;
+  /** text: weight 400 to 700; missing is 500. */
+  weight?: number;
+  /** text: line height as a multiple of the size; missing is 1.2. */
+  lead?: number;
+  /** text: letter spacing in % of the size (Figma's unit); missing is 0. */
+  track?: number;
+  /** text: alignment; missing is left. */
+  align?: "left" | "center" | "right";
+  /** text: its colour (CSS colour); missing follows the theme's ink. */
+  ink?: string;
+  /** section or note: its fill (CSS colour, may carry alpha as #rrggbbaa); missing is the board's own quiet tint (a note's is laid over its card). */
+  fill?: string;
+  /**
+   * section: this section is the project's look. Its pictures (liked first, up to three) go with every picture made
+   * in the project as style references, and its notes are added to every prompt. One per board.
+   */
+  look?: boolean;
+  /** Retired: an old block's beat (sections with a beat were blocks). Still read so old boards load; not shown, not made. */
   beat?: Beat;
   /** image, video */
   src?: string;
@@ -74,6 +157,12 @@ export type Node = {
   cast?: Record<string, string>;
   /** video: the whole film of a breakdown, played with controls and shared with its sound timeline. */
   whole?: boolean;
+  /** section: a film's shots in auto layout (on unless false; only for a film's section). */
+  flow?: boolean;
+  /** section: a wall (after Storyflow): its cards stack in one column, full width, in the order they sit top to bottom. */
+  wall?: boolean;
+  /** swatch: a colour card (CSS colour, e.g. "#c8a27a"); its name is `title`. */
+  color?: string;
   /** The whole film: where its cuts are (seconds), marked on its scrub bar. */
   cuts?: number[];
   /** sound: the film's measured sound. */
@@ -82,10 +171,21 @@ export type Node = {
   shot?: Record<string, string | number>;
   /** The shot facts were filled by Claude and not checked yet. */
   factsBy?: "claude";
+  /** Kept (a like; in Review: keep). */
   liked?: boolean;
-  /** Marked as not useful: shown faded. */
+  /** Marked as not useful: shown faded (in Review: skip). */
   skipped?: boolean;
+  /** Review: must be in the film (implies kept). */
+  must?: boolean;
+  /** Review: how the user wants a clip used (Opener, Tour, B-roll, Time-lapse, Montage, Talk, Ending). */
+  use?: string[];
   comments?: Comment[];
+  /** video, from Review: the good parts. A film started from the kept clips uses only these (all of it when missing). */
+  keep?: KeepRange[];
+  /** video brought in as footage: the original file on this Mac (src is a light 720p copy), its length and when it was shot. */
+  original?: string;
+  duration?: number;
+  taken?: string;
   /** generate: which model, and where the request stands. A take: where its generation stands. */
   model?: string;
   status?: "idle" | "queued" | "running" | "done" | "error";
@@ -104,7 +204,7 @@ export type Node = {
    * its versions. `shown` is the version on screen; `src` and `generation` always mirror it, so everything else
    * (the film strip, picks, references) just uses the node.
    */
-  made?: { prompt: string; model: string; kind: "image" | "video"; params?: Record<string, string | number | boolean>; refs?: string[] };
+  made?: { prompt: string; model: string; kind: "image" | "video"; params?: Record<string, string | number | boolean>; refs?: string[]; look?: false };
   versions?: Version[];
   shown?: number;
 };
@@ -120,6 +220,8 @@ export type Version = {
   prompt?: string;
   w?: number;
   h?: number;
+  /** The look pictures that went with this version (see Node.look), when the project's look was used. */
+  look?: string[];
 };
 
 /** A connector between two nodes, drawn as a thin line. Into a generate card it means "use this". */
@@ -168,6 +270,14 @@ export type Beat = string;
  */
 export type Page = { id: string; name: string; locked?: boolean };
 
+/**
+ * A deleted page, kept for 30 days: the page, everything on it and the wires touching it, its place in the page list
+ * (`at`) and when it was deleted (ISO time). Restore puts it all back; older entries are purged when the board saves.
+ */
+export type TrashedPage = { page: Page; at?: number; nodes: Node[]; wires: Wire[]; deletedAt: string };
+/** How long a deleted page stays in Recently deleted. */
+export const TRASH_DAYS = 30;
+
 /** One board is one project, like a Figma file. `name` is what the board switcher shows (the file name is its id). */
 export type BoardFile = {
   name?: string;
@@ -181,12 +291,19 @@ export type BoardFile = {
   pages?: Page[];
   nodes: Node[];
   wires?: Wire[];
+  /** Recently deleted pages (see TrashedPage). Not shown on the board. */
+  trash?: TrashedPage[];
+  /** Blurred previews of the files the cards show ({ src: sketch }), made by electron/previews.mjs. Not by hand. */
+  previews?: Record<string, string>;
 };
 
 export type BoardInfo = { id: string; name: string };
 
 export type View = { x: number; y: number; k: number };
 
-export type Tool = "move" | "hand" | "note" | "text" | "section" | "connect" | "generate";
+export type Tool = "move" | "hand" | "note" | "text" | "wall" | "swatch" | "section" | "connect" | "generate";
 
 export type Box = { x: number; y: number; w: number; h: number };
+
+/** A breakdown's sound on the board is one line this tall; its stems, hits and mix live in the Studio. */
+export const SOUND_LINE = 52;

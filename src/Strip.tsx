@@ -13,7 +13,8 @@ const time = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStar
 const PX = 70; // pixels per second in the strip
 
 /** One grey per beat, dark to light in the project's order, so the strip shows the film's shape at a glance. */
-const shade = (i: number, n: number) => (i < 0 ? "#333" : `hsl(0 0% ${Math.round(28 + (n > 1 ? (i / (n - 1)) * 56 : 40))}%)`);
+/** Beats as ink tones, from strong (first) to faint (last); they follow the light or dark theme. */
+const shade = (i: number, n: number) => (i < 0 ? "var(--line-strong)" : `color-mix(in srgb, var(--ink) ${Math.round(85 - (n > 1 ? (i / (n - 1)) * 60 : 30))}%, var(--surface))`);
 
 export function Strip({
   blocks,
@@ -62,6 +63,7 @@ export function Strip({
   onClose: () => void;
 }) {
   const [playing, setPlaying] = useState(false);
+  const [more, setMore] = useState(false);
   const [open, setOpen] = useState(() => localStorage.getItem("stripOpen") === "on");
   useEffect(() => {
     localStorage.setItem("stripOpen", open ? "on" : "off");
@@ -74,6 +76,7 @@ export function Strip({
   const picked = blocks.filter((b) => b.pick && everyId.get(b.pick)).length;
   const stills = blocks.filter((b) => b.pick && everyId.get(b.pick)?.type === "image").length;
   const over = length !== undefined && total > length;
+  const unpicked = blocks.length - picked;
 
   return (
     <div className="strip" style={{ left, right, bottom }} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.target as Element).closest("input") && e.stopPropagation()}>
@@ -100,19 +103,34 @@ export function Strip({
             {issues.slice(0, 2).map((i) => i.text).join(" · ")}
             {issues.length > 2 ? ` · ${issues.length - 2} more` : ""}
           </button>
-        ) : blocks.length ? (
-          <span className="strip-ready">Ready to export</span>
         ) : null}
         <span className="strip-gap" />
-        {onFirstFrames ? (
-          <button disabled={!blocks.length} onClick={onFirstFrames} title="Claude makes one still for every block without a pick; you see the price before it runs">
-            First frames
-          </button>
-        ) : null}
-        {onMakeClips ? (
-          <button disabled={!stills} onClick={onMakeClips} title="Claude writes the movement and makes a short clip from every still pick; each clip becomes the pick when it is ready">
-            Make clips{stills ? ` (${stills})` : ""}
-          </button>
+        {(onFirstFrames && unpicked) || (onMakeClips && stills) ? (
+          <span className="strip-more">
+            <button className={`icon${more ? " on" : ""}`} onClick={() => setMore((v) => !v)} title="More" aria-label="More">
+              {Icon.more}
+            </button>
+            {more ? (
+              <div className="menu up" onPointerLeave={() => setMore(false)}>
+                {onFirstFrames && unpicked ? (
+                  <button
+                    onClick={() => (setMore(false), onFirstFrames())}
+                    title="Claude makes one still for every block without a pick; you see the price before it runs"
+                  >
+                    First frames ({unpicked})
+                  </button>
+                ) : null}
+                {onMakeClips && stills ? (
+                  <button
+                    onClick={() => (setMore(false), onMakeClips())}
+                    title="Claude makes a short clip from every still pick; each clip becomes the pick when it is ready"
+                  >
+                    Make clips ({stills})
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </span>
         ) : null}
         <button disabled={!picked} onClick={() => setPlaying(true)} title="Play the picks in order">
           Play
@@ -140,12 +158,11 @@ export function Strip({
                 <span className="strip-label">
                   <b>{i + 1}</b> {b.title?.replace(/^\d+\.\s*/, "") ?? "Block"}
                 </span>
-                <span className="strip-beat" style={{ background: shade(beats.indexOf(b.beat ?? ""), beats.length) }} title={b.beat} />
               </button>
             );
           })
         ) : (
-          <div className="strip-empty">No blocks yet. A block is a section with a beat: one prompt and its takes. Use + Block, or set a beat on a section.</div>
+          <div className="strip-empty">No blocks yet.</div>
         )}
       </div> : null}
       {playing ? <Player blocks={blocks} everyId={everyId} onClose={() => setPlaying(false)} /> : null}

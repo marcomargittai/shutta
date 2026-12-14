@@ -7,36 +7,80 @@
 //   POST /api/upload?path=<folder>&name=<file>  store a dropped file, returns { path }
 //   POST /api/text?path=export/x.html write a text file (exports)
 //   POST /api/reveal?path=<file>      show a file in Finder
+//   POST /api/open?path=<file>        open a file (a document card) in its own app
 //   POST /api/capture?board=<id>&url=<film link>  download a film (yt-dlp), find its cuts (ffmpeg) and save one
 //                                     frame per shot; returns { title, film, frames: [{ src, start, seconds }], w, h }
+//                                     A page that is not a video itself (a case study) is read for the videos on it
+//                                     (electron/page-videos.mjs); `#video=<n>` on the link (or `&video=<n>`) picks one in
+//                                     page order. Several and no pick answers 409 { error, videos: [{ n, name, link }] }.
+//   GET  /api/page-videos?url=<page>  the videos on a page, in page order, with titles and lengths (not for guests)
 //   GET  /api/agent?board=<id>       the board's conversation with Claude, and whether Claude Code is ready
 //   POST /api/agent?board=<id>       { text, context } runs one message; streams JSON lines (text, tool, done, error)
 //   DELETE /api/agent?board=<id>     start a fresh conversation
-//   GET  /api/setup                  { key: is the ElevenLabs key set, agent: is Claude Code ready }
-//   POST /api/sound  { film, shots }  a broken-down film's sound: loudness, quiet parts, words, per shot
+//   POST /api/agent/login            sign Claude Code in: opens the Claude sign-in page in the browser
+//   POST /api/agent/login/code { code }  finish it with the code the Claude page shows, pasted by the user
+//   GET  /api/setup                  { key: is the ElevenLabs key set, agent: is Claude Code ready, tools: ffmpeg, ffprobe, ytdlp, cloudflared, claude, soundTools }
+//   POST /api/sound  { film, shots }  a broken-down film's sound: loudness, quiet parts, words, per shot, and `study`
+//   POST /api/sound-study { film, shots }  only the sound design study (stems, hits, sync with the picture), per film and shot
 //   DELETE /api/board?id=<id>        delete a project: its board and chat move to <data>/trash/
-//   POST /api/make-sound?board=<id> { kind: voice|effect|music, text, seconds?, voice? }  a sound file, made
+//   POST /api/make-sound?board=<id> { kind: voice|effect|music, text, seconds?, voice?, instrumental? }  a sound file, made
 //   GET  /api/credits                { balance: { left, limit, resets } | null, prices: { "<model>|<settings>": credits per version } }
 //   POST /api/key  { key }  DELETE /api/key   store or remove the ElevenLabs key (macOS Keychain)
 //   POST /api/generate               { kind, model_id, prompt, params, refs, count } starts takes, returns [{ id, kind }]
 //   GET  /api/jobs?board=&ids=image:abc,video:def   where each take stands; finished files are downloaded
 //   POST /api/transcribe             audio in, { text } out (local Whisper, nothing leaves the Mac)
-//   GET  /api/events                 Server-Sent Events: "changed" { path } for every JSON change on disk
-//   GET  /files/<relative path>       media from the data folder, with byte ranges (video seeking needs them)
+//   POST /api/breakdown?film=<path in data>  break a film down for the Studio in the background (electron/breakdown.mjs):
+//                                     proxy, sprite, shots, peaks, stems, hits in <film>-studio/; answers like GET at once
+//   GET  /api/breakdown?film=<path>   { state: idle|queued|running|done|error, stage, progress, overall, error, manifest }
+//                                     (manifest paths relative to the data folder, fetch them via /files/<path>)
+//   POST /api/still { film, t }       a full-size jpg of that frame in <film>-studio/stills/; returns { src }
+//   POST /api/studio-export { board, edit, name? }  render a Studio edit with ffmpeg to media/<board>/made/studio-...mp4
+//   POST /api/studio-render/start|frame|finish|cancel  the same, with the picture drawn by the Studio frame by frame
+//                                     (.m4a when it has only sound); returns { src, seconds }
+//   POST /api/footage?board=<id> { files?: [abs paths], folder?: abs dir, page?: id or name }  raw clips onto a page for
+//                                     review: 720p copies in media/<board>/footage/, one at a time; GET it for progress
+//   POST /api/footage/upload?board=<id>&name=<file>&page=<page>  the same for one file sent as the body (streamed)
+//   GET  /api/events                 Server-Sent Events: "changed" { path } for every JSON change on disk, and
+//                                     "focus" { board, page?, nodes?, studio?, label? } (Follow Claude)
+//   POST /api/focus  { board, page?, nodes?, studio?, label? }  windows that follow Claude go there (this Mac only)
+//   POST /api/feedback { text, email?, screenshot?, board? }  saved to <userData>/feedback/outbox, then sent (electron/feedback.mjs; this Mac only)
+//   GET/POST /api/support         the "support Shutta" card's state (electron/support.mjs; this Mac only)
+//   GET  /api/plan[?check=1]  { tier: free|pro, email?, renews?, error? } (electron/license.mjs; this Mac only). POST { key } activates,
+//                    DELETE removes. Free: one project; a new board file or an invite answers 402 { need: "pro" }.
+//   GET  /api/update  { current, update: { version, url, notes } | null } from https://shutta.app/latest.json (electron/updates.mjs)
+//   GET  /files/<relative path>       media from the data folder, with byte ranges (video seeking needs them);
+//                                     ?w=<px> (and ?t=<s> for a film) answers a small cached JPEG (electron/thumbs.mjs)
 //   GET  /<path>                      a file in <data>/public/ (board paths that start with "/")
 //
 // Anything else goes to the UI handler: Vite's dev middleware in dev mode, the built UI in the app.
 
 import { execFile } from "node:child_process";
 import { followTakes } from "./follow.mjs";
+import { supportState, supportUpdate } from "./support.mjs";
 import { agentStatus, clearChat, readChat, resumeChat, runTurn, summary } from "./agent.mjs";
+import { bringPins, connectorsApi } from "./connectors.mjs";
+import { idsFor, refOfId, setIdsHome } from "./ids.mjs";
+import { isolateJob, isolateStatus, removeToken, setIsolateHome, setToken, startIsolate } from "./isolate.mjs";
 import { balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
 import { createHash } from "node:crypto";
+import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
+import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
+import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
+import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
+import { previewAll, previewBoard } from "./previews.mjs";
+import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
+import { addFeedback, flushOutbox } from "./feedback.mjs";
+import { candidates, listing, nameOf, publicHttp, splitPick, videosOnPage } from "./page-videos.mjs";
+import { activate as activateLicense, deactivate as deactivateLicense, plan, startLicense, validate as validateLicense } from "./license.mjs";
+import { startUpdates, update as updateNotice } from "./updates.mjs";
 import { tmpdir } from "node:os";
 import { createReadStream, existsSync, watch } from "node:fs";
+import { pipeline } from "node:stream";
 import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import { ownTool, setToolsAudioEnv, toolEnv, checkTools } from "./tools.mjs";
+import { cancelSoundSetup, setSoundSetupHome, soundSetupStatus, startSoundSetup, whisperBin } from "./sound-setup.mjs";
 import { fileURLToPath } from "node:url";
 
 const types = {
@@ -74,6 +118,28 @@ function body(req) {
 
 const exists = (p) => stat(p).then((s) => s, () => null);
 
+/** Mean and spread of each colour channel of one frame (64×64), for matching shots: { m: [r,g,b], sd: [r,g,b] } in 0..1. */
+function frameStats(data, src, t) {
+  const file = path.resolve(data, String(src ?? "").replace(/^\/+/, ""));
+  if (!file.startsWith(data + path.sep)) return Promise.reject(new Error("Not a file of this board"));
+  return new Promise((resolve, reject) =>
+    execFile("ffmpeg", ["-v", "error", "-ss", String(Math.max(0, t)), "-i", file, "-frames:v", "1", "-vf", "scale=64:64", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { env: toolEnv(), encoding: "buffer", maxBuffer: 1 << 20 }, (err, out) => {
+      if (err || !out?.length) return reject(new Error("Could not read that shot"));
+      const n = out.length / 3,
+        m = [0, 0, 0],
+        sq = [0, 0, 0];
+      for (let i = 0; i < out.length; i += 3)
+        for (let k = 0; k < 3; k++) {
+          const v = out[i + k] / 255;
+          m[k] += v;
+          sq[k] += v * v;
+        }
+      const mean = m.map((x) => x / n);
+      resolve({ m: mean, sd: sq.map((x, k) => Math.sqrt(Math.max(1e-6, x / n - mean[k] * mean[k]))) });
+    }),
+  );
+}
+
 /** Send a file, honouring a Range header. Returns false if there is no such file. */
 export async function sendFile(req, res, full) {
   const s = await exists(full);
@@ -81,6 +147,12 @@ export async function sendFile(req, res, full) {
   res.setHeader("Content-Type", types[path.extname(full).toLowerCase()] ?? "application/octet-stream");
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Cache-Control", "no-cache");
+  // the Studio reads video from this Mac's other local name into WebGL, which needs the file to say it may
+  const origin = String(req.headers.origin ?? "");
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? "");
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, s.size - Number(range[2]));
@@ -95,13 +167,81 @@ export async function sendFile(req, res, full) {
     res.setHeader("Content-Range", `bytes ${start}-${end}/${s.size}`);
     res.setHeader("Content-Length", end - start + 1);
     if (req.method === "HEAD") res.end();
-    else createReadStream(full, { start, end }).pipe(res);
+    else stream(full, res, { start, end });
   } else {
     res.setHeader("Content-Length", s.size);
     if (req.method === "HEAD") res.end();
-    else createReadStream(full).pipe(res);
+    else stream(full, res);
   }
   return true;
+}
+
+/**
+ * ?plan=1 on a film: how a board card should start playing it ({ low: address of a light copy, or null }), and
+ * ?v=low: that light copy (electron/thumbs.mjs). Returns false when neither was asked.
+ */
+async function sendFilmPlan(req, res, url, full) {
+  if (url.searchParams.has("plan")) {
+    const { light } = await filmPlan(full, !!req.guest);
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    res.end(JSON.stringify({ low: light ? `${url.pathname}?v=low` : null }));
+    return true;
+  }
+  if (url.searchParams.get("v") === "low") {
+    const light = await lightOf(full);
+    if (light && (await sendFile(req, res, light))) return true;
+    res.statusCode = 404;
+    res.end();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * ?w=<px>: a small JPEG of a picture, or of a film's frame at ?t= (electron/thumbs.mjs), for the board. Returns false
+ * when the original should go instead. A file still coming back from iCloud answers 504 after a while; the page asks
+ * again and the job goes on meanwhile.
+ */
+async function sendSmall(req, res, url, full) {
+  if (!thumbable(full)) return false;
+  const made = thumb(full, Number(url.searchParams.get("w")) || 480, Number(url.searchParams.get("t") ?? NaN));
+  const small = await Promise.race([made, new Promise((r) => setTimeout(() => r("slow"), 20000))]);
+  if (small === "slow") {
+    res.statusCode = 504;
+    res.end();
+    return true;
+  }
+  if (small && (await sendFile(req, res, small))) return true;
+  if (!/\.(mp4|mov|m4v|webm)$/i.test(full)) return false;
+  res.statusCode = 404; // no frame to show: never a whole film where a picture is wanted
+  res.end();
+  return true;
+}
+
+/**
+ * A file to a response. A read that fails half way (a disk or file system timeout, ETIMEDOUT) or a viewer that goes
+ * away ends this one response; it must never reach the main process as an uncaught error, which stops the whole app
+ * behind a dialog.
+ */
+function stream(full, res, range) {
+  const file = createReadStream(full, range);
+  // A file still coming back from iCloud can take minutes. Answer 504 after a while, so the page can show it as
+  // loading and ask again, instead of a request that hangs forever.
+  const slow = setTimeout(() => {
+    if (!res.headersSent) {
+      res.statusCode = 504;
+      res.removeHeader("Content-Length");
+      res.removeHeader("Content-Range");
+    }
+    file.destroy();
+    res.end();
+  }, 20000);
+  file.once("data", () => clearTimeout(slow));
+  file.once("close", () => clearTimeout(slow));
+  pipeline(file, res, (err) => {
+    if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error(`sendFile ${full}: ${err.code ?? err.message}`);
+  });
 }
 
 /**
@@ -110,10 +250,10 @@ export async function sendFile(req, res, full) {
  * `makeUi` gets the http.Server (Vite attaches its hot-reload socket to it) and returns the UI handler.
  */
 /** Run a command line tool, resolving with its output. Homebrew's folder is added so yt-dlp and ffmpeg are found. */
-function run(cmd, args, extra = {}) {
-  const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}`, ...extra };
+function run(cmd, args, extra = {}, opts = {}) {
+  const env = toolEnv(extra);
   return new Promise((resolve, reject) =>
-    execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) =>
+    execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024, ...opts }, (err, stdout, stderr) =>
       err ? reject(new Error(`${cmd}: ${String(stderr || err.message).trim().split("\n").pop()}`)) : resolve({ stdout, stderr }),
     ),
   );
@@ -125,19 +265,20 @@ function run(cmd, args, extra = {}) {
  * When neither works, the app installs its own and tries again.
  */
 let ytdlpPath = process.env.FILM_BOARD_YTDLP || null;
-async function ytdlp(args) {
+async function ytdlp(args, opts = {}) {
   const own = audioEnv && path.join(audioEnv, "bin", "yt-dlp");
+  if (!ytdlpPath) ytdlpPath = ownTool("yt-dlp"); // the copy shipped with the app (electron/tools.mjs)
   if (!ytdlpPath && own && (await exists(own))) ytdlpPath = own;
-  if (ytdlpPath) return run(ytdlpPath, args);
+  if (ytdlpPath) return run(ytdlpPath, args, {}, opts);
   try {
-    return await run("yt-dlp", args);
+    return await run("yt-dlp", args, {}, opts);
   } catch (err) {
     const python = audioEnv && path.join(audioEnv, "bin", "python");
     if (!python || !(await exists(python))) throw err;
     await run("uv", ["pip", "install", "--python", python, "-U", "yt-dlp"]).catch(() => null);
     if (!(await exists(own))) throw err;
     ytdlpPath = own;
-    return run(own, args);
+    return run(own, args, {}, opts);
   }
 }
 
@@ -178,6 +319,10 @@ async function cutsOf(film, duration) {
 let audioEnv = null;
 export function setAudioEnv(dir) {
   audioEnv = dir;
+  setToolsAudioEnv(dir);
+  setIsolateHome(dir);
+  setBreakdownPython(dir);
+  setSoundSetupHome(dir);
 }
 async function layersOf(data, film) {
   if (!audioEnv) return null;
@@ -191,6 +336,32 @@ async function layersOf(data, film) {
   const d = JSON.parse(stdout.trim().split("\n").pop());
   const rel = (p) => path.relative(data, p).split(path.sep).join("/");
   return { voice: { src: rel(d.voice.src), env: d.voice.env }, rest: { src: rel(d.rest.src), env: d.rest.env }, music: d.music, effects: d.effects };
+}
+
+/**
+ * The film's sound design, measured (electron/sound-study.py): the four stems (drums, bass, other, voice; split once
+ * and kept in <film>-layers/stems), how loud it is and where, the hits, tempo and key, the dips and risers, the ending,
+ * and how the sound answers the picture (does a cut, a flash or a zoom punch get a hit, how big, on which stem).
+ * Per film and per shot. Kept as <film>-layers/study.json. Runs after the rest of the breakdown and never breaks it:
+ * without the app's audio tools, or on any error, it is null.
+ */
+export async function studyOf(film, shots) {
+  if (!audioEnv) return null;
+  const python = path.join(audioEnv, "bin", "python");
+  if (!(await exists(python))) return null;
+  const out = film.replace(/\.mp4$/, "") + "-layers";
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "sound-study.py").replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  const starts = shots.map((s) => Number(s.start)).filter((s) => Number.isFinite(s)).join(",");
+  const { stdout } = await run(python, [script, film, out, starts || "0"], { HOME: path.join(path.dirname(audioEnv), "audio-models"), PYTHONUNBUFFERED: "1" });
+  return JSON.parse(stdout.trim().split("\n").pop());
+}
+
+/** soundOf, then the study on top; a study that fails leaves the rest of the sound as it was. */
+async function soundAndStudy(film, shots, duration, data) {
+  const sound = await soundOf(film, shots, duration, data);
+  if (!sound) return sound;
+  sound.study = await studyOf(film, shots).catch((err) => (console.error("sound study:", err.message), null));
+  return sound;
 }
 
 /**
@@ -214,7 +385,7 @@ async function soundOf(film, shots, duration, data) {
   const dir = path.join(tmpdir(), `film-board-sound-${Date.now()}`);
   try {
     await mkdir(dir, { recursive: true });
-    await run("whisper", [film, "--model", process.env.FILM_BOARD_WHISPER || "base", "--output_format", "json", "--word_timestamps", "True", "--output_dir", dir, "--fp16", "False", "--verbose", "False"]);
+    await run(whisperBin() ?? "whisper", [film, "--model", process.env.FILM_BOARD_WHISPER || "base", "--output_format", "json", "--word_timestamps", "True", "--output_dir", dir, "--fp16", "False", "--verbose", "False"]);
     const out = JSON.parse(await readFile(path.join(dir, `${path.basename(film, path.extname(film))}.json`), "utf8"));
     for (const seg of out.segments ?? []) {
       if (seg.no_speech_prob > 0.6 || seg.avg_logprob < -1) continue;
@@ -237,37 +408,64 @@ async function soundOf(film, shots, duration, data) {
 }
 
 /**
- * A studio's own page/**
- * A studio's own page (not YouTube or Vimeo) that yt-dlp cannot read: look for the videos on it and take the
- * longest one, which is the film (the others are usually loops and cut-downs). Embedded players go back to yt-dlp.
+ * The videos on a page that yt-dlp cannot take as it is (electron/page-videos.mjs lists them in page order), with what
+ * each one is when that is quick to learn: the player's own title and length (yt-dlp for embeds, ffprobe for files).
+ * Kept a few minutes, since the chat and the board ask about the same link at the same moment.
  */
-async function filmOnPage(link) {
-  const res = await fetch(link, { headers: { "user-agent": "Mozilla/5.0 (Macintosh) Shutta" } });
-  if (!res.ok) throw new Error(`The page answered ${res.status}.`);
-  const html = await res.text();
-  const decode = (u) => u.replace(/&amp;/g, "&").replace(/\\\//g, "/");
-  const title =
-    (html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i)?.[1] ?? html.match(/<title>([^<]+)/i)?.[1] ?? new URL(link).pathname.split("/").filter(Boolean).pop() ?? "Film")
-      .replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, "-")
-      .replace(/&amp;/g, "&")
-      .replace(/\s+[-|·]\s+[^-|·]{2,40}$/, "") // the site's name after the film's
-      .trim();
-  const found = new Set();
-  for (const m of html.matchAll(/(?:https?:)?\/\/[^"'\s<>()]+?\.(?:mp4|mov|webm|m3u8)[^"'\s<>()]*/gi)) found.add(decode(m[0].startsWith("//") ? `https:${m[0]}` : m[0]));
-  for (const m of html.matchAll(/player\.vimeo\.com\/video\/(\d+)|youtube(?:-nocookie)?\.com\/embed\/([\w-]{6,})/g)) found.add(m[1] ? `https://vimeo.com/${m[1]}` : `https://www.youtube.com/watch?v=${m[2]}`);
-  let best = null;
-  for (const u of found) {
-    let seconds = 0;
-    try {
-      if (/vimeo\.com\/\d|youtube\.com\/watch/.test(u)) seconds = Number(JSON.parse((await ytdlp(["-J", "--no-playlist", u])).stdout).duration ?? 0);
-      else seconds = Number((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", u])).stdout.trim());
-    } catch {
-      continue;
-    }
-    if (seconds > (best?.seconds ?? 4)) best = { url: u, seconds };
+const described = new Map(); // page -> { at, promise }
+function pageVideos(link, { describe = false } = {}) {
+  const page = String(link).replace(/#.*$/, "");
+  if (!describe) return videosOnPage(page);
+  const now = Date.now();
+  for (const [k, v] of described) if (now - v.at > 5 * 60 * 1000) described.delete(k);
+  if (described.has(page)) return described.get(page).promise;
+  const promise = (async () => {
+    const found = await videosOnPage(page);
+    const videos = await Promise.all(
+      found.videos.map(async (v, i) => {
+        if (i >= 8) return v;
+        try {
+          if (v.kind === "embed") {
+            const j = JSON.parse((await ytdlp(["-J", "--no-playlist", "--socket-timeout", "15", "--referer", found.url, v.url], { timeout: 25000 })).stdout);
+            return { ...v, title: j.title || v.title, seconds: Number(j.duration) || v.seconds || null, w: j.width ?? null, h: j.height ?? null };
+          }
+          const seconds = Number((await run("ffprobe", ["-v", "error", "-protocol_whitelist", "http,https,tcp,tls,crypto", "-rw_timeout", "15000000", "-show_entries", "format=duration", "-of", "csv=p=0", v.url], {}, { timeout: 20000 })).stdout.trim());
+          return { ...v, seconds: seconds || v.seconds || null };
+        } catch {
+          return v;
+        }
+      }),
+    );
+    return { ...found, videos };
+  })();
+  described.set(page, { at: now, promise });
+  promise.catch(() => described.delete(page));
+  return promise;
+}
+
+/** How a found video is shown to the user and to Claude, with the link that brings exactly that one. */
+const videoRow = (page, v) => ({ n: v.n, name: nameOf(v), host: v.host, kind: v.kind, url: v.url, title: v.title ?? null, seconds: v.seconds ?? null, loop: !!v.loop, link: `${page}#video=${v.n}` });
+const clockOf = (s) => (s ? ` ${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : "");
+
+/**
+ * Pick the video a link means from the videos on its page: `#video=<n>` picks one (page order), no pick takes the
+ * only one (background loops left out when there is anything else). Several and no pick is a question, not a
+ * guess: the error lists them (status 409, `videos`), so the board or Claude can ask for one or bring each.
+ */
+async function filmFromPage(link, pick) {
+  const page = String(link).replace(/#.*$/, "");
+  const found = await pageVideos(page);
+  const all = found.videos.filter((v) => publicHttp(v.url));
+  if (!all.length) throw Object.assign(new Error("Could not find a video on this page."), { status: 404 });
+  const ask = (why) => Object.assign(new Error(`${why} ${listing(all)}. Ask for one ("the first video") or for all of them.`), { status: 409, videos: all.map((v) => videoRow(page, v)), title: found.title });
+  if (typeof pick === "number") {
+    const v = all.find((x) => x.n === pick);
+    if (!v) throw ask(`This page has ${all.length === 1 ? "one video" : `${all.length} videos`}, not ${pick}:`);
+    return { page: found.url, title: found.title, video: v, count: all.length };
   }
-  if (!best) throw new Error("Could not find a film on this page.");
-  return { title, url: best.url };
+  const real = candidates(all);
+  if (pick === "all" || real.length > 1) throw ask(`This page has ${all.length} videos:`);
+  return { page: found.url, title: found.title, video: real[0], count: all.length };
 }
 
 /**
@@ -293,8 +491,10 @@ async function cosmosFilm(link) {
  * Cosmos shots onto the board: each element (by id) is saved in <data>/media/<board>/cosmos/ as it is on Cosmos
  * (still images as they are, moving ones as mp4), with who saved it and where it came from.
  */
+/** Seconds of a long Cosmos film that come onto the board. */
+const COSMOS_KEEP = 30;
 async function cosmosBring(data, board, ids) {
-  const query = "query ShuttaShot($elementId: ElementId!) { elementView(elementId: $elementId) { element { owner { username } source { url } generatedCaption { text } ... on MediaElementTile { media { __typename url width height ... on AnimatedImage { video { url } } } } } } }";
+  const query = "query ShuttaShot($elementId: ElementId!) { elementView(elementId: $elementId) { element { owner { username } source { url } generatedCaption { text } ... on MediaElementTile { media { __typename url width height ... on Video { duration } ... on AnimatedImage { video { url } } } } } } }";
   const dir = path.join(data, "media", board.replace(/[^\w-]+/g, ""), "cosmos");
   await mkdir(dir, { recursive: true });
   const out = [];
@@ -312,17 +512,68 @@ async function cosmosBring(data, board, ids) {
       if (!m?.url) throw new Error("not a picture");
       const moving = m.__typename !== "StaticImage";
       const from = m.video?.url ?? m.url;
-      const file = await fetch(from);
-      if (!file.ok) throw new Error(`download ${file.status}`);
-      const type = file.headers.get("content-type") ?? "";
-      const ext = moving && /mp4|video/.test(type + from) ? ".mp4" : /png/.test(type) ? ".png" : /webp/.test(type) ? ".webp" : /gif/.test(type) ? ".gif" : ".jpg";
-      await writeFile(path.join(dir, `${id}${ext}`), Buffer.from(await file.arrayBuffer()));
-      out.push({ id, src: `media/${board}/cosmos/${id}${ext}`, kind: ext === ".mp4" ? "video" : "image", w: m.width ?? 1, h: m.height ?? 1, url: `https://www.cosmos.so/e/${id}`, caption: el.generatedCaption?.text?.replace(/<\/?n>/g, "") ?? null, owner: el.owner?.username ?? null, source: el.source?.url ?? null });
+      let ext;
+      // a long film comes as its first part (a reference, not the whole film): ffmpeg reads only that much of it
+      const long = m.__typename === "Video" && Number(m.duration) > COSMOS_KEEP + 5;
+      if (long) {
+        ext = ".mp4";
+        await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-t", String(COSMOS_KEEP), "-i", from, "-c", "copy", "-movflags", "+faststart", "-y", path.join(dir, `${id}${ext}`)]);
+      } else {
+        const file = await fetch(from);
+        if (!file.ok) throw new Error(`download ${file.status}`);
+        const type = file.headers.get("content-type") ?? "";
+        ext = moving && /mp4|video/.test(type + from) ? ".mp4" : /png/.test(type) ? ".png" : /webp/.test(type) ? ".webp" : /gif/.test(type) ? ".gif" : ".jpg";
+        await writeFile(path.join(dir, `${id}${ext}`), Buffer.from(await file.arrayBuffer()));
+      }
+      out.push({ id, src: `media/${board}/cosmos/${id}${ext}`, kind: ext === ".mp4" ? "video" : "image", w: m.width ?? 1, h: m.height ?? 1, url: `https://www.cosmos.so/e/${id}`, caption: [long ? `The first ${COSMOS_KEEP} s of ${Math.round(m.duration)} s` : "", el.generatedCaption?.text?.replace(/<\/?n>/g, "") ?? ""].filter(Boolean).join(". ") || null, owner: el.owner?.username ?? null, source: el.source?.url ?? null });
     } catch (err) {
       out.push({ id, error: String(err.message ?? err) });
     }
   }
   return out;
+}
+
+/**
+ * Browse Cosmos from Shutta: shots like one shot (its element id), or found by words. Public, no sign-in needed.
+ * Returns small tiles: { id, kind: image|video, thumb, video?, w, h, dur?, owner, url }, and a cursor for more.
+ */
+async function cosmosFind({ id, q, kind, cursor }) {
+  const TILE = "fragment T on ElementTile { id owner { username } ... on MediaElementTile { media { __typename url width height ... on Video { duration thumbnail { url } } ... on AnimatedImage { video { url } } } } }";
+  const like = !!id;
+  const query = like
+    ? `query ShuttaLike($elementIds: [ElementId!]!, $pageSize: Int, $pageCursor: String) { similarElementsV2(elementIds: $elementIds, meta: { pageSize: $pageSize, pageCursor: $pageCursor }) { items { ...T } meta { nextPageCursor } } } ${TILE}`
+    : `query ShuttaFind($searchTerm: String!, $pageSize: Int, $pageCursor: String, $contentType: ElementContentTypeFilter) { searchElements(searchTerm: $searchTerm, filters: { contentType: $contentType }, meta: { pageSize: $pageSize, pageCursor: $pageCursor }) { items { ...T } meta { nextPageCursor } } } ${TILE}`;
+  const variables = like
+    ? { elementIds: [Number(String(id).replace(/\D+/g, ""))], pageSize: 40, pageCursor: cursor || null }
+    : { searchTerm: String(q ?? "").slice(0, 200), pageSize: 40, pageCursor: cursor || null, ...(kind === "video" ? { contentType: "VIDEO" } : kind === "image" ? { contentType: "IMAGE" } : {}) };
+  const res = await fetch(`https://api.cosmos.so/graphql?q=${like ? "ShuttaLike" : "ShuttaFind"}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-client-name": "cosmos-web", origin: "https://www.cosmos.so", referer: "https://www.cosmos.so/", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36" },
+    body: JSON.stringify({ operationName: like ? "ShuttaLike" : "ShuttaFind", query, variables }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const d = await res.json().catch(() => null);
+  const page = like ? d?.data?.similarElementsV2 : d?.data?.searchElements;
+  if (!page) throw new Error(d?.errors?.[0]?.message ? `Cosmos: ${d.errors[0].message}` : "Cosmos did not answer");
+  const small = (u, w = 480) => {
+    try {
+      const x = new URL(u);
+      if (x.hostname === "cdn.cosmos.so") (x.searchParams.set("format", "webp"), x.searchParams.set("w", String(w)));
+      return x.toString();
+    } catch {
+      return u;
+    }
+  };
+  const items = [];
+  for (const e of page.items ?? []) {
+    const m = e?.media;
+    if (!m?.url) continue;
+    const video = m.__typename === "Video" ? m.url : m.__typename === "AnimatedImage" ? m.video?.url : null;
+    const k = video ? "video" : "image";
+    if (like && kind && kind !== "all" && kind !== k) continue;
+    items.push({ id: String(e.id), kind: k, thumb: small(m.__typename === "Video" ? (m.thumbnail?.url ?? m.url) : m.url), video, w: m.width ?? 1, h: m.height ?? 1, dur: m.duration ?? null, owner: e.owner?.username ?? null, url: `https://www.cosmos.so/e/${e.id}` });
+  }
+  return { items, next: page.meta?.nextPageCursor ?? null };
 }
 
 /**
@@ -372,39 +623,114 @@ async function bringMedia(data, board, items) {
   return out;
 }
 
-export async function capture(data, board, link) {
-  const item = /^\d+$/.test(new URL(link).searchParams.get("img_index") ?? "") ? new URL(link).searchParams.get("img_index") : "1";
+/**
+ * For the board's Claude: what is on the pages the user's message links to, when a page holds more than one video (the
+ * board does not bring those in on its own; Claude picks with `<page>#video=<n>`). At most 3 links, at most ~25 s.
+ * Links yt-dlp takes as one video (YouTube, Vimeo, Instagram, Cosmos, a file) are left alone.
+ */
+async function videosForChat(text) {
+  const links = [...new Set(String(text ?? "").match(/https?:\/\/[^\s<>"'`)\]]+/g) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, ""));
+  const pages = links
+    .filter((l) => !/#(?:.*&)?video=/i.test(l) && publicHttp(l))
+    .filter((l) => !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|instagram\.com|tiktok\.com|cosmos\.so|x\.com|twitter\.com|facebook\.com)$/i.test(new URL(l).hostname))
+    .filter((l) => !/\.(mp4|m4v|mov|webm|m3u8)$/i.test(new URL(l).pathname))
+    .slice(0, 3);
+  if (!pages.length) return "";
+  const notes = await Promise.all(
+    pages.map(async (l) => {
+      const found = await Promise.race([pageVideos(l, { describe: true }), new Promise((_, no) => setTimeout(() => no(new Error("slow")), 25000))]).catch(() => null);
+      const all = found?.videos.filter((v) => publicHttp(v.url)) ?? [];
+      if (candidates(all).length < 2) return "";
+      const page = l.replace(/#.*$/, "");
+      const rows = all.map((v) => `${v.n}) ${nameOf(v)}${clockOf(v.seconds)}${v.loop ? " (a background loop)" : ""}: ${page}#video=${v.n}`).join("; ");
+      return `\n\nThe page ${page} ("${found.title}") holds ${all.length} videos, in the order they appear on the page: ${rows}. Because it holds more than one, the board did NOT bring this link in on its own, whatever the note above says. To bring one, put its link with #video=<n> in \`breakdown\` (one entry per video, so all of them is one entry each). Count "the first", "the second" in page order, not by the titles. If the user did not say which, ask in one sentence and list them as above.`;
+    }),
+  );
+  return notes.join("");
+}
+
+export async function capture(data, board, link, { guest = false } = {}) {
+  // `<page>#video=2` (or `#video=all`) says which video of a page with several is meant; the fragment stays here.
+  const { page: plain, pick } = splitPick(link);
+  const item = /^\d+$/.test(new URL(plain).searchParams.get("img_index") ?? "") ? new URL(plain).searchParams.get("img_index") : "1";
   let info = null;
-  let source = link;
+  let source = plain;
   let direct = false;
-  const cosmos = await cosmosFilm(link);
+  let referer = null;
+  let nth = "";
+  let playItem = item;
+  const cosmos = await cosmosFilm(plain);
   if (cosmos) {
     source = cosmos.url;
     direct = true;
     info = { title: cosmos.title, extractor_key: "cosmos", id: cosmos.id };
-  } else try {
-    // An Instagram carousel is a playlist of slides, most of them pictures that yt-dlp fails on: take the one
-    // the link points at (img_index, counted from 1), the first one otherwise.
-    info = JSON.parse((await ytdlp(["-J", "--no-playlist", "-I", item, link])).stdout);
-  } catch {
-    const page = await filmOnPage(link);
-    source = page.url;
-    direct = !/vimeo\.com\/\d|youtube\.com\/watch/.test(source);
-    info = direct ? { title: page.title } : { ...JSON.parse((await ytdlp(["-J", "--no-playlist", source])).stdout), title: page.title };
-    if (!info.id) {
-      const u = new URL(link);
+  } else {
+    // yt-dlp first: it knows most video sites. An Instagram carousel is a playlist of slides, most of them pictures
+    // that yt-dlp fails on: take the one the link points at (img_index, counted from 1), the first one otherwise.
+    // A web page it reads with its generic reader comes back as a playlist of what it saw there: that is a page, and
+    // the page is read below instead, where every video on it is found and named.
+    let got = null;
+    if (!pick) {
+      try {
+        got = JSON.parse((await ytdlp(["-J", "--no-playlist", "--socket-timeout", "30", "-I", item, plain], { timeout: 90000 })).stdout);
+        if (got?._type === "playlist" && /generic/i.test(String(got.extractor_key ?? got.extractor ?? ""))) got = null;
+      } catch {
+        got = null;
+      }
+    }
+    if (got) info = got;
+    else {
+      // A page with the film on it (a case study, a studio's project page): read the page and take the video it holds,
+      // or the one the link names. Only for this Mac's own board, not for guests: it reads any page on the web.
+      if (guest) throw Object.assign(new Error("Only the board's owner can bring a video from a page."), { status: 403 });
+      let fromPage;
+      try {
+        fromPage = await filmFromPage(plain, pick);
+      } catch (err) {
+        // Nothing on the page, but a link that names a video: maybe it is one of a playlist yt-dlp knows.
+        if (err.status !== 404 || typeof pick !== "number") throw err;
+        playItem = String(pick);
+        info = JSON.parse((await ytdlp(["-J", "--no-playlist", "--socket-timeout", "30", "-I", playItem, plain], { timeout: 90000 })).stdout);
+      }
+      if (fromPage) {
+        const v = fromPage.video;
+        referer = fromPage.page;
+        source = v.url;
+        nth = fromPage.count > 1 ? `-v${v.n}` : "";
+        // A section title, not a paragraph: the page's title cut at a word near 60 characters.
+        const short = fromPage.title.length > 64 ? `${fromPage.title.slice(0, 60).replace(/\s+\S*$/, "")}…` : fromPage.title;
+        const named = (t) => (fromPage.count > 1 ? `${short}, video ${v.n}${t && !/^(vimeo|youtube) (embed|player)$/i.test(t) ? ` (${t})` : ""}` : short);
+        if (v.kind === "embed") {
+          // yt-dlp takes the player, told which page it sits on (Vimeo only plays some embeds on their own site).
+          const j = JSON.parse((await ytdlp(["-J", "--no-playlist", "--socket-timeout", "30", "--referer", referer, source], { timeout: 90000 })).stdout);
+          info = { ...j, title: named(j.title) };
+          nth = "";
+        } else {
+          direct = true;
+          const u = new URL(plain);
+          info = { title: named(v.title), extractor_key: u.hostname.replace(/^www\./, "").split(".")[0], id: u.pathname.split("/").filter(Boolean).pop() ?? createHash("sha1").update(plain).digest("hex").slice(0, 10) };
+        }
+      }
+    }
+    if (info && !info.id) {
+      const u = new URL(plain);
       info.extractor_key = u.hostname.replace(/^www\./, "").split(".")[0];
       info.id = u.pathname.split("/").filter(Boolean).pop() ?? Date.now();
     }
   }
-  const slug = `${String(info.extractor_key ?? "film").toLowerCase()}-${String(info.id ?? Date.now()).replace(/[^\w-]+/g, "")}${item === "1" ? "" : `-${item}`}`;
+  const slug = `${String(info.extractor_key ?? "film").toLowerCase()}-${String(info.id ?? Date.now()).replace(/[^\w-]+/g, "")}${playItem === "1" ? "" : `-${playItem}`}${nth}`;
   const rel = `media/${board.replace(/[^\w-]+/g, "")}/films/${slug}`;
   const base = path.join(data, rel);
   await mkdir(base, { recursive: true });
   const film = `${base}.mp4`;
   if (!(await exists(film))) {
-    if (direct) await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", source, "-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-movflags", "+faststart", "-y", film]);
-    else await ytdlp(["--no-playlist", "-I", source === link ? item : "1", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b", "--merge-output-format", "mp4", "-o", film, source]);
+    // At most half an hour of film, 2 GB, and half an hour of work; network reads only over http(s).
+    if (direct) {
+      const part = `${base}.part.mp4`;
+      const from = /^https?:/.test(source) ? ["-protocol_whitelist", "http,https,tcp,tls,crypto", "-rw_timeout", "30000000", "-user_agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", ...(referer ? ["-headers", `Referer: ${referer}\r\n`] : [])] : [];
+      await run("ffmpeg", ["-hide_banner", "-loglevel", "error", ...from, "-i", source, "-t", "1800", "-fs", "2000000000", "-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-movflags", "+faststart", "-y", part], {}, { timeout: 30 * 60 * 1000 });
+      await rename(part, film);
+    } else await ytdlp(["--no-playlist", "-I", source === plain ? playItem : "1", "--socket-timeout", "30", "--max-filesize", "2G", ...(referer ? ["--referer", referer] : []), "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b", "--merge-output-format", "mp4", "-o", film, source], { timeout: 30 * 60 * 1000 });
   }
   const probe = JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", film])).stdout);
   const duration = Number(probe.format?.duration ?? 0);
@@ -421,13 +747,16 @@ export async function capture(data, board, link) {
     }
     frames.push({ src: `${rel}/${i + 1}.jpg`, ...s });
   }
-  const sound = await soundOf(film, shots, duration, data).catch(() => null);
+  const sound = await soundAndStudy(film, shots, duration, data).catch(() => null);
   return { sound, title: String(info.title ?? slug), url: link, slug, film: `${rel}.mp4`, frames, w, h, duration };
 }
 
-export async function startServer({ data, port, makeUi, reveal, agent, copy, share, join, cosmos }) {
+export async function startServer({ data, port, makeUi, reveal, openFile, agent, copy, share, join, cosmos, openUrl }) {
   await mkdir(path.join(data, "boards"), { recursive: true });
   await mkdir(path.join(data, "media"), { recursive: true });
+  setIdsHome(data);
+  startLicense();
+  startUpdates();
 
   // Live changes: one watcher on the whole data folder, fanned out to every open window. Windows on this Mac get
   // them as a stream; guests (through the tunnel, which holds streams back) ask for them: /api/poll waits until
@@ -454,6 +783,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       timers.delete(rel);
       const board = rel.match(/^(?:boards|chat)\/([\w-]+)\.json$/)?.[1];
       emit("changed", { path: rel }, board ?? "(none)");
+      // new cards on a board get their blurred previews (electron/previews.mjs)
+      if (board && rel.startsWith("boards/")) previewBoard(data, board);
     }, 60));
   });
 
@@ -482,7 +813,10 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         (["/api/generate"].includes(p) && req.method === "POST") ||
         (["/api/jobs", "/api/agent", "/api/make-sound", "/api/capture"].includes(p) && board === guest.board) ||
         p === "/api/sound" ||
-        (p === "/api/frame" && req.method === "POST");
+        p === "/api/sound-study" ||
+        p === "/api/breakdown" ||
+        (["/api/frame", "/api/still", "/api/studio-export"].includes(p) && req.method === "POST") ||
+        (p.startsWith("/api/studio-render/") && req.method === "POST");
       if (!ok) return reply(403, { error: "Not part of this invite" });
     }
     // Only the board's own window may change things or spend credits: a web page in a browser cannot send this
@@ -532,6 +866,32 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       });
       return reply(200, { seq, events: pick() });
     }
+    if (url.pathname === "/api/focus" && req.method === "POST" && !guest) {
+      // Follow Claude: Claude (or a script) says what it is working on, and every window on this Mac that follows
+      // goes there: the project, the page, the nodes framed, the Studio cut open. { board, page?, nodes?, studio?, label? }
+      const f = JSON.parse((await body(req)).toString("utf8") || "{}");
+      if (!/^[\w-]+$/.test(String(f.board ?? ""))) return reply(400, { error: "Which board?" });
+      const out = { board: f.board, at: Date.now() };
+      if (typeof f.page === "string") out.page = f.page;
+      if (Array.isArray(f.nodes)) out.nodes = f.nodes.map(String).slice(0, 200);
+      if (typeof f.studio === "string") out.studio = f.studio;
+      if (typeof f.label === "string") out.label = f.label.slice(0, 140);
+      emit("focus", out, f.board);
+      return reply(200, { ok: true });
+    }
+    if (url.pathname === "/api/feedback" && req.method === "POST" && !guest) {
+      // The plan, when the app has a /api/plan (ignored when it does not). Never board content.
+      const port = req.socket.localPort;
+      const plan = await fetch(`http://127.0.0.1:${port}/api/plan`, { signal: AbortSignal.timeout(1500) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => (typeof j?.plan === "string" ? j.plan : typeof j?.plan?.name === "string" ? j.plan.name : typeof j?.name === "string" ? j.name : null))
+        .catch(() => null);
+      try {
+        return reply(200, await addFeedback(JSON.parse((await body(req)).toString("utf8") || "{}"), { plan }));
+      } catch (err) {
+        return reply(err.status ?? 500, { error: err.message });
+      }
+    }
     if (url.pathname === "/api/whoami") {
       return reply(200, guest ? { guest: true, board: guest.board } : { guest: false });
     }
@@ -552,14 +912,79 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       if (req.method === "DELETE") return reply(200, await c.disconnect());
       return reply(200, c.status());
     }
+    if (url.pathname === "/api/cosmos-find" && !guest) {
+      const sp = url.searchParams;
+      if (!sp.get("id") && !sp.get("q")) return reply(400, { error: "id or q" });
+      return reply(200, await cosmosFind({ id: sp.get("id"), q: sp.get("q"), kind: sp.get("kind"), cursor: sp.get("cursor") }));
+    }
     if (url.pathname === "/api/cosmos-bring" && req.method === "POST" && !guest) {
       const { ids } = JSON.parse((await body(req)).toString("utf8"));
-      return reply(200, await cosmosBring(data, url.searchParams.get("board") ?? "drops", Array.isArray(ids) ? ids : []));
+      const b = url.searchParams.get("board") ?? "drops";
+      const list = Array.isArray(ids) ? ids : [];
+      // Pinterest pins ("pin:<id>", electron/connectors.mjs) come the bring-media way; the rest are Cosmos shots
+      const pins = list.filter((x) => String(x).startsWith("pin:"));
+      return reply(200, [...(await cosmosBring(data, b, list.filter((x) => !pins.includes(x)))), ...(pins.length ? await bringPins(pins, (items) => bringMedia(data, b, items)) : [])]);
+    }
+    if (url.pathname.startsWith("/api/connectors") && !guest) return connectorsApi(req, res, url, { reply, body, port });
+    if (url.pathname === "/api/link-title" && !guest) {
+      // a pasted or dropped link's own name (og:title, else <title>), for its card
+      const link = String(url.searchParams.get("url") ?? "");
+      if (!/^https?:\/\//.test(link)) return reply(400, { error: "not a link" });
+      try {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 6000);
+        const res = await fetch(link, { signal: ctl.signal, headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", accept: "text/html,*/*" } });
+        clearTimeout(timer);
+        const html = /html/.test(res.headers.get("content-type") ?? "") ? (await res.text()).slice(0, 400000) : "";
+        const raw = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i)?.[1] ?? html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i)?.[1] ?? html.match(/<title[^>]*>([^<]+)/i)?.[1] ?? "";
+        const title = raw
+          .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&#8211;|&#8212;|&ndash;|&mdash;/g, "-")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 160);
+        return reply(200, { title });
+      } catch {
+        return reply(200, { title: "" });
+      }
     }
     if (url.pathname === "/api/bring-media" && req.method === "POST" && !guest) {
       const { items } = JSON.parse((await body(req)).toString("utf8"));
       return reply(200, await bringMedia(data, url.searchParams.get("board") ?? "drops", Array.isArray(items) ? items : []));
     }
+    if (url.pathname.startsWith("/api/footage") && !guest) {
+      // raw clips onto a page for review: light copies made one at a time in the background (electron/footage.mjs)
+      const board = String(url.searchParams.get("board") ?? "");
+      try {
+        if (url.pathname === "/api/footage" && req.method === "GET") return reply(200, footageStatus(board));
+        if (url.pathname === "/api/footage" && req.method === "POST") return reply(200, await addFootage(data, board, JSON.parse((await body(req)).toString("utf8") || "{}")));
+        if (url.pathname === "/api/footage/upload" && req.method === "POST") return reply(200, await uploadFootage(data, board, url.searchParams.get("name"), url.searchParams.get("page") ?? undefined, req));
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
+    }
+    // Plans (electron/license.mjs): GET where this Mac stands, POST { key } activates, DELETE takes the key off;
+    // ?check=1 asks Lemon Squeezy again. /api/plan/open opens Shutta's site or Lemon Squeezy (openUrl in main.mjs).
+    if (url.pathname.startsWith("/api/plan") && !guest) {
+      try {
+        if (url.pathname === "/api/plan/open" && req.method === "POST") {
+          const u = String(JSON.parse((await body(req)).toString("utf8") || "{}").url ?? "");
+          return reply(openUrl?.(u) ? 200 : 400, {});
+        }
+        if (req.method === "GET") return reply(200, url.searchParams.get("check") ? await validateLicense() : await plan());
+        if (req.method === "POST") return reply(200, await activateLicense(JSON.parse((await body(req)).toString("utf8") || "{}").key));
+        if (req.method === "DELETE") return reply(200, await deactivateLicense());
+      } catch (err) {
+        return reply(400, { ...(await plan()), error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/update" && !guest) return reply(200, await updateNotice());
+    // The quiet "support Shutta" card (electron/support.mjs): GET the facts, POST { shown | never | event: "made" }. This Mac only.
+    if (url.pathname === "/api/support" && !guest) {
+      if (req.method === "GET") return reply(200, await supportState());
+      if (req.method === "POST") return reply(200, await supportUpdate(JSON.parse((await body(req)).toString("utf8") || "{}")));
+    }
+    // Inviting people into a project is Pro.
+    if (url.pathname === "/api/share" && req.method === "POST" && !guest && (await plan()).tier !== "pro") return reply(402, { need: "pro", error: "Inviting people is part of Shutta Pro." });
     if (url.pathname === "/api/share" && !guest) {
       try {
         if (req.method === "GET") return reply(200, await share.status(url.searchParams.get("board")));
@@ -616,15 +1041,39 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         const stop = new AbortController();
         req.on("close", () => !res.writableEnded && stop.abort());
         const send = (ev) => res.write(`${JSON.stringify(ev)}\n`);
+        // Links to pages with more than one video: the board does not guess which one, so Claude is told what is there.
+        const onPages = guest ? "" : await videosForChat(text).catch(() => "");
         try {
-          await runTurn({ data, board, text, context, ...(agent?.(board) ?? {}), ...(picked ? { model: picked } : {}), ...(level ? { effort: level } : {}), send, signal: stop.signal });
+          await runTurn({ data, board, text, context: `${context ?? ""}${onPages}`, ...(agent?.(board) ?? {}), ...(picked ? { model: picked } : {}), ...(level ? { effort: level } : {}), send, signal: stop.signal });
         } catch (err) {
           send({ type: "error", error: String(err.message ?? err) });
         }
         return res.end();
       }
     }
-    if (url.pathname === "/api/setup") return reply(200, { key: !!(await getKey()), agent: await agentStatus() });
+    if (url.pathname === "/api/agent/login/code" && req.method === "POST" && !guest) {
+      try {
+        const { agentLoginCode } = await import("./agent.mjs");
+        const { code } = JSON.parse((await body(req)).toString("utf8"));
+        const ok = await agentLoginCode(code);
+        return reply(ok ? 200 : 400, ok ? { ok } : { error: "Claude did not accept that code. Press Sign in with Claude again and paste the new code." });
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/agent/login" && req.method === "POST" && !guest) {
+      try {
+        const { agentLogin } = await import("./agent.mjs");
+        return reply(200, { url: await agentLogin(openUrl) });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/setup") {
+      const agent = await agentStatus();
+      // tools: what is on this Mac (electron/tools.mjs); not for guests, it names paths here
+      return reply(200, { key: !!(await getKey()), agent, ...(guest ? {} : { tools: await checkTools(agent) }) });
+    }
     if (url.pathname === "/api/board" && req.method === "DELETE") {
       // Deleting a project moves its board (and its chat) into <data>/trash/, never erases it. Its media stay.
       const id = (url.searchParams.get("id") ?? "").replace(/[^\w-]+/g, "");
@@ -643,6 +1092,43 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         return reply(200, await makeSound(data, url.searchParams.get("board") ?? "drops", job));
       } catch (err) {
         return reply(err.code === "key" ? 412 : 400, { error: String(err.message ?? err), code: err.code });
+      }
+    }
+    // Isolate this sound (electron/isolate.mjs): SAM Audio, gated by Meta; the Hugging Face token in the Keychain.
+    if (url.pathname === "/api/sound-setup") {
+      // One click sound tools (electron/sound-setup.mjs). This Mac only: guests never reach it (not in their list).
+      try {
+        if (req.method === "POST") {
+          const { repair } = JSON.parse((await body(req)).toString("utf8") || "{}");
+          return reply(200, { job: await startSoundSetup({ repair: !!repair }) });
+        }
+        if (req.method === "DELETE") return reply(200, { job: cancelSoundSetup() });
+        return reply(200, await soundSetupStatus());
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/isolate" && req.method === "GET") {
+      const id = url.searchParams.get("job");
+      if (id) {
+        const j = isolateJob(id);
+        return j ? reply(200, j) : reply(404, { error: "No such job" });
+      }
+      return reply(200, await isolateStatus());
+    }
+    if (url.pathname === "/api/isolate" && req.method === "POST") {
+      try {
+        return reply(200, { job: await startIsolate(data, JSON.parse((await body(req)).toString("utf8"))) });
+      } catch (err) {
+        return reply(err.status ?? 400, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/isolate/token") {
+      try {
+        if (req.method === "DELETE") return await removeToken(), reply(200, { ok: true });
+        return reply(200, await setToken(JSON.parse((await body(req)).toString("utf8")).token));
+      } catch (err) {
+        return reply(err.status ?? 400, { error: String(err.message ?? err) });
       }
     }
     if (url.pathname === "/api/credits") return reply(200, { balance: await balance(), prices: await prices() });
@@ -680,7 +1166,7 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       await writeFile(file, await body(req));
       try {
         // "base" in English is quick on the CPU; set FILM_BOARD_WHISPER=small for more accuracy.
-        await run("whisper", [file, "--model", process.env.FILM_BOARD_WHISPER || "base", "--language", "en", "--output_format", "txt", "--output_dir", dir, "--fp16", "False", "--verbose", "False"]);
+        await run(whisperBin() ?? "whisper", [file, "--model", process.env.FILM_BOARD_WHISPER || "base", "--language", "en", "--output_format", "txt", "--output_dir", dir, "--fp16", "False", "--verbose", "False"]);
         const text = (await readFile(path.join(dir, "voice.txt"), "utf8")).trim();
         await import("node:fs/promises").then((fs) => fs.rm(dir, { recursive: true, force: true }));
         return reply(200, { text });
@@ -695,19 +1181,245 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
         const full = inside(data, film);
         if (!full || !(await exists(full))) return reply(404, { error: "The film file for this breakdown is not there any more." });
         const probe = JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", full])).stdout);
-        const sound = await soundOf(full, shots, Number(probe.format?.duration ?? 0), data);
+        const sound = await soundAndStudy(full, shots, Number(probe.format?.duration ?? 0), data);
         return sound ? reply(200, sound) : reply(422, { error: "This film has no sound." });
       } catch (err) {
         return reply(500, { error: String(err.message ?? err) });
       }
     }
+    if (url.pathname === "/api/sound-study" && req.method === "POST") {
+      // Only the sound design study of a film already broken down (its other sound facts stay as they are).
+      try {
+        const { film, shots } = JSON.parse((await body(req)).toString("utf8"));
+        const full = inside(data, film);
+        if (!full || !(await exists(full))) return reply(404, { error: "The film file for this breakdown is not there any more." });
+        const study = await studyOf(full, shots);
+        return study ? reply(200, study) : reply(422, { error: "The sound tools are not set up on this Mac.", needs: "sound-tools" });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/breakdown") {
+      // The Studio's breakdown of a film in the data folder. Guests only reach their own project's films.
+      const film = String(url.searchParams.get("film") ?? "");
+      const full = inside(data, film);
+      if (!full || !/\.(mp4|mov|m4v|webm)$/i.test(full)) return reply(400, { error: "Which film?" });
+      if (guest && !film.startsWith(`media/${guest.board}/`)) return reply(403, { error: "Not part of this invite" });
+      if (!(await exists(full))) return reply(404, { error: "That film is not there." });
+      try {
+        return reply(200, req.method === "POST" ? await startBreakdown(data, full) : await breakdownStatus(data, full));
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err), ...(err.needs ? { needs: err.needs } : {}) });
+      }
+    }
+    if (url.pathname === "/api/id") {
+      // Short IDs you can say (electron/ids.mjs). POST { refs: [{kind, board, film, src, stem, in, dur, name, cut, clip}] }
+      // -> { ids: ["bako", ...] }; GET ?id=bako -> { id, ref }.
+      if (req.method === "POST") {
+        const { refs } = JSON.parse((await body(req)).toString("utf8"));
+        if (!Array.isArray(refs) || refs.length > 500) return reply(400, { error: "Send refs" });
+        if (guest && refs.some((r) => r?.board !== guest.board)) return reply(403, { error: "Not part of this invite" });
+        return reply(200, { ids: await idsFor(refs) });
+      }
+      const id = String(url.searchParams.get("id") ?? "");
+      const ref = refOfId(id);
+      if (!ref || (guest && ref.board !== guest.board)) return reply(404, { error: `No ID ${id}` });
+      return reply(200, { id: id.replace(/^.*#/, "").trim().toLowerCase(), ref });
+    }
+    if (url.pathname === "/api/studio/words" && req.method === "POST") {
+      // The words heard in a film, corrected by hand in the Studio's Media (Words): { film, lines: [{start, end, text}] }
+      // replaces `lines` in <film>-studio/manifest.json (times stay; only the text changes).
+      const { film, lines } = JSON.parse((await body(req)).toString("utf8"));
+      const full = inside(data, String(film ?? ""));
+      if (!full || !Array.isArray(lines)) return reply(400, { error: "Which film?" });
+      if (guest && !String(film).startsWith(`media/${guest.board}/`)) return reply(403, { error: "Not part of this invite" });
+      const file = path.join(full.replace(/\.[^./]+$/, "") + "-studio", "manifest.json");
+      try {
+        const m = JSON.parse(await readFile(file, "utf8"));
+        const old = Array.isArray(m.lines) ? m.lines : [];
+        m.lines = lines.map((l, i) => ({ ...(old[i] ?? {}), start: Number(l.start), end: Number(l.end), text: String(l.text ?? "").trim() })).filter((l) => l.text && Number.isFinite(l.start) && Number.isFinite(l.end));
+        m.linesEdited = Date.now();
+        const tmp = `${file}.${process.pid}.tmp`;
+        await writeFile(tmp, JSON.stringify(m, null, 2));
+        await rename(tmp, file);
+        return reply(200, { ok: true, lines: m.lines });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/still" && req.method === "POST") {
+      // One frame at full size, for the Studio. /api/frame makes 640 px frames next to a shot's frame; this keeps the
+      // film's own size, in the film's -studio/stills/ (the same t gives the same file). { film, t } -> { src }
+      const { film, t } = JSON.parse((await body(req)).toString("utf8"));
+      const from = inside(data, String(film ?? ""));
+      const at = Number(t);
+      if (!from || !existsSync(from) || !Number.isFinite(at) || at < 0) return reply(400, { error: "Which frame?" });
+      if (guest && !String(film).startsWith(`media/${guest.board}/`)) return reply(403, { error: "Not part of this invite" });
+      const out = path.join(from.replace(/\.[^./]+$/, "") + "-studio", "stills", `${at.toFixed(3)}.jpg`);
+      try {
+        if (!(await exists(out))) {
+          await mkdir(path.dirname(out), { recursive: true });
+          // Seek fast to a moment before, then exactly to the frame (a seek before -i alone lands on a keyframe).
+          const tmp = `${out}.${process.pid}.tmp.jpg`;
+          const pre = Math.max(0, at - 3);
+          await run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", pre.toFixed(3), "-i", from, "-ss", (at - pre).toFixed(3), "-frames:v", "1", "-q:v", "2", "-y", tmp]);
+          if (!(await exists(tmp))) return reply(422, { error: "No frame at that time." });
+          await rename(tmp, out);
+        }
+        return reply(200, { src: path.relative(data, out).split(path.sep).join("/") });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/studio-export" && req.method === "POST") {
+      // A Studio edit rendered to a file in the board's made/ folder (electron/studio-export.mjs).
+      try {
+        const { board, edit, name, options } = JSON.parse((await body(req)).toString("utf8"));
+        if (!/^[\w-]+$/.test(String(board ?? ""))) return reply(400, { error: "Which board?" });
+        if (guest && board !== guest.board) return reply(403, { error: "Not part of this invite" });
+        // Stop in the Studio closes the request: ffmpeg is stopped at once
+        const stop = new AbortController();
+        res.on("close", () => !res.writableEnded && stop.abort());
+        return reply(200, await exportEdit(data, board, edit, name, { ...(options ?? {}), signal: stop.signal }));
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname.startsWith("/api/studio-render/") && req.method === "POST") {
+      // The Studio's own picture, frame by frame: start { w, h, format } -> { id }; frame?id= (H.264 or raw frames); finish { id, board,
+      // edit, name } -> the file (sound mixed under it); cancel { id }.
+      try {
+        const step = url.pathname.slice("/api/studio-render/".length);
+        if (step === "frame") return reply(200, await renderFrame(String(url.searchParams.get("id") ?? ""), await body(req)));
+        const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+        if (step === "start") return reply(200, renderStart(data, q.w, q.h, q.format === "rgba" ? "rgba" : "h264"));
+        if (step === "cancel") return reply(200, (await renderCancel(String(q.id ?? "")), { ok: true }));
+        if (step === "finish") {
+          if (!/^[\w-]+$/.test(String(q.board ?? ""))) return reply(400, { error: "Which board?" });
+          if (guest && q.board !== guest.board) return reply(403, { error: "Not part of this invite" });
+          const stop = new AbortController();
+          res.on("close", () => !res.writableEnded && stop.abort());
+          return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name, { ...(q.options ?? {}), signal: stop.signal }));
+        }
+        return reply(404, { error: "No such step" });
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/studio/cutout" && req.method === "POST" && !guest) {
+      // The person in a stretch of a film, cut out (Apple Vision) as a VP9 WebM with alpha, made once and kept in
+      // <film>-studio/cutouts/ (electron/breakdown.mjs cutout): { board, film, in, dur <= 20 } -> { src }.
+      try {
+        const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+        const board = String(q.board ?? url.searchParams.get("board") ?? "");
+        if (!/^[\w-]+$/.test(board)) return reply(400, { error: "Which board?" });
+        const film = inside(data, String(q.film ?? ""));
+        if (!film || !/\.(mp4|mov|m4v|webm)$/i.test(film)) return reply(400, { error: "Which film? (a path in the data folder)" });
+        if (!(await exists(film))) return reply(404, { error: "That film is not there." });
+        const dur = Number(q.dur);
+        if (!(dur > 0 && dur <= 20) || !(Number(q.in) >= 0)) return reply(400, { error: "Send in (s) and dur (s, at most 20)" });
+        const { cutout } = await import("./breakdown.mjs");
+        return reply(200, { src: await cutout(data, film, Number(q.in), dur) });
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname.startsWith("/api/studio/") && !guest) {
+      // The Studio's edit files, for Claude: read one (with a plain summary), list them, change one by operations
+      // (electron/studio-ops.mjs). An open Studio picks the change up from the file and shows it in its history.
+      const board = String(url.searchParams.get("board") ?? "");
+      if (!/^[\w-]+$/.test(board)) return reply(400, { error: "Which board? (?board=<board id>)" });
+      const dir = path.join(data, "studio", board);
+      const fileOf = (id) => path.join(dir, `${String(id).replace(/[^a-zA-Z0-9_~-]/g, "_")}.json`);
+      const manifestOf = async (film) => {
+        const full = inside(data, String(film ?? ""));
+        if (!full || !(await exists(full))) return null;
+        return (await breakdownStatus(data, full)).manifest;
+      };
+      const load = async (id, film) => {
+        try {
+          return JSON.parse(await readFile(fileOf(id), "utf8"));
+        } catch {
+          if (!film) return null;
+          return studioDefault(film, await manifestOf(film));
+        }
+      };
+      try {
+        if (url.pathname === "/api/studio/edits" && req.method === "GET") {
+          const names = await readdir(dir).catch(() => []);
+          const out = [];
+          for (const n of names.filter((x) => x.endsWith(".json"))) {
+            const e = JSON.parse(await readFile(path.join(dir, n), "utf8").catch(() => "null"));
+            if (e?.film) out.push({ id: n.replace(/\.json$/, ""), film: e.film, ...(e.name ? { name: e.name } : {}), touched: !!e.touched, clips: e.clips?.length ?? 0, changed: e.history?.at(-1) ?? null });
+          }
+          return reply(200, { edits: out });
+        }
+        if (url.pathname === "/api/studio/edit" && req.method === "GET") {
+          const id = url.searchParams.get("id") ?? "";
+          const e = await load(id, url.searchParams.get("film"));
+          if (!e) return reply(404, { error: "No edit for that id yet: pass &film=<data-relative path> to start from the film's own cut" });
+          return reply(200, { path: path.relative(data, fileOf(id)).split(path.sep).join("/"), summary: summarizeEdit(e), edit: e });
+        }
+        if (url.pathname === "/api/studio/ops" && req.method === "POST") {
+          const { id, film, ops, label, by } = JSON.parse((await body(req)).toString("utf8"));
+          if (!id) return reply(400, { error: "Which edit? Send id (the video's node id on the board)" });
+          const e = await load(id, film);
+          if (!e) return reply(404, { error: "No edit for that id yet: send film too, to start from the film's own cut" });
+          // waveforms for "sounds": the film's peaks file from its breakdown
+          const peaks = async (film) => {
+            const m = await manifestOf(film);
+            const f = m?.peaks && inside(data, m.peaks);
+            return f ? JSON.parse(await readFile(f, "utf8")) : null;
+          };
+          // an op may name its piece by a short ID ("ref": "bako"): its film, part, in and dur fill what the op leaves out
+          for (const o of Array.isArray(ops) ? ops : []) {
+            if (!o || typeof o.ref !== "string") continue;
+            const r = refOfId(o.ref);
+            if (!r) return reply(400, { error: `No ID ${o.ref}` });
+            const sound = r.kind === "sound";
+            for (const [k, v] of Object.entries({ film: r.film, stem: r.stem, in: r.in, dur: r.dur, name: r.name, kind: sound ? "audio" : undefined })) if (o[k] == null && v != null) o[k] = v;
+            delete o.ref;
+          }
+          await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t), peaks });
+          e.history = [...(e.history ?? []), { at: Date.now(), by: by === "you" || by === "board" ? by : "claude", label: String(label || ops.map((o) => o.op).join(", ")).slice(0, 140) }].slice(-200);
+          const full = fileOf(id);
+          await mkdir(dir, { recursive: true });
+          const tmp = `${full}.${process.pid}.${++saves}.tmp`;
+          await writeFile(tmp, `${JSON.stringify(e, null, 2)}\n`);
+          await rename(tmp, full);
+          // Follow Claude: windows that follow open this cut, so its changes are watched as they happen
+          if (by !== "you" && by !== "board") emit("focus", { board, studio: id, film: e.film, label: e.history.at(-1).label, at: Date.now() }, board);
+          return reply(200, { ok: true, results: ops.map((o) => o.result ?? null), summary: summarizeEdit(e) });
+        }
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+      return reply(404, { error: "Studio: GET edits, GET edit, POST ops" });
+    }
     if (url.pathname === "/api/capture" && req.method === "POST") {
       const link = url.searchParams.get("url") ?? "";
       if (!/^https?:\/\//.test(link)) return reply(400, { error: "Not a link" });
+      // `&video=<n|all>` is the same as `#video=<n|all>` on the link: which video of a page with several.
+      const which = url.searchParams.get("video");
+      const asked = which && /^(\d+|all)$/i.test(which) && !/#(?:.*&)?video=/i.test(link) ? `${link.replace(/#.*$/, "")}#video=${which.toLowerCase()}` : link;
       try {
-        return reply(200, await capture(data, url.searchParams.get("board") ?? "drops", link));
+        return reply(200, await capture(data, url.searchParams.get("board") ?? "drops", asked, { guest: !!guest }));
       } catch (err) {
-        return reply(500, { error: String(err.message ?? err) });
+        // 409: the page has several videos and the link does not say which; `videos` lists them, each with its own link.
+        return reply(err.status ?? 500, { error: String(err.message ?? err), ...(err.videos ? { videos: err.videos, title: err.title } : {}) });
+      }
+    }
+    // The videos on a web page, in page order: { url, title, videos: [{ n, name, host, kind, url, title, seconds, link }] }.
+    // Not for guests (the guest rules above do not let them reach it): it reads any public page.
+    if (url.pathname === "/api/page-videos" && req.method === "GET" && !guest) {
+      const link = url.searchParams.get("url") ?? "";
+      if (!publicHttp(link)) return reply(400, { error: "Not a public http(s) link" });
+      try {
+        const found = await pageVideos(link, { describe: url.searchParams.get("describe") !== "0" });
+        const page = link.replace(/#.*$/, "");
+        return reply(200, { url: found.url, title: found.title, videos: found.videos.filter((v) => publicHttp(v.url)).map((v) => videoRow(page, v)) });
+      } catch (err) {
+        return reply(err.status ?? 502, { error: String(err.message ?? err) });
       }
     }
     const full = inside(data, url.searchParams.get("path") ?? "");
@@ -728,6 +1440,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       return reply(200, JSON.parse(await readFile(full, "utf8")));
     }
     if (url.pathname === "/api/file" && req.method === "PUT") {
+      // The free plan has one project: a new board file beyond the first needs Pro. Existing ones always save.
+      if (/^boards\/[\w-]+\.json$/.test(url.searchParams.get("path") ?? "") && !existsSync(full) && (await readdir(path.join(data, "boards"))).some((f) => f.endsWith(".json")) && (await plan()).tier !== "pro") return reply(402, { need: "pro", error: "One project on the free plan. Pro has unlimited projects." });
       const ifMatch = req.headers["x-board-version"];
       if (ifMatch && ifMatch !== (await version())) return reply(409, { error: "Changed meanwhile" });
       const value = JSON.parse((await body(req)).toString("utf8"));
@@ -804,6 +1518,12 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       reveal?.(full);
       return reply(200, { ok: true });
     }
+    if (url.pathname === "/api/open" && req.method === "POST") {
+      // a document on the board, in its own app; only files in the data folder
+      if (!full || !full.startsWith(data + path.sep)) return reply(403, { error: "Not in the data folder" });
+      openFile?.(full);
+      return reply(200, { ok: true });
+    }
     if (url.pathname === "/api/upload" && req.method === "POST") {
       // path = target folder; name = file name. A taken name gets a number.
       await mkdir(full, { recursive: true });
@@ -851,6 +1571,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
           return res.end();
         }
         const full = inside(data, pathname.slice("/files/".length));
+        if (full && (await sendFilmPlan(req, res, url, full))) return;
+        if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
         res.statusCode = 404;
         return res.end();
@@ -858,6 +1580,8 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
       // Board paths that start with "/" live in <data>/public/.
       if (pathname !== "/") {
         const full = inside(path.join(data, "public"), pathname);
+        if (full && (await sendFilmPlan(req, res, url, full))) return;
+        if (full && url.searchParams.has("w") && (await sendSmall(req, res, url, full))) return;
         if (full && (await sendFile(req, res, full))) return;
       }
       await handleUi(req, res);
@@ -879,13 +1603,47 @@ export async function startServer({ data, port, makeUi, reveal, agent, copy, sha
   });
   // Pictures and clips being made finish on their own, whatever the window shows (or with no window at all).
   const stopFollowing = followTakes(data);
+  // Every film an edit uses gets its smooth playback copy and breakdown ready ahead of time, so opening it in the
+  // Studio is instant. Films already done are skipped at once; the rest queue quietly in the background.
+  const warm = setTimeout(() => void prepareEditFilms(data).catch(() => {}), 4000);
+  // Blurred previews for every card in every board file, made once in the background (electron/previews.mjs).
+  let stopPreviews = () => {};
+  const previewsSoon = setTimeout(() => (stopPreviews = previewAll(data)), 6000);
+  // Feedback that could not be sent last time goes now (electron/feedback.mjs).
+  setTimeout(() => void flushOutbox().catch(() => {}), 8000).unref();
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     close() {
+      clearTimeout(warm);
+      clearTimeout(previewsSoon);
+      stopPreviews();
       stopFollowing();
+      stopBreakdowns();
       watcher.close();
       for (const res of clients) res.end();
       server.close();
     },
   };
+}
+
+/** Queue the breakdown of every video file any Studio edit uses (studio/<board>/*.json): the film and each clip's source. */
+async function prepareEditFilms(data) {
+  const { readdir, readFile } = await import("node:fs/promises");
+  const root = path.join(data, "studio");
+  const films = new Set();
+  for (const board of await readdir(root).catch(() => [])) {
+    for (const f of await readdir(path.join(root, board)).catch(() => [])) {
+      if (!f.endsWith(".json")) continue;
+      try {
+        const e = JSON.parse(await readFile(path.join(root, board, f), "utf8"));
+        if (typeof e.film === "string" && /\.(mp4|mov|m4v|webm)$/i.test(e.film)) films.add(e.film);
+        for (const c of e.clips ?? []) if (c.kind === "video" && typeof c.src === "string" && !c.alpha) films.add(c.src);
+      } catch {}
+    }
+  }
+  for (const rel of films) {
+    const full = path.resolve(data, rel);
+    if (!full.startsWith(path.resolve(data) + path.sep)) continue;
+    await startBreakdown(data, full).catch(() => {});
+  }
 }

@@ -2,6 +2,7 @@
 // Dev mode (`pnpm dev`, app not packaged) serves the UI through Vite with hot reload.
 // The built app (`pnpm app`) serves the prebuilt UI from dist/.
 
+import "./threads.mjs";
 import { app, BrowserWindow, clipboard, Menu, session, shell } from "electron";
 import { cpSync, existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
@@ -20,6 +21,9 @@ const dev = !app.isPackaged;
 // app's hidden folder in Library keeps the old name, Film Board: its sound tools only work where they were installed.
 const folder = "Film Board";
 app.setPath("userData", path.join(app.getPath("appData"), folder));
+// FILM_BOARD_PROFILE=<name> runs this copy with its own hidden folder (and its own single-instance lock), so a dev
+// build can run next to the installed app. The sound tools stay shared (see setAudioEnv below).
+if (process.env.FILM_BOARD_PROFILE) app.setPath("userData", path.join(app.getPath("appData"), process.env.FILM_BOARD_PROFILE));
 const data = process.env.FILM_BOARD_DATA || path.join(app.getPath("documents"), "Shutta");
 const oldData = path.join(app.getPath("documents"), "Film Board");
 
@@ -126,7 +130,7 @@ async function agentOptions() {
 
 async function serve() {
   const makeUi = dev ? devUi : builtUi;
-  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
+  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openFile: (full) => void shell.openPath(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com|shutta\.app|([a-z0-9-]+\.)?lemonsqueezy\.com)\//.test(u) && (shell.openExternal(u), true), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
   try {
     return await startServer({ ...options, port, share, join: openRemote });
   } catch (error) {
@@ -220,6 +224,9 @@ function menu() {
 }
 
 process.on("unhandledRejection", (e) => console.error("unhandled:", e));
+// Without this, Electron shows an uncaught error as a modal dialog, and the whole app (its server, so every video
+// and board) waits behind it until someone clicks OK. Log it and keep going.
+process.on("uncaughtException", (e) => console.error("uncaught:", e));
 // The sharing tunnel never outlives the app, however it ends.
 process.on("exit", () => share.stop());
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => (share.stop(), app.exit(0)));

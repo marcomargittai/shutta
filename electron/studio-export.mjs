@@ -1,0 +1,280 @@
+// A Studio edit rendered with ffmpeg: POST /api/studio-export { board, edit, name? } -> { src, seconds, w, h, length }.
+//
+// edit = { length, tracks: [{ id, kind: "video" | "audio", mute, gain }],
+//          clips: [{ id, track, kind: "video" | "still" | "audio", src (data-relative), in (source s), start (timeline s),
+//                    dur, gain (linear), fadeIn, fadeOut, fadeInShape, fadeOutShape }] }
+//
+// Tracks are listed top to bottom: a clip on an earlier video track covers clips on later ones; a muted video track is
+// hidden, a muted audio track silent. Video clips are picture only (their film's sound goes on an audio track as an
+// audio clip with the film as src). A still shows its jpg for dur seconds. Video fades go from and to black; sound
+// fades use the clip's shapes (smooth, linear, exp, log, s). Audio clips are mixed at their gains (clip x track).
+// Picture: 30 fps, 1080 on the short side in the first picture clip's aspect (1080x1920 without one), H.264.
+// An edit with only sound becomes an .m4a (AAC 192k). Files go to media/<board>/made/studio-[<name>-]<time>.<ext>.
+
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { toolEnv } from "./tools.mjs";
+
+const env = toolEnv();
+const SHAPES = { smooth: "qsin", linear: "tri", exp: "exp", log: "log", s: "esin" };
+
+function tool(cmd, args, signal) {
+  return new Promise((resolve, reject) =>
+    execFile(cmd, args, { env, maxBuffer: 64 * 1024 * 1024, ...(signal ? { signal, killSignal: "SIGKILL" } : {}) }, (err, stdout, stderr) => {
+      if (!err) return resolve({ stdout, stderr });
+      if (signal?.aborted) return reject(bad("Export stopped", 499));
+      const lines = String(stderr || err.message).trim().split("\n").filter((l) => l.trim());
+      reject(new Error(`${cmd}: ${lines.slice(-3).join(" / ")}`));
+    }),
+  );
+}
+
+function bad(message, status = 400) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+async function probe(file) {
+  const p = JSON.parse((await tool("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,width,height:stream_side_data=rotation", "-of", "json", file])).stdout);
+  const v = p.streams?.find((s) => s.codec_type === "video");
+  let [w, h] = [Number(v?.width) || 0, Number(v?.height) || 0];
+  const rot = Math.abs(Number(v?.side_data_list?.find((d) => "rotation" in d)?.rotation ?? 0));
+  if (rot % 180 === 90) [w, h] = [h, w];
+  return { w, h, audio: !!p.streams?.some((s) => s.codec_type === "audio") };
+}
+
+/** A speed for sound, as the Studio plays it (faster is higher, like tape), with a trailing comma; nothing at 1. */
+const tempo = (s) => (Math.abs(s - 1) < 1e-4 ? "" : `asetrate=${Math.round(48000 * s)},aresample=48000,`);
+const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
+const f3 = (v) => Math.max(0, v).toFixed(3);
+const even = (v) => Math.max(2, Math.round(v / 2) * 2);
+
+/**
+ * The picture rendered by the Studio itself (gl.ts, frame by frame, so colour, effects, code layers, text, speed and
+ * transitions match the viewer): a session takes the frames (H.264 from the Mac's encoder, or raw) on stdin and writes a silent file; exportEdit then
+ * mixes the sound under it ({ picture }).
+ */
+const renders = new Map();
+export function renderStart(data, w, h, format = "h264") {
+  const W = even(Math.min(4096, Math.max(16, num(w, 1080)))),
+    H = even(Math.min(4096, Math.max(16, num(h, 1920))));
+  const id = Math.random().toString(36).slice(2, 10);
+  const file = path.join(tmpdir(), `shutta-render-${id}.mp4`);
+  // h264: the Studio encodes on the Mac's own encoder and sends Annex B; rgba: raw frames, bottom row first (WebGL)
+  const input =
+    format === "rgba"
+      ? ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${W}x${H}`, "-framerate", "30", "-i", "-", "-vf", "vflip,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
+      : ["-r", "30", "-f", "h264", "-i", "-", "-c:v", "copy", "-bsf:v", "setts=ts=N/(30*TB)"];
+  const p = spawn("nice", ["-n", "5", "ffmpeg", "-hide_banner", "-loglevel", "error", ...input, "-y", file], { env });
+  let err = "";
+  p.stderr.on("data", (d) => (err = (err + d).slice(-2000)));
+  const done = new Promise((resolve) => p.on("close", (code) => resolve(code === 0 ? null : err.trim().split("\n").slice(-2).join(" / ") || `ffmpeg stopped (${code})`)));
+  p.stdin.on("error", () => {});
+  p.on("close", () => {
+    const r = renders.get(id);
+    if (r) r.closed = true;
+  });
+  renders.set(id, { p, file, done, frames: 0, at: Date.now() });
+  return { id, w: W, h: H };
+}
+export async function renderFrame(id, buf) {
+  const r = renders.get(id);
+  if (!r) throw bad("That render is gone", 404);
+  r.frames++;
+  r.at = Date.now();
+  if (r.closed) throw bad("The render stopped");
+  if (!r.p.stdin.write(buf))
+    await new Promise((res, rej) => {
+      const gone = () => rej(bad("The render stopped", 500));
+      r.p.stdin.once("drain", res);
+      r.p.once("close", gone);
+      r.p.stdin.once("error", gone);
+    });
+  return { frames: r.frames };
+}
+export async function renderFinish(data, board, id, edit, name, opts = {}) {
+  const r = renders.get(id);
+  if (!r) throw bad("That render is gone", 404);
+  renders.delete(id);
+  r.p.stdin.end();
+  const err = await r.done;
+  try {
+    if (err) throw new Error(`The render failed: ${err}`);
+    if (!r.frames) throw bad("No frames came");
+    return await exportEdit(data, board, edit, name, { ...opts, picture: r.file });
+  } finally {
+    await rm(r.file, { force: true });
+  }
+}
+export async function renderCancel(id) {
+  const r = renders.get(id);
+  if (!r) return;
+  renders.delete(id);
+  r.p.kill("SIGKILL");
+  await r.done;
+  await rm(r.file, { force: true });
+}
+// a render left open (the window closed mid-way) is dropped after a minute of silence
+setInterval(() => {
+  for (const [id, r] of renders) if (Date.now() - r.at > 60000) void renderCancel(id);
+}, 20000).unref?.();
+
+/**
+ * Export settings (the Studio's Export menu): format mp4 (H.264) | mov (ProRes 422) | m4a | wav (sound only);
+ * short side in pixels (720, 1080, 2160); quality high | standard | small (H.264 only); from/to: a part of the cut.
+ */
+const QUALITY = { high: 16, standard: 20, small: 26 };
+export async function exportEdit(data, board, edit, name, opts = {}) {
+  const picture = opts.picture ?? null;
+  const format = ["mp4", "mov", "m4a", "wav"].includes(opts.format) ? opts.format : "mp4";
+  const side = [720, 1080, 2160].includes(Number(opts.side)) ? Number(opts.side) : 1080;
+  const crf = QUALITY[opts.quality] ?? 18;
+  const from = Math.max(0, num(opts.from)),
+    to = num(opts.to) > from ? num(opts.to) : null;
+  if (!edit || !Array.isArray(edit.clips)) throw bad("No edit");
+  const tracks = new Map((edit.tracks ?? []).map((t, i) => [String(t.id), { ...t, order: i }]));
+  const resolve = (src) => {
+    const full = path.resolve(data, String(src ?? "").replace(/^\/+/, ""));
+    return full.startsWith(data + path.sep) && existsSync(full) ? full : null;
+  };
+  const clips = [];
+  for (const c of edit.clips) {
+    const t = tracks.get(String(c.track)) ?? { mute: false, gain: 1, order: 999 };
+    if (t.mute) continue;
+    // the picture came rendered: only the sound is read here. Text cards exist only in a rendered picture.
+    if ((picture && c.kind !== "audio") || c.kind === "text") continue;
+    const dur = num(c.dur);
+    if (dur <= 0) continue;
+    const file = resolve(c.src);
+    if (!file) throw bad(`Clip ${c.id ?? "?"}: its file is not there (${c.src})`);
+    const kind = ["video", "still", "audio"].includes(c.kind) ? c.kind : "video";
+    const speed = num(c.speed, 1) > 0 ? num(c.speed, 1) : 1;
+    clips.push({ ...c, kind, file, dur, speed, in: Math.max(0, num(c.in)), start: Math.max(0, num(c.start)), gain: num(c.gain, 1) * num(t.gain, 1), order: t.order, fadeIn: Math.max(0, num(c.fadeIn)), fadeOut: Math.max(0, num(c.fadeOut)) });
+  }
+  const length = num(edit.length) > 0 ? num(edit.length) : Math.max(0, ...clips.map((c) => c.start + c.dur));
+  if (!(length > 0)) throw bad("The edit is empty");
+  if (length > 1800) throw bad("The edit is longer than 30 minutes");
+  const live = clips.filter((c) => c.start < length).map((c) => ({ ...c, dur: Math.min(c.dur, length - c.start) }));
+  const pictures = live.filter((c) => c.kind !== "audio");
+  const sounds = live.filter((c) => c.kind === "audio");
+  for (const c of sounds) if (!(await probe(c.file)).audio) throw bad(`Clip ${c.id ?? "?"}: ${c.src} has no sound`);
+  if (!pictures.length && !sounds.length && !picture) throw bad("Nothing to render: every clip is muted or empty");
+  const soundOnly = (!pictures.length && !picture) || format === "m4a" || format === "wav";
+
+  // Size from the first picture clip on the timeline.
+  let [W, H] = [1080, 1920];
+  const own = Array.isArray(edit.size) && edit.size[0] > 0 && edit.size[1] > 0 ? edit.size : null;
+  if (own) [W, H] = own[0] <= own[1] ? [side, even((side * own[1]) / own[0])] : [even((side * own[0]) / own[1]), side];
+  else if (picture) {
+    const { w, h } = await probe(picture);
+    [W, H] = w <= h ? [side, even((side * h) / w)] : [even((side * w) / h), side];
+    if (side === Math.min(w, h)) [W, H] = [w, h];
+  } else if (pictures.length) {
+    const first = [...pictures].sort((a, b) => a.start - b.start || a.order - b.order)[0];
+    const { w, h } = await probe(first.file);
+    if (w && h) [W, H] = w <= h ? [side, even((side * h) / w)] : [even((side * w) / h), side];
+  }
+
+  const inputs = [];
+  const graph = [];
+  let n = 0;
+  if (picture) {
+    inputs.push("-i", picture);
+    n++;
+  } else if (!soundOnly) {
+    graph.push(`color=c=black:s=${W}x${H}:r=30:d=${f3(length)},format=yuv420p[base0]`);
+    // Bottom first: later tracks are lower, so they go down first and earlier tracks over them.
+    const order = [...pictures].sort((a, b) => b.order - a.order || a.start - b.start);
+    let base = "base0";
+    order.forEach((c, k) => {
+      if (c.kind === "still") inputs.push("-loop", "1", "-framerate", "30", "-t", f3(c.dur + 0.1), "-i", c.file);
+      else inputs.push("-ss", f3(c.in), "-t", f3(c.dur * c.speed + 0.1), "-i", c.file);
+      const fi = Math.min(c.fadeIn, c.dur);
+      const fo = Math.min(c.fadeOut, c.dur);
+      const fades = `${fi > 0 ? `,fade=t=in:st=0:d=${f3(fi)}` : ""}${fo > 0 ? `,fade=t=out:st=${f3(c.dur - fo)}:d=${f3(fo)}` : ""}`;
+      graph.push(`[${n}:v]${c.speed !== 1 ? `setpts=PTS/${c.speed.toFixed(4)},` : ""}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,format=yuv420p,trim=duration=${f3(c.dur)},setpts=PTS-STARTPTS${fades},setpts=PTS+${f3(c.start)}/TB[v${k}]`);
+      graph.push(`[${base}][v${k}]overlay=eof_action=pass:repeatlast=0[base${k + 1}]`);
+      base = `base${k + 1}`;
+      n++;
+    });
+    graph.push(`[${base}]null[vout]`);
+  }
+  const mixed = [];
+  sounds.forEach((c, k) => {
+    inputs.push("-ss", f3(c.in), "-t", f3(c.dur * c.speed + 0.05), "-i", c.file);
+    const fi = Math.min(c.fadeIn, c.dur);
+    const fo = Math.min(c.fadeOut, c.dur);
+    const shape = (s) => SHAPES[s] ?? "qsin";
+    const fades = `${fi > 0 ? `,afade=t=in:st=0:d=${f3(fi)}:curve=${shape(c.fadeInShape)}` : ""}${fo > 0 ? `,afade=t=out:st=${f3(c.dur - fo)}:d=${f3(fo)}:curve=${shape(c.fadeOutShape)}` : ""}`;
+    // placed to the sample (48 kHz), not the millisecond: half a millisecond off smears a hit against its neighbours
+    const at = Math.round(c.start * 48000);
+    graph.push(`[${n}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,${tempo(c.speed)}atrim=duration=${f3(c.dur)},asetpts=PTS-STARTPTS,volume=${Math.max(0, c.gain).toFixed(4)}${fades}${at ? `,adelay=${at}S:all=1` : ""}[a${k}]`);
+    mixed.push(`[a${k}]`);
+    n++;
+  });
+  if (mixed.length > 1) graph.push(`${mixed.join("")}amix=inputs=${mixed.length}:normalize=0:dropout_transition=0:duration=longest,apad,atrim=duration=${f3(length)}[aout]`);
+  else if (mixed.length === 1) graph.push(`${mixed[0]}apad,atrim=duration=${f3(length)}[aout]`);
+  else graph.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${f3(length)}[aout]`);
+
+  if (edit.glue) {
+    // the cut's soft limiter on the whole mix (src/studio/model.ts Edit.glue), the same curve the viewer plays
+    const last = graph.length - 1;
+    graph[last] = graph[last].replace(/\[aout\]$/, "[araw]");
+    const g = edit.glue;
+    // same curves as glueAt in src/studio/model.ts
+    let f = "tanh(1.05*0.89*tanh(val(CH))/tanh(1.2))/tanh(1.05)";
+    if (typeof g === "object") {
+      const c = Number(g.ceiling) || 1, k = (Number(g.knee) || 0.5) * c, G = 10 ** ((Number(g.gain) || 0) / 20);
+      f = `st(0,tanh(val(CH))/tanh(1.2)*0.89*${G.toFixed(6)});st(1,abs(ld(0)));if(lt(ld(1),${k.toFixed(6)}),ld(0),sgn(ld(0))*(${k.toFixed(6)}+${(c - k).toFixed(6)}*tanh((ld(1)-${k.toFixed(6)})/${(c - k).toFixed(6)})))`;
+    }
+    graph.push(`[araw]aeval=exprs='${f.replace("CH", "0")}|${f.replace("CH", "1")}':c=same[aout]`);
+  }
+  const slug = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  const d = new Date();
+  const pad = (v, k = 2) => String(v).padStart(k, "0");
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${pad(d.getMilliseconds(), 3)}`;
+  const ext = soundOnly ? (format === "wav" ? "wav" : "m4a") : format === "mov" ? "mov" : "mp4";
+  const rel = `media/${board}/made/studio-${slug ? `${slug}-` : ""}${stamp}.${ext}`;
+  const out = path.join(data, rel);
+  await mkdir(path.dirname(out), { recursive: true });
+  const tmp = `${out}.tmp.${ext}`;
+  const args = ["-hide_banner", "-loglevel", "error", "-nostdin", ...inputs, "-filter_complex", graph.join(";")];
+  if (picture && !soundOnly) {
+    const { w: pw, h: ph } = await probe(picture);
+    const same = pw === W && ph === H && format === "mp4" && crf === 18;
+    if (same) args.push("-map", "0:v", "-c:v", "copy");
+    else {
+      args.push("-map", "0:v", "-vf", `scale=${W}:${H}:flags=lanczos`);
+      if (format === "mov") args.push("-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le");
+      else args.push("-c:v", "libx264", "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p");
+    }
+  } else if (!soundOnly) {
+    args.push("-map", "[vout]");
+    if (format === "mov") args.push("-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-r", "30");
+    else args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", String(crf), "-pix_fmt", "yuv420p", "-r", "30");
+  }
+  args.push("-map", "[aout]");
+  if (ext === "wav") args.push("-c:a", "pcm_s24le");
+  else if (ext === "mov") args.push("-c:a", "pcm_s16le");
+  else args.push("-c:a", "aac", "-b:a", format === "m4a" ? "256k" : "192k");
+  args.push("-ar", "48000");
+  // a part of the cut: from..to
+  if (from > 0) args.push("-ss", f3(from));
+  args.push("-t", f3((to ?? length) - from));
+  if (ext === "mp4" || ext === "m4a" || ext === "mov") args.push("-movflags", "+faststart");
+  args.push("-y", tmp);
+  const t0 = Date.now();
+  try {
+    await tool("nice", ["-n", "5", "ffmpeg", ...args], opts.signal);
+    await rename(tmp, out);
+  } catch (err) {
+    await rm(tmp, { force: true });
+    if (opts.signal?.aborted) throw bad("Export stopped", 499);
+    throw new Error(`The render failed: ${err.message}`);
+  }
+  return { src: rel, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
+}

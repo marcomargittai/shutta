@@ -1390,6 +1390,41 @@
           "default": "720p"
         }
       ]
+    },
+    {
+      "id": "higgsfield-soul",
+      "name": "Higgsfield Soul",
+      "best": "Fashion and editorial photography with a real camera feel (Higgsfield, your own key)",
+      "by": "higgsfield",
+      "refs": [],
+      "params": [
+        {
+          "name": "aspect_ratio",
+          "type": "select",
+          "options": [
+            "1:1",
+            "4:3",
+            "3:4",
+            "3:2",
+            "2:3",
+            "5:4",
+            "4:5",
+            "16:9",
+            "9:16",
+            "21:9"
+          ],
+          "default": "16:9"
+        },
+        {
+          "name": "resolution",
+          "type": "select",
+          "options": [
+            "2K",
+            "4K"
+          ],
+          "default": "2K"
+        }
+      ]
     }
   ],
   "video": [
@@ -3557,6 +3592,55 @@
         "video"
       ],
       "params": []
+    },
+    {
+      "id": "higgsfield-kling-2.5-turbo-pro",
+      "name": "Higgsfield Kling 2.5 Turbo Pro",
+      "best": "Kling from a start picture or from words, through Higgsfield (your own key)",
+      "by": "higgsfield",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "duration",
+          "type": "select",
+          "options": [
+            5,
+            10
+          ],
+          "default": 5
+        },
+        {
+          "name": "negative_prompt",
+          "type": "text"
+        },
+        {
+          "name": "cfg_scale",
+          "type": "number",
+          "default": 0.5
+        }
+      ]
+    },
+    {
+      "id": "higgsfield-hailuo-2.3",
+      "name": "Higgsfield Hailuo 2.3",
+      "best": "Lively motion and people from a start picture or from words, through Higgsfield (your own key)",
+      "by": "higgsfield",
+      "refs": [
+        "start_frame"
+      ],
+      "params": [
+        {
+          "name": "duration",
+          "type": "select",
+          "options": [
+            6,
+            10
+          ],
+          "default": 6
+        }
+      ]
     }
   ]
 }

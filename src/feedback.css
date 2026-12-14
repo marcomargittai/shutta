@@ -1,0 +1,13 @@
+/* Feedback (src/Feedback.tsx): one box in a pop by the zoom row. Theme variables only. */
+.fb-pop {
+  width: 300px; padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2); z-index: 1000;
+}
+.fb-pop.fb-hide { visibility: hidden !important; }
+.fb-text { width: 100%; resize: none; min-height: 84px; line-height: 1.45; }
+.fb-email { width: 100%; }
+.fb-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-muted); cursor: pointer; user-select: none; }
+.fb-check input { margin: 0; accent-color: var(--ink); }
+.fb-send { align-self: flex-end; padding: 6px 14px; }
+.fb-error { margin: 0; font-size: 12px; color: var(--ink-muted); }
+.fb-done { margin: 0; padding: 6px 2px; font-size: 13px; color: var(--ink); }

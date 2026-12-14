@@ -1,0 +1,16 @@
+/* The first-start check (src/Setup.tsx). Neutral: theme variables only. */
+.setup-card {
+  position: fixed; left: 16px; bottom: 72px; z-index: 900; width: 320px;
+  display: grid; gap: 10px; padding: 14px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-l); box-shadow: var(--shadow-2);
+}
+.setup-title { font-weight: 600; }
+.setup-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+.setup-row p { margin: 0; color: var(--ink-body); font-size: 12px; line-height: 1.45; }
+.setup-row.quiet p { color: var(--ink-muted); }
+.setup-row button, .setup-link { border: 1px solid var(--line); border-radius: var(--r-s); padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+.setup-link { color: var(--ink); text-decoration: none; }
+.setup-link:hover { background: var(--hover); }
+.setup-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.setup-foot:empty { display: none; }
+.setup-foot button { font-size: 12px; color: var(--ink-muted); }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "./copy";
 import { onPresence, type Person } from "./live";
+import { Pop } from "./Pop";
 import type { Node } from "./types";
 
 /**
@@ -9,7 +10,11 @@ import type { Node } from "./types";
  * what they selected; everyone else sees them live. Edits arrive as file changes, like any save.
  */
 
-const COLORS = ["#ff5a8a", "#bf5af2", "#30d158", "#64d2ff", "#ffd60a", "#ff6482", "#5e5ce6", "#66d4cf"];
+/** People are told apart by soft tones from the theme (--peer-1 to --peer-8 in theme.css). */
+const COLORS = Array.from({ length: 8 }, (_, i) => `var(--peer-${i + 1})`);
+/** Colours saved before the theme tokens, mapped onto them. */
+const OLD = ["#ff5a8a", "#bf5af2", "#30d158", "#64d2ff", "#ffd60a", "#ff6482", "#5e5ce6", "#66d4cf"];
+const tone = (c: string) => (OLD.includes(c) ? COLORS[OLD.indexOf(c)] : c);
 
 export type Me = { id: string; name: string; color: string };
 
@@ -81,14 +86,14 @@ export function Cursors({ people, page, byId }: { people: Map<string, Person>; p
           <div key={p.id}>
             {p.selected.map((id) => {
               const n = byId.get(id);
-              return n ? <div key={id} className="peer-sel" style={{ left: n.x, top: n.y, width: n.w, height: n.h, borderColor: p.color }} /> : null;
+              return n ? <div key={id} className="peer-sel" style={{ left: n.x, top: n.y, width: n.w, height: n.h, borderColor: tone(p.color) }} /> : null;
             })}
             {p.cursor ? (
               <div className="peer-cursor" style={{ left: p.x, top: p.y }}>
                 <svg viewBox="0 0 16 16" width="16" height="16">
-                  <path d="M2 1.5 L13.5 8 L8.2 9.2 L5.6 14.5 Z" fill={p.color} stroke="#000" strokeWidth="0.8" strokeLinejoin="round" />
+                  <path d="M2 1.5 L13.5 8 L8.2 9.2 L5.6 14.5 Z" style={{ fill: tone(p.color), stroke: "var(--surface)" }} strokeWidth="0.8" strokeLinejoin="round" />
                 </svg>
-                <span style={{ background: p.color }}>{p.name}</span>
+                <span style={{ background: tone(p.color) }}>{p.name}</span>
               </div>
             ) : null}
           </div>
@@ -104,13 +109,13 @@ export function People({ people, me, onGo }: { people: Map<string, Person>; me: 
   return (
     <div className="people">
       {list.slice(0, 5).map((p) => (
-        <button key={p.id} className="person" style={{ background: p.color }} onClick={() => onGo(p)} title={`${p.name}${p.guest ? " (invited)" : ""}: go to where they are`}>
+        <button key={p.id} className="person" style={{ background: tone(p.color) }} onClick={() => onGo(p)} title={`${p.name}${p.guest ? " (invited)" : ""}: go to where they are`}>
           {p.name.slice(0, 1).toUpperCase()}
         </button>
       ))}
       {list.length > 5 ? <span className="person more">+{list.length - 5}</span> : null}
       {me ? (
-        <span className="person me" style={{ background: me.color }} title={`You: ${me.name}`}>
+        <span className="person me" style={{ background: tone(me.color) }} title={`You: ${me.name}`}>
           {me.name.slice(0, 1).toUpperCase()}
         </span>
       ) : null}
@@ -126,16 +131,14 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  // opens under the share button; closes on a click outside it or Esc (Pop), the button itself toggles it
+  const [at] = useState(() => document.querySelector(".share-btn")?.getBoundingClientRect() ?? new DOMRect(window.innerWidth - 360, 8, 0, 32));
   useEffect(() => {
     void fetch(`/api/share?board=${encodeURIComponent(board)}`)
       .then((r) => r.json())
       .then(setStatus)
       .catch(() => {});
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Element) && !(e.target as Element).closest(".share-btn") && onClose();
-    window.addEventListener("pointerdown", away);
-    return () => window.removeEventListener("pointerdown", away);
-  }, [board, onClose]);
+  }, [board]);
   const link = status?.invites.find((i) => i.board === board)?.link ?? null;
   const invite = async () => {
     setBusy(true);
@@ -159,7 +162,7 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
   };
   const here = [...people.values()];
   return (
-    <div className="share-pop" ref={box} onPointerDown={(e) => e.stopPropagation()}>
+    <Pop at={at} align="end" onClose={onClose} keep=".share-btn" className="share-pop">
       <div className="share-title">Share {boardName}</div>
       <p className="share-sub">Anyone with the link can open this project and work on it with you, live, in Shutta or a browser. It works while Shutta is open on this Mac; what they make uses your ElevenLabs credits and your Claude.</p>
       {link ? (
@@ -186,7 +189,7 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
         {here.length ? (
           here.map((p) => (
             <div key={p.id} className="share-person">
-              <i style={{ background: p.color }} />
+              <i style={{ background: tone(p.color) }} />
               {p.name}
               {p.guest ? <small>invited</small> : null}
             </div>
@@ -207,7 +210,7 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
             ))}
         </div>
       ) : null}
-    </div>
+    </Pop>
   );
 }
 

@@ -1,7 +1,12 @@
 node_modules/
 dist/
+dist-artifact/
 release/
 .pnpm-store/
 .DS_Store
 *.tsbuildinfo
 .claude/
+vendor/
+/feedback-report.md
+/private/
+site/assets/signature-src.webp

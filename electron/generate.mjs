@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { higgsfieldTakeStatus, isHiggsfieldModel, isHiggsfieldTake, startHiggsfield } from "./higgsfield.mjs";
 
 const API = "https://api.elevenlabs.io/v1";
 let cached = null;
@@ -93,8 +94,9 @@ const MIME = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
 
 /** A reference for the API: a take we made (by generation id), or a local file sent inline. */
 async function reference(data, ref) {
-  if (ref.generation) return { type: "generation", generation_id: ref.generation };
-  const rel = String(ref.path ?? "");
+  if (ref.generation && !isHiggsfieldTake(ref.generation)) return { type: "generation", generation_id: ref.generation };
+  // a Higgsfield take goes inline, from its downloaded file
+  const rel = ref.generation ? await madeHere(data, ref.generation) : String(ref.path ?? "");
   const full = path.resolve(rel.startsWith("/") ? path.join(data, "public", rel) : path.join(data, rel));
   if (!full.startsWith(data)) throw new Error("A reference is outside the data folder.");
   const info = await stat(full);
@@ -102,6 +104,16 @@ async function reference(data, ref) {
   const mime = MIME[path.extname(full).toLowerCase()];
   if (!mime) throw new Error(`${path.basename(full)} is not a picture, clip or sound the generator can use.`);
   return { type: "inline_base64", content_base64: (await readFile(full)).toString("base64"), mime_type: mime };
+}
+
+/** The data-relative file of a take made earlier, by its id. */
+async function madeHere(data, id) {
+  const { readdir } = await import("node:fs/promises");
+  const clean = String(id).replace(/[^\w-]+/g, "");
+  for (const board of await readdir(path.join(data, "media")).catch(() => [])) {
+    for (const ext of [".png", ".jpg", ".webp", ".mp4"]) if (existsSync(path.join(data, "media", board, "generated", `${clean}${ext}`))) return `media/${board}/generated/${clean}${ext}`;
+  }
+  throw new Error("A reference take is not on this Mac yet.");
 }
 
 /** Plain words for what went wrong. */
@@ -201,6 +213,7 @@ async function measureDone(id, result) {
  * Each role becomes the model's field: images and reference_images are lists, start_frame and end_frame single.
  */
 export async function start(data, job) {
+  if (!FAKE && isHiggsfieldModel(job.model_id)) return startHiggsfield(data, job); // electron/higgsfield.mjs
   if (FAKE) return Array.from({ length: Math.max(1, Math.min(4, Number(job.count) || 1)) }, () => ({ id: `fake${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, kind: job.kind === "video" ? "video" : "image" }));
   const key = await getKey();
   if (!key) throw Object.assign(new Error("Add your ElevenLabs API key first."), { code: "key" });
@@ -236,6 +249,7 @@ const downloading = new Map();
 
 /** Where a job stands. Finished files are downloaded once; failed ones say why. */
 export async function status(data, board, kind, id) {
+  if (isHiggsfieldTake(id)) return higgsfieldTakeStatus(data, board, id);
   if (FAKE) {
     const started = parseInt(id.slice(4, 12), 36);
     if (Date.now() - started < 3000) return { id, status: "generating" };
@@ -311,7 +325,7 @@ export async function makeSound(data, board, job) {
     body = { text, ...(job.seconds ? { duration_seconds: Math.max(0.5, Math.min(22, Number(job.seconds))) } : {}) };
   } else {
     url = `${API}/music?output_format=mp3_44100_128`;
-    body = { prompt: text, music_length_ms: Math.round(Math.max(5, Math.min(300, Number(job.seconds) || 20)) * 1000) };
+    body = { prompt: text, music_length_ms: Math.round(Math.max(5, Math.min(300, Number(job.seconds) || 20)) * 1000), ...(job.instrumental ? { force_instrumental: true } : {}) };
   }
   const r = await fetch(url, { method: "POST", headers: { "xi-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
   if (!r.ok) throw new Error(explain(r.status, await r.json().catch(() => ({}))));

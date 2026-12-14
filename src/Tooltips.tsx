@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * Small dark tooltips instead of the system's slow ones. Any element with a `title` gets one after a short pause.
@@ -44,10 +44,19 @@ export function Tooltips() {
       window.removeEventListener("wheel", hide);
     };
   }, []);
+  // measured once on screen: a long tip near an edge moves in so all of it shows
+  const el = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!tip || !el.current) return setShift(0);
+    const w = el.current.offsetWidth;
+    const lo = 8 + w / 2,
+      hi = window.innerWidth - 8 - w / 2;
+    setShift((lo > hi ? window.innerWidth / 2 : Math.max(lo, Math.min(tip.x, hi))) - tip.x);
+  }, [tip]);
   if (!tip) return null;
-  const left = Math.max(80, Math.min(tip.x, window.innerWidth - 80));
   return (
-    <div className={`tip${tip.below ? " below" : ""}`} style={{ left, top: tip.y }}>
+    <div ref={el} className={`tip${tip.below ? " below" : ""}`} style={{ left: tip.x + shift, top: tip.y }}>
       {tip.label}
       {tip.key ? <kbd>{tip.key}</kbd> : null}
     </div>
