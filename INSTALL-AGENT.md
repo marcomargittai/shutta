@@ -23,12 +23,15 @@ uname -m; sw_vers -productVersion; git --version; node -v; pnpm -v; ls -d /Appli
 
   ```bash
   curl -fsSL https://get.pnpm.io/install.sh | sh -
-  export PNPM_HOME="$HOME/Library/pnpm"; export PATH="$PNPM_HOME:$PATH"
+  export PNPM_HOME="$HOME/Library/pnpm"; export PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH"
   pnpm env use --global lts
+  hash -r; node -v; pnpm -v
   ```
 
+  Keep that `export` line in every later command you run (each new shell needs it until the user opens a new Terminal window).
+
   If only pnpm is missing and Node is fine, `corepack enable pnpm` works too. If that fails on permissions, use the lines above.
-- Shutta is already there (`/Applications/Shutta.app` or `~/Developer/shutta`): this is an update. Go to "Update" at the bottom.
+- `~/Developer/shutta` already exists: this is an update. Go to "Update" at the bottom. (A Shutta in `/Applications` without that folder may belong to another user on this Mac: install as normal.)
 
 ## 1. Get the code (under a minute)
 
