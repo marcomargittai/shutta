@@ -54,7 +54,7 @@ bash scripts/fetch-tools.sh
 pnpm install-app
 ```
 
-This builds Shutta and copies it to `/Applications/Shutta.app`. Because it was built on this Mac, it opens without the "unidentified developer" warning. A line about skipped notarization is normal.
+This builds Shutta and copies it to `/Applications/Shutta.app` (or `~/Applications` when the user is not an admin). Because it was built on this Mac, it opens without the "unidentified developer" warning. A line about skipped notarization is normal.
 
 ## 4. Claude (seconds)
 
