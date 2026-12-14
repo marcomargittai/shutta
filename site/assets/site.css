@@ -888,3 +888,7 @@ footer a:hover { color: var(--ink); }
 }
 
 [hidden] { display: none !important; }
+
+/* Phones only: Shutta installs on a Mac, so say so under the button. */
+.phone-note { display: none; margin: 14px auto 0; font-size: 14px; color: #9a9a9a; text-align: center; }
+@media (max-width: 720px) and (pointer: coarse), (max-width: 520px) { .phone-note { display: block; } }
