@@ -293,6 +293,7 @@ function measure(url: string, video: boolean): Promise<{ w: number; h: number } 
 
 export function App() {
   const [boards, setBoards] = useState<BoardInfo[]>([]);
+  const [listed, setListed] = useState(false);
   // A link can open a place: ?board=&page=&studio=&nodes=a,b (Claude opens the same Shutta in its own window this way)
   const [focus, setFocus] = useState<Focus | null>(() => {
     const q = new URLSearchParams(location.search);
@@ -321,7 +322,10 @@ export function App() {
     () =>
       fetch("/api/boards")
         .then((r) => r.json())
-        .then((list: BoardInfo[]) => setBoards(list)),
+        .then((list: BoardInfo[]) => {
+          setBoards(list);
+          setListed(true);
+        }),
     [],
   );
   useEffect(() => {
@@ -346,6 +350,18 @@ export function App() {
     if (guest === null) return;
     if (boards.length && !boards.some((b) => b.id === board)) open(boards[0].id);
   }, [boards, board, guest]);
+  // The very first start: no projects yet. Make one, so the board opens on a real (empty) project, not an error.
+  const madeFirst = useRef(false);
+  useEffect(() => {
+    if (guest !== false || !listed || boards.length || madeFirst.current) return;
+    madeFirst.current = true;
+    const name = "My first project";
+    void fetch(fileApi(slug(name)), { method: "PUT", body: JSON.stringify(projectTemplate(name, "story")) }).then(async (r) => {
+      if (!r.ok) return;
+      await refresh();
+      open(slug(name));
+    });
+  }, [guest, listed, boards, refresh]);
   /** A new project is a new board file, made from the template. */
   const newProject = async (structure: Structure) => {
     const taken = new Set(boards.map((b) => b.id));
@@ -370,7 +386,7 @@ export function App() {
     <>
       <Tooltips />
       {guest === false ? <SetupCheck /> : null}
-      {guest === null ? null : (
+      {guest === null || (guest === false && !boards.some((b) => b.id === board)) ? null : (
         <Canvas key={board} board={board} boards={boards} me={me} guest={guest} focus={focus?.board === board ? focus : null} onJoin={join} onBoard={open} onNewProject={(structure) => void newProject(structure)} onDeleteProject={() => void deleteProject()} onBoardsChanged={refresh} />
       )}
       {guest !== null && !me ? (
