@@ -4,7 +4,7 @@ A film board for your Mac: references, shot-by-shot breakdowns, and pictures and
 
 ![A Shutta board](docs/screenshot.png)
 
-**Free and open source (AGPL-3.0). Support: https://shutta.app/support**
+**Free and open source (AGPL-3.0). Support: https://shutta.marcomargittai.com/support**
 
 ## Requirements
 

@@ -14,8 +14,8 @@
 
 ## Site
 
-- [Home](https://shutta.app/index.html): what Shutta does, in four steps
-- [Install](https://shutta.app/download.html): the install prompt (there is no separate app download; Shutta is built on the Mac by an agent)
-- [Open source and support](https://shutta.app/support.html)
-- [Privacy](https://shutta.app/privacy.html)
-- [Terms](https://shutta.app/terms.html)
+- [Home](https://shutta.marcomargittai.com/index.html): what Shutta does, in four steps
+- [Install](https://shutta.marcomargittai.com/download.html): the install prompt (there is no separate app download; Shutta is built on the Mac by an agent)
+- [Open source and support](https://shutta.marcomargittai.com/support.html)
+- [Privacy](https://shutta.marcomargittai.com/privacy.html)
+- [Terms](https://shutta.marcomargittai.com/terms.html)

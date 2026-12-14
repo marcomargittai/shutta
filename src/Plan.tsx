@@ -5,7 +5,7 @@ import { Pop } from "./Pop";
 /**
  * Shutta's plans (electron/license.mjs): Free is everything in one project, Pro is unlimited projects and inviting
  * people in. A quiet row in the project switcher's menu says which one this Mac has and opens the plan's pop (paste a
- * license key, Activate, Manage on shutta.app). Any request the server answers 402 { need: "pro" } opens the same pop
+ * license key, Activate, Manage on shutta.marcomargittai.com). Any request the server answers 402 { need: "pro" } opens the same pop
  * with one line about why (src/main.tsx watches for it). An update notice (electron/updates.mjs) is a row there too,
  * only when the site has a newer version.
  */
@@ -13,7 +13,7 @@ import { Pop } from "./Pop";
 export type PlanInfo = { tier: "free" | "pro"; licensing?: boolean; key?: string; email?: string; renews?: string; name?: string; error?: string };
 type UpdateInfo = { current: string; update: { version: string; url: string; notes?: string } | null };
 
-const PRICING = "https://shutta.app/pricing";
+const PRICING = "https://shutta.marcomargittai.com/pricing";
 const OPEN = "shutta:plan";
 
 /** Open the plan's pop: beside a rect (from the menu), or in the middle of the window with a reason (a 402). */

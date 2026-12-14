@@ -47,7 +47,7 @@
 //   GET/POST /api/support         the "support Shutta" card's state (electron/support.mjs; this Mac only)
 //   GET  /api/plan[?check=1]  { tier: free|pro, email?, renews?, error? } (electron/license.mjs; this Mac only). POST { key } activates,
 //                    DELETE removes. Free: one project; a new board file or an invite answers 402 { need: "pro" }.
-//   GET  /api/update  { current, update: { version, url, notes } | null } from https://shutta.app/latest.json (electron/updates.mjs)
+//   GET  /api/update  { current, update: { version, url, notes } | null } from https://shutta.marcomargittai.com/latest.json (electron/updates.mjs)
 //   GET  /files/<relative path>       media from the data folder, with byte ranges (video seeking needs them);
 //                                     ?w=<px> (and ?t=<s> for a film) answers a small cached JPEG (electron/thumbs.mjs)
 //   GET  /<path>                      a file in <data>/public/ (board paths that start with "/")

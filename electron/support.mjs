@@ -7,7 +7,7 @@
 import { readFile, writeFile, rename } from "node:fs/promises";
 import path from "node:path";
 
-export const DONATE_URL = "https://shutta.app/support";
+export const DONATE_URL = "https://shutta.marcomargittai.com/support";
 
 const DAY = 24 * 60 * 60 * 1000;
 let state = null;

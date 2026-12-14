@@ -47,7 +47,7 @@ const post = (body: object) => fetch("/api/support", { method: "POST", body: JSO
 /** The permanent quiet row in the project menu. */
 export function SupportRow({ close }: { close: () => void }) {
   return (
-    <button className="pm-quiet" title="Shutta is free and open source" onClick={() => (close(), openSupport("https://shutta.app/support"))}>
+    <button className="pm-quiet" title="Shutta is free and open source" onClick={() => (close(), openSupport("https://shutta.marcomargittai.com/support"))}>
       <span className="sb-micon">{Icon.heart(false)}</span>
       <span className="sb-mname">Support Shutta</span>
     </button>

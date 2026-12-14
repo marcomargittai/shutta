@@ -1,8 +1,8 @@
-// Is there a newer Shutta? Reads https://shutta.app/latest.json ({ version, url, notes }) at start and every 6 hours
+// Is there a newer Shutta? Reads https://shutta.marcomargittai.com/latest.json ({ version, url, notes }) at start and every 6 hours
 // and compares it to this app's version. Only a notice: the user downloads the new version from `url` themselves
 // (updating by itself needs a signed app, which comes later).
 
-const FEED = "https://shutta.app/latest.json";
+const FEED = "https://shutta.marcomargittai.com/latest.json";
 const EVERY = 6 * 60 * 60 * 1000;
 
 let latest = null; // { version, url, notes }
@@ -37,7 +37,7 @@ async function check() {
     if (!res.ok) return;
     const j = await res.json();
     // Only links on Shutta's own site open from the app (see openUrl in main.mjs).
-    if (typeof j?.version !== "string" || typeof j?.url !== "string" || !/^https:\/\/shutta\.app\//.test(j.url)) return;
+    if (typeof j?.version !== "string" || typeof j?.url !== "string" || !/^https:\/\/shutta\.marcomargittai\.com\//.test(j.url)) return;
     latest = { version: j.version.slice(0, 40), url: j.url, notes: typeof j.notes === "string" ? j.notes.slice(0, 2000) : "" };
   } catch {
     // offline: keep what we knew
