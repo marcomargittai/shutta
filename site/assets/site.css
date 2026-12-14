@@ -886,3 +886,5 @@ footer a:hover { color: var(--ink); }
   .drawer-panel, .drawer-bg, .drawer-body > * { transition: none; }
   .timelinev .ph, .flowv path { animation: none; }
 }
+
+[hidden] { display: none !important; }

@@ -6,9 +6,9 @@ const INSTALL_PROMPT = "Install Shutta on my Mac. Read https://raw.githubusercon
 // The code.
 const GITHUB_URL = "https://github.com/marcomargittai/shutta";
 // Donations: a Stripe payment link where people choose the amount (cards, Apple Pay). Every [data-donate] reads it.
-const DONATE_URL = "https://DONATE_URL_PLACEHOLDER";
+const DONATE_URL = ""; // empty until the Stripe link exists: the buttons then stay hidden
 // GitHub Sponsors. Every [data-sponsors] reads it.
-const SPONSORS_URL = "https://SPONSORS_URL_PLACEHOLDER";
+const SPONSORS_URL = ""; // empty until GitHub Sponsors is set up
 // Marco's profiles, shown as icon buttons in the About section and the footer.
 const LINKEDIN_URL = "https://www.linkedin.com/in/marco-margittai-835797227/";
 const INSTAGRAM_URL = "https://www.instagram.com/marcomargittai/";
@@ -18,8 +18,9 @@ const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const phone = window.matchMedia("(max-width: 720px)");
 
 document.querySelectorAll("[data-github]").forEach((a) => (a.href = GITHUB_URL));
-document.querySelectorAll("[data-donate]").forEach((a) => (a.href = DONATE_URL));
-document.querySelectorAll("[data-sponsors]").forEach((a) => (a.href = SPONSORS_URL));
+// A link that is not set up yet is not drawn, so nobody lands on a broken page.
+document.querySelectorAll("[data-donate]").forEach((a) => (DONATE_URL ? (a.href = DONATE_URL) : (a.hidden = true)));
+document.querySelectorAll("[data-sponsors]").forEach((a) => (SPONSORS_URL ? (a.href = SPONSORS_URL) : (a.hidden = true)));
 const SOCIAL = { linkedin: LINKEDIN_URL, instagram: INSTAGRAM_URL, x: X_URL };
 document.querySelectorAll("[data-social]").forEach((a) => (a.href = SOCIAL[a.getAttribute("data-social")] || "#"));
 document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = String(new Date().getFullYear())));
