@@ -48,7 +48,7 @@ Tell the user:
 - Boards live in `~/Documents/Shutta`.
 - The sound tools (breaking a film's sound into voice, music and effects) install from inside the app the first time they are needed, about 0.8 GB.
 - Optional keys, pasted inside the app: ElevenLabs and Higgsfield for making pictures, clips and voices (project menu, Connectors).
-- Shutta is free and open source (AGPL-3.0). Support it: https://shutta.app/support
+- Shutta is free and open source (AGPL-3.0). Support it: https://shutta.marcomargittai.com/support
 
 ## Update later
 
