@@ -35,3 +35,5 @@ Only the maintainer merges into `main`.
 ## License and CLA
 
 Shutta is licensed under the GNU Affero General Public License v3 (`LICENSE`). To keep the project able to offer other licenses later (for example a commercial license), every contributor signs the Contributor License Agreement in `CLA.md`. You keep the copyright to your work; the CLA gives the maintainer the right to license it, including under other terms.
+
+In plain words: by sending a contribution you agree that it comes under the AGPL-3.0 like the rest of the project, and that you also grant Marco Margittai the right to relicense it, for example under a commercial license next to the AGPL. Why: if every contributor kept the sole right to their lines, the project could never be offered under a second license, even with everyone's goodwill, because it would need every author's permission. This way the project can be dual-licensed later without chasing anyone. You still own your work and can use it anywhere else. The full text is `CLA.md`, and it wins if the two differ.

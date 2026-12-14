@@ -5,7 +5,7 @@ Shutta: a film's sound design, measured, and how the sound answers the picture.
 
 1. Stems: htdemucs splits the sound into drums, bass, other and vocals. They are cached as <out>/stems/<stem>.wav
    (mono, 22.05 kHz; layers.py writes the same files when it runs first), so a film is only split once.
-2. The sound design (the method of the Tunnelvision sound study): energy share per stem, the loudness arc in tenths,
+2. The sound design (the method of a sound design study): energy share per stem, the loudness arc in tenths,
    dynamic range, hits (sharp rises in the mix) and how many land on cuts, how much music runs under, tempo from the
    drum stem, key, quiet dips and what follows them, risers, the ending, band balance.
 3. Picture and sound: every frame is compared with the one before. Visual events are the cuts, flashes (a sudden

@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 import { cachedThumb, thumb, thumbable } from "./thumbs.mjs";
 
 const LONG = 5;
@@ -35,7 +36,7 @@ function grid(w, h) {
 /** The sketch of one picture (absolute path of a small copy), or null. */
 function sketch(small, gw, gh) {
   return new Promise((resolve) => {
-    const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+    const env = toolEnv();
     const child = spawn("nice", ["-n", "10", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", small, "-frames:v", "1", "-vf", `scale=${gw}:${gh}:flags=area`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { env, stdio: ["ignore", "pipe", "ignore"] });
     const parts = [];
     child.stdout.on("data", (c) => parts.push(c));

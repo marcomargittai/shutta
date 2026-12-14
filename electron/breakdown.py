@@ -581,7 +581,9 @@ def stage_words():
         log("words: the voice stem is silent")
         return
     src = os.path.join(out, voice["src"]) if voice and os.path.exists(os.path.join(out, voice["src"])) else film
-    exe = shutil.which("whisper") or next((p for p in ("/opt/homebrew/bin/whisper", "/usr/local/bin/whisper") if os.path.exists(p)), None)
+    # the one installed next to this Python (electron/sound-setup.mjs) first, then one on the PATH (Homebrew's)
+    own = os.path.join(os.path.dirname(sys.executable), "whisper")
+    exe = (own if os.path.exists(own) else None) or shutil.which("whisper") or next((p for p in ("/opt/homebrew/bin/whisper", "/usr/local/bin/whisper") if os.path.exists(p)), None)
     if not exe:
         log("words: no whisper on this Mac")
         return

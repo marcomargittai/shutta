@@ -199,7 +199,7 @@ export function contextFor(opts: { board: string; boardName: string; page: strin
   const { target, selected, nodes, named } = opts;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const lines: string[] = [`Project: ${opts.boardName} (board ${opts.board}), page "${opts.pageName}" (${opts.page}). Run right away: ${opts.autoRun ? "on for images" : "off"}.`];
-  if (opts.beats?.length) lines.push(`This project's beats, in order: ${opts.beats.join(", ")}. A block's beat is one of these.`);
+  // Beats and blocks are retired: the project's beats are no longer offered to Claude (old sections may still carry one).
   if (opts.model) lines.push(`The user chose the model ${opts.model}${opts.params && Object.keys(opts.params).length ? ` with ${JSON.stringify(opts.params)}` : ""}${opts.count ? `, ${opts.count} takes` : ""} for new cards: use it.`);
   const pic = (n: Node) => `${n.type} ${n.id}${n.name ? ` @${n.name}` : ""} file ${n.src ?? "none"}${n.caption ? `, caption: ${n.caption.split("\n")[0].slice(0, 120)}` : ""}${n.generation ? " (made by ElevenLabs, reusable)" : ""}${n.url ? `, from ${n.url}` : ""}`;
   const motion = (n: Node) => (n.motion?.text ? `\n  movement prompt${n.motion.from ? ` (from the original shot ${n.motion.from}, a base to adapt)` : ""}: ${n.motion.text.slice(0, 400)}` : "");
@@ -302,6 +302,11 @@ export type CosmosProposal = { id: string; name?: string; why?: string; target?:
 
 /** Claude's change to a Studio cut: operations for POST /api/studio/ops (see electron/studio-ops.mjs). */
 export type StudioProposal = { id: string; film?: string; label?: string; ops: Record<string, unknown>[] };
+const cosmosId = (v: unknown) => {
+  const s = String(v ?? "").trim();
+  const digits = s.replace(/\D+/g, "");
+  return digits && /^pin:/i.test(s) ? `pin:${digits}` : digits;
+};
 export function readProposals(text: string): { cards: CardProposal[]; make: MakeProposal[]; again: AgainProposal[]; edits: BoardEdits; breakdown: string[]; sound: SoundProposal[]; cosmos: CosmosProposal[]; studio: StudioProposal[]; title?: string; text: string } {
   const blocks = [...text.matchAll(/```film-board\s*([\s\S]*?)```/g)];
   const shown = text.replace(/```film-board[\s\S]*?(```|$)/g, "").trim();
@@ -320,7 +325,8 @@ export function readProposals(text: string): { cards: CardProposal[]; make: Make
       // Film links to break down into shots: plain web links only.
       breakdown: (list<string | { url?: string }>(parsed.breakdown, 5) ?? []).map((b) => (typeof b === "string" ? b : (b?.url ?? ""))).filter((u) => /^https?:\/\/[^\s]+$/.test(u)),
       sound: (list<SoundProposal>(parsed.sound, 8) ?? []).filter((x) => x && typeof x.text === "string" && x.text.trim() && ["voice", "effect", "music"].includes(x.kind)),
-      cosmos: (list<CosmosProposal | string | number>(parsed.cosmos, 24) ?? []).map((c) => (typeof c === "object" && c ? { ...c, id: String(c.id ?? "").replace(/\D+/g, "") } : { id: String(c).replace(/\D+/g, "") })).filter((c) => c.id),
+      // Cosmos element ids are numbers; a Pinterest pin keeps its "pin:" (electron/connectors.mjs)
+      cosmos: (list<CosmosProposal | string | number>(parsed.cosmos, 24) ?? []).map((c) => (typeof c === "object" && c ? { ...c, id: cosmosId(c.id) } : { id: cosmosId(c) })).filter((c) => c.id),
       studio: (list<StudioProposal>(parsed.studio, 6) ?? []).filter((x) => x && typeof x.id === "string" && Array.isArray(x.ops) && x.ops.length),
       title: typeof parsed.cosmosTitle === "string" ? parsed.cosmosTitle.slice(0, 80) : undefined,
       text: shown,

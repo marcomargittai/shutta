@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 import { fileURLToPath } from "node:url";
 
 const SERVICE = "Film Board Hugging Face";
@@ -84,7 +85,7 @@ let line = Promise.resolve();
 
 function run(cmd, args, env, onLine) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(cmd, args, { env: toolEnv(env), stdio: ["ignore", "pipe", "pipe"] });
     let out = "",
       err = "";
     p.stdout.on("data", (d) => {
@@ -100,7 +101,7 @@ function run(cmd, args, env, onLine) {
 /** Loudness 0..255 every 1/RATE s of a wav (ffmpeg reads it as 8 kHz mono floats). */
 async function peaksOfWav(file) {
   const { out } = await new Promise((resolve, reject) => {
-    const p = spawn("ffmpeg", ["-v", "error", "-i", file, "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "ignore"] });
+    const p = spawn("ffmpeg", ["-v", "error", "-i", file, "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], { env: toolEnv(), stdio: ["ignore", "pipe", "ignore"] });
     const bufs = [];
     p.stdout.on("data", (d) => bufs.push(d));
     p.on("error", reject);

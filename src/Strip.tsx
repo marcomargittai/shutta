@@ -158,7 +158,6 @@ export function Strip({
                 <span className="strip-label">
                   <b>{i + 1}</b> {b.title?.replace(/^\d+\.\s*/, "") ?? "Block"}
                 </span>
-                <span className="strip-beat" style={{ background: shade(beats.indexOf(b.beat ?? ""), beats.length) }} title={b.beat} />
               </button>
             );
           })

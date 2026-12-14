@@ -1,0 +1,158 @@
+/* Claude's chat in the right panel: steps, the one question, what changed on the board, files sent along. Theme variables only. */
+
+.msg.claude .cs-steps, .msg.claude .cs-ask, .msg.claude .cs-changes, .cs-files { white-space: normal; }
+
+/* Steps: "Thought for 8s", then the tool calls as a calm list; folded to one line once the reply is done. */
+.cs-steps { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ink-faint); }
+.cs-think { color: var(--ink-faint); }
+.cs-think.on { animation: pulse 1.6s ease-in-out infinite; }
+.cs-fold { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; font-size: 11px; color: var(--ink-faint); background: none; }
+.cs-fold:hover { color: var(--ink-muted); }
+.cs-caret { display: grid; place-items: center; transition: transform 0.15s var(--ease); }
+.cs-caret svg { width: 11px; height: 11px; }
+.cs-fold.open .cs-caret { transform: rotate(90deg); }
+.cs-list { list-style: none; margin: 0; padding: 0 0 0 1px; display: flex; flex-direction: column; gap: 3px; }
+.cs-list li { display: flex; align-items: baseline; gap: 7px; min-width: 0; color: var(--ink-faint); }
+.cs-dot { flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--line-strong); transform: translateY(-2px); }
+.cs-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cs-n { flex: none; color: var(--ink-faint); opacity: 0.8; }
+.cs-steps.live .cs-list li.now { color: var(--ink-muted); }
+.cs-steps.live .cs-list li.now .cs-dot { background: var(--ink-muted); animation: pulse 1.2s ease-in-out infinite; }
+
+/* Claude's one question: numbered rows, Something else, Skip. */
+.cs-ask { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); }
+.cs-ask-q { font-size: 12.5px; color: var(--ink); font-weight: 500; }
+.cs-ask-why { font-size: 11px; color: var(--ink-muted); margin-top: -3px; }
+.cs-ask-opts { display: flex; flex-direction: column; gap: 2px; }
+.cs-ask-opt { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 6px; border-radius: var(--r-s); text-align: left; background: none; color: var(--ink-body); }
+.cs-ask-opt:hover { background: var(--tint-2); }
+.cs-ask-n { flex: none; width: 18px; height: 18px; border-radius: var(--r-s); display: grid; place-items: center; font-size: 10.5px; color: var(--ink-muted); background: var(--surface-2); border: 1px solid var(--line); }
+.cs-ask-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cs-ask-label { font-size: 12px; color: var(--ink); display: flex; align-items: baseline; gap: 6px; }
+.cs-ask-label i { font-style: normal; font-size: 10px; color: var(--ink-muted); padding: 0 5px; border-radius: var(--r-pill); background: var(--surface-2); border: 1px solid var(--line); }
+.cs-ask-body small { font-size: 11px; color: var(--ink-faint); }
+.cs-ask-opt.other .cs-ask-label { color: var(--ink-muted); }
+.cs-ask-foot { display: flex; justify-content: flex-end; }
+.cs-ask.done { gap: 2px; padding: 7px 10px; background: none; }
+.cs-ask.done .cs-ask-q { font-weight: 400; color: var(--ink-muted); font-size: 11.5px; }
+.cs-ask-a { font-size: 12px; color: var(--ink); }
+
+/* What a reply changed on the board. */
+.cs-changes { display: flex; flex-direction: column; gap: 2px; }
+.cs-changes-head { font-size: 11px; color: var(--ink-faint); margin-bottom: 2px; }
+.cs-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: var(--r-s); border: 1px solid var(--line); background: var(--surface); }
+.cs-row + .cs-row { margin-top: 2px; }
+.cs-row-icon { flex: none; width: 22px; height: 22px; border-radius: var(--r-s); display: grid; place-items: center; color: var(--ink-muted); background: var(--surface-2); }
+.cs-row-icon svg { width: 13px; height: 13px; }
+.cs-row-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cs-row-text b { font-weight: 500; font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-row-text small { font-size: 10.5px; color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-row-go { flex: none; font-size: 11px; color: var(--ink-muted); padding: 2px 4px; background: none; opacity: 0; transition: opacity 0.12s; }
+.cs-row:hover .cs-row-go, .cs-row-go:focus-visible { opacity: 1; }
+.cs-row-go:hover { color: var(--ink); }
+.cs-more { align-self: flex-start; padding: 2px 0; font-size: 11px; color: var(--ink-muted); background: none; }
+.cs-more:hover { color: var(--ink); }
+.cs-changes-foot { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 11px; color: var(--ink-faint); }
+.cs-undo { padding: 0; font-size: 11px; color: var(--ink-muted); background: none; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--line-strong); }
+.cs-undo:hover { color: var(--ink); }
+.cs-undo:disabled { opacity: 0.5; }
+
+/* Files sent to Claude: name and a small type, above the text (in the box and in the sent message). */
+.cs-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 2px 6px; }
+.msg.user .cs-files { padding: 0 0 4px; justify-content: flex-end; }
+.cs-file { position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 24px; padding: 0 8px; border-radius: var(--r-s); background: var(--surface-3); border: 1px solid var(--line); font-size: 11.5px; color: var(--ink-body); }
+.cs-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cs-file-type { flex: none; font-family: var(--font-mono); letter-spacing: var(--track-mono); font-size: 9.5px; color: var(--ink-faint); }
+.cs-file.busy { opacity: 0.6; }
+.cs-file.busy .cs-file-type { animation: pulse 1.2s ease-in-out infinite; }
+.cs-file.error { border-color: var(--danger-line); color: var(--danger); }
+.cs-file-x { display: none; position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; padding: 0; border-radius: 50%; place-items: center; background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink-muted); }
+.cs-file-x svg { width: 9px; height: 9px; }
+.cs-file:hover .cs-file-x { display: grid; }
+
+/* A file held over the box. */
+.composer-wrap.cs-dropping .composer { outline: 1px dashed var(--line-strong); outline-offset: 2px; }
+
+/* The empty chat: one line, and a few things worth asking about what is selected (they send on click). */
+.chat-empty { display: flex; flex-direction: column; gap: 10px; margin-top: auto; }
+.chat-empty-line { margin: 0; font-size: 12.5px; color: var(--ink-muted); white-space: normal; }
+.chat-ideas { display: flex; flex-direction: column; gap: 4px; }
+.chat-idea {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: var(--r-m); text-align: left;
+  font-size: 12.5px; color: var(--ink-body); background: none; border: 1px solid var(--line); animation: idea-in 0.24s var(--ease) both;
+}
+.chat-idea:nth-child(2) { animation-delay: 0.04s; }
+.chat-idea:nth-child(3) { animation-delay: 0.08s; }
+.chat-idea svg { flex: none; width: 13px; height: 13px; color: var(--ink-faint); transition: color 0.14s; }
+.chat-idea span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-idea:hover:not(:disabled) { color: var(--ink); background: var(--tint-2); border-color: var(--line-strong); }
+.chat-idea:hover svg { color: var(--ink); }
+@keyframes idea-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Back to the latest, when you scrolled up to read. */
+.chat-latest {
+  position: sticky; bottom: 2px; z-index: 2; flex: none; align-self: center; display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 12px 0 9px; border-radius: var(--r-pill); font-size: 11.5px; color: var(--ink-body);
+  background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow-1); animation: idea-in 0.18s var(--ease);
+}
+.chat-latest:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); }
+.chat-latest-arrow { display: grid; transform: rotate(180deg); }
+.chat-latest-arrow svg { width: 12px; height: 12px; }
+
+/* Rows of what changed: the whole row goes to it. */
+button.cs-row { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.cs-row:hover:not(:disabled) { background: var(--tint-2); border-color: var(--line-strong); }
+.cs-row-go { pointer-events: none; transform: translateX(-3px); transition: opacity 0.14s, transform 0.14s var(--ease); }
+.cs-row:hover .cs-row-go { transform: none; }
+.cs-new { font-style: normal; font-family: var(--font-mono); font-size: 9px; letter-spacing: var(--track-mono); text-transform: uppercase; padding: 0 4px; margin-right: 5px; border-radius: 4px; background: var(--tint-2); color: var(--ink-muted); }
+.cs-undo { text-decoration: none; padding: 1px 8px; border-radius: var(--r-pill); border: 1px solid var(--line); }
+.cs-undo:hover:not(:disabled) { border-color: var(--line-strong); background: var(--tint-2); }
+.cs-ask-opt:hover .cs-ask-n { color: var(--ink); border-color: var(--line-strong); }
+.cs-fold { border-radius: 6px; padding: 2px 4px; margin-left: -4px; }
+.cs-fold:hover:not(:disabled) { background: var(--tint-2); }
+.msg-made button { transition: opacity 0.14s, transform 0.12s; }
+.msg-made button:hover { opacity: 0.85; }
+.msg-card:hover:not(:disabled) { border-color: var(--line-strong); }
+.cs-fold { max-width: 100%; min-width: 0; text-align: left; }
+.cs-fold > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Menus and popovers of the Claude panel and the composer (Float in Composer.tsx): an overlay, placed by script,
+   always whole inside the window and the panel. Never part of the layout, so opening one moves nothing. */
+.cp-float { position: fixed !important; bottom: auto !important; right: auto !important; z-index: 1000; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; }
+.cp-float > .cp-models, .cp-float > .cp-settings, .cp-float > .cp-claude, .cp-float > .cp-choices { max-width: 100%; min-width: 0; }
+.cp-float > .cp-settings { max-height: none; overflow: visible; }
+.cp-float .cp-models-list button, .cp-float .cp-models-list button span { max-width: 100%; }
+.cp-float .cp-models-more { white-space: normal; }
+
+/* The effort control: one row, its words never break. */
+.cp-effort { display: flex; gap: 2px; }
+.cp-claude .cp-effort button { flex: 1 1 auto; white-space: nowrap; min-width: 0; padding: 6px 4px; font-size: 10.5px; }
+
+/* The composer's foot: one clean line at any width. Add, the model (truncates), the settings (truncate to their
+   icon), then mic and send on the right. */
+.cp-foot { flex-wrap: nowrap; min-width: 0; }
+.cp-foot > * { flex: none; }
+.cp-foot > .cp-chip-wrap { min-width: 0; display: flex; }
+.cp-foot > .cp-chip-wrap > .cp-chip { min-width: 0; max-width: 100%; }
+.cp-foot > .cp-chip-wrap:has(.cp-caret) { flex: 0 1 auto; min-width: 56px; }
+.cp-foot > .cp-set-chip { flex: 0 4 auto; min-width: 30px; }
+.cp-foot > .cp-chip.warn { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-foot .cp-gap { flex: 1 1 0; min-width: 0; }
+.cp-set-chip .cp-chip-value { font-variant-numeric: tabular-nums; }
+
+/* A Cosmos shot let go over the board: its thumbnail at once, where it landed, until its card is here (then it fades). */
+.cz-landing { object-fit: cover; pointer-events: none; z-index: 4; border-radius: min(10px, calc(10px * var(--inv, 1))); box-shadow: var(--shadow-1); background: var(--surface-3); transition: opacity 0.3s 0.5s; }
+.cz-landing.gone { opacity: 0; }
+
+/* Nothing in the Claude panel asks for more room than the panel has (it goes down to about 260 px). */
+.inspector.chat, .inspector.chat .chat-list, .chat-compose, .chat-compose .composer { min-width: 0; }
+.inspector.chat .msg { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.inspector.chat .cs-file { max-width: 100%; }
+.inspector.chat .chat-sub .cp-claude-wrap { min-width: 0; }
+.inspector.chat .chat-sub .cp-claude-wrap .cp-chip { min-width: 0; max-width: 100%; }
+.inspector.chat .chat-sub-actions { min-width: 0; display: flex; align-items: center; }
+.cz-title { min-width: 0; }
+.cz-title .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the narrowest box: the model chip gives up its caret before its name */
+.chat-compose { container-type: inline-size; }
+@container (max-width: 290px) { .cp-foot .cp-caret { display: none; } }

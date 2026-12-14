@@ -10,11 +10,13 @@ import { createHash } from "node:crypto";
 import { mkdir, rename, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 
 const dir = path.join(os.homedir(), "Library", "Caches", "Shutta", "thumbs");
 const SIZES = [160, 320, 480, 640, 960, 1280];
 const PICTURE = /\.(jpe?g|png|webp)$/i;
 const FILM = /\.(mp4|mov|m4v|webm)$/i;
+const PDF = /\.pdf$/i;
 const making = new Map(); // cache file -> promise
 const failed = new Map(); // cache file -> when making it failed (not tried again for a while)
 // Two lines, each with its own limit: files on this Mac (ffmpeg, quick) and files iCloud has taken off this Mac (they
@@ -22,7 +24,17 @@ const failed = new Map(); // cache file -> when making it failed (not tried agai
 const lines = { here: { running: 0, limit: 3, waiting: [] }, away: { running: 0, limit: 6, waiting: [] } };
 
 /** Can this file have a small version? */
-export const thumbable = (full) => PICTURE.test(full) || FILM.test(full);
+export const thumbable = (full) => PICTURE.test(full) || FILM.test(full) || PDF.test(full);
+
+/** A PDF's first page as a JPEG no wider than w (macOS sips draws it). */
+function pdfPage(full, w, out) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("sips", ["-s", "format", "jpeg", "-s", "formatOptions", "80", "-Z", String(w), full, "--out", out], { stdio: "ignore" });
+    const stop = setTimeout(() => child.kill("SIGKILL"), 60000);
+    child.on("error", (e) => (clearTimeout(stop), reject(e)));
+    child.on("close", (code) => (clearTimeout(stop), code === 0 ? resolve() : reject(new Error(`sips ${code}`))));
+  });
+}
 
 /** ffmpeg in its line; every run is stopped after a while (a download that never comes). */
 function run(args, away) {
@@ -31,7 +43,7 @@ function run(args, away) {
   return new Promise((resolve, reject) => {
     const go = () => {
       line.running++;
-      const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+      const env = toolEnv();
       const child = spawn("nice", ["-n", "5", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", ...args], { env, stdio: ["ignore", "ignore", "pipe"] });
       let err = "";
       child.stderr.on("data", (c) => (err = (err + c.toString("utf8")).slice(-2000)));
@@ -91,6 +103,22 @@ export async function thumb(full, wanted, t) {
   const out = keyed(full, s, w, at, ext);
   if (await stat(out).catch(() => null)) return out;
   if (Date.now() - (failed.get(out) ?? 0) < 300000) return null;
+  if (PDF.test(full) && !making.has(out)) {
+    const job = (async () => {
+      await mkdir(path.dirname(out), { recursive: true });
+      const tmp = `${out}.${process.pid}.tmp.jpg`;
+      try {
+        await pdfPage(full, w, tmp);
+        await rename(tmp, out);
+        return out;
+      } catch {
+        await rm(tmp, { force: true });
+        failed.set(out, Date.now());
+        return null;
+      }
+    })().finally(() => making.delete(out));
+    making.set(out, job);
+  }
   if (!making.has(out)) {
     const low = w === LOW ? null : keyed(full, s, LOW, at, ext);
     const withLow = low && !making.has(low) && !(await stat(low).catch(() => null));
@@ -150,7 +178,7 @@ function makeLight(full, s) {
     const go = () =>
       new Promise((resolve, reject) => {
         lightLine.running++;
-        const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+        const env = toolEnv();
         // the Mac's own encoder: a 1 min film takes a few seconds
         const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", full, "-an", "-vf", "scale=-2:'min(540,ih)'", "-c:v", "h264_videotoolbox", "-b:v", "1400k", "-movflags", "+faststart", "-y", tmp];
         const child = spawn("ffmpeg", args, { env, stdio: "ignore" });

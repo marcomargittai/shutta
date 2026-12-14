@@ -273,4 +273,123 @@ export const Icon = {
       <path d="M8 6l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   ),
+  sparkle: (
+    <svg {...s}>
+      <path d="M10 2.8l1.5 4.2a2.4 2.4 0 001.5 1.5l4.2 1.5-4.2 1.5a2.4 2.4 0 00-1.5 1.5L10 17.2 8.5 13a2.4 2.4 0 00-1.5-1.5L2.8 10 7 8.5A2.4 2.4 0 008.5 7z" strokeLinejoin="round" />
+    </svg>
+  ),
+  todo: (
+    <svg {...s}>
+      <rect x="3" y="4" width="4.5" height="4.5" rx="1.2" />
+      <path d="M4.2 13.6l1.1 1.1 2.1-2.4M10 6.3h7M10 13.6h7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  link: (
+    <svg {...s}>
+      <path d="M8.6 11.4a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.4 8.6a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1" strokeLinecap="round" />
+    </svg>
+  ),
+  upload: (
+    <svg {...s}>
+      <path d="M10 13V3.5M6.2 7.2L10 3.4l3.8 3.8M3.5 12.5v2.5a1.5 1.5 0 001.5 1.5h10a1.5 1.5 0 001.5-1.5v-2.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  minus: (
+    <svg {...s}>
+      <path d="M5 10h10" strokeLinecap="round" />
+    </svg>
+  ),
+  fit: (
+    <svg {...s}>
+      <path d="M3.5 7.5v-4h4M16.5 7.5v-4h-4M3.5 12.5v4h4M16.5 12.5v4h-4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  undo: (
+    <svg {...s}>
+      <path d="M7.5 5L4 8.5 7.5 12M4.5 8.5h7a4 4 0 010 8H9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  redo: (
+    <svg {...s}>
+      <path d="M12.5 5L16 8.5 12.5 12M15.5 8.5h-7a4 4 0 000 8H11" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  strip: (
+    <svg {...s}>
+      <rect x="2.5" y="5" width="15" height="10" rx="1.8" />
+      <path d="M7.5 5v10M12.5 5v10" />
+    </svg>
+  ),
+  wall: (
+    <svg {...s}>
+      <rect x="5" y="2.8" width="10" height="14.4" rx="2" />
+      <path d="M7.5 6.5h5M7.5 10h5M7.5 13.5h3" strokeLinecap="round" />
+    </svg>
+  ),
+  swatch: (
+    <svg {...s}>
+      <circle cx="10" cy="10" r="6.8" />
+      <circle cx="10" cy="6.6" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="6.9" cy="11.2" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="13.1" cy="11.2" r="1.1" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  /* ----- The left panel and the top bar (shell) ----- */
+  pages: (
+    <svg {...s}>
+      <rect x="4.5" y="5.5" width="10" height="11" rx="1.8" />
+      <path d="M7 3.5h6.7a1.8 1.8 0 011.8 1.8V13" strokeLinecap="round" />
+    </svg>
+  ),
+  page: (
+    <svg {...s}>
+      <path d="M5.5 3.5h6l3 3v9.2a.8.8 0 01-.8.8H5.5a.8.8 0 01-.8-.8V4.3a.8.8 0 01.8-.8z" strokeLinejoin="round" />
+      <path d="M11.5 3.5v3h3" strokeLinejoin="round" />
+    </svg>
+  ),
+  archive: (
+    <svg {...s}>
+      <rect x="3" y="4" width="14" height="3.6" rx="1" />
+      <path d="M4.3 7.6v7.4a1 1 0 001 1h9.4a1 1 0 001-1V7.6M8.2 10.6h3.6" strokeLinecap="round" />
+    </svg>
+  ),
+  sun: (
+    <svg {...s}>
+      <circle cx="10" cy="10" r="3.2" />
+      <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" strokeLinecap="round" />
+    </svg>
+  ),
+  moon: (
+    <svg {...s}>
+      <path d="M15.5 12.5A6.5 6.5 0 017.5 4.5a6.5 6.5 0 108 8z" strokeLinejoin="round" />
+    </svg>
+  ),
+  themeSystem: (
+    <svg {...s}>
+      <circle cx="10" cy="10" r="6.5" />
+      <path d="M10 3.5a6.5 6.5 0 010 13z" fill="currentColor" stroke="none" />
+    </svg>
+  ),
+  /** Bring to front: the filled square on top. */
+  front: (
+    <svg {...s}>
+      <rect x="3.5" y="3.5" width="8.5" height="8.5" rx="1.5" strokeDasharray="2 1.6" />
+      <rect x="8" y="8" width="8.5" height="8.5" rx="1.5" fill="currentColor" fillOpacity="0.35" />
+    </svg>
+  ),
+  /** Send to back: the filled square underneath. */
+  back: (
+    <svg {...s}>
+      <rect x="3.5" y="3.5" width="8.5" height="8.5" rx="1.5" fill="currentColor" fillOpacity="0.35" />
+      <rect x="8" y="8" width="8.5" height="8.5" rx="1.5" fill="var(--menu-bg, var(--surface))" />
+    </svg>
+  ),
+  /** Zoom to: a magnifier with a frame. */
+  zoomTo: (
+    <svg {...s}>
+      <circle cx="8.8" cy="8.8" r="5" />
+      <path d="M12.5 12.5l4 4" strokeLinecap="round" />
+      <path d="M6.6 8.8h4.4M8.8 6.6v4.4" strokeLinecap="round" />
+    </svg>
+  ),
 };

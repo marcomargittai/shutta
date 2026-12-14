@@ -118,7 +118,7 @@ export type Change = { at: number; by: "you" | "claude" | "board"; label: string
 
 /**
  * A rendered master: the editor's curve tanh(x) / tanh(1.2) * 0.89, raised by `gain` dB, into a soft-knee limiter that
- * never passes `ceiling` (it starts bending at knee * ceiling). The glasses film v28 was mastered +2.9 dB into 0.85.
+ * never passes `ceiling` (it starts bending at knee * ceiling). Example: +2.9 dB into 0.85.
  */
 export type Glue = { gain: number; ceiling: number; knee?: number };
 /** The whole-mix curve of a cut's glue at sample value x (x unbounded). */
@@ -141,7 +141,7 @@ export type Edit = {
   /** The frame, when the cut sets its own (a 4:5 film made of wider shots); else the first picture's shape. */
   size?: [number, number];
   /**
-   * The whole mix through a soft saturating limiter, as the glasses film's sound editor plays and renders it:
+   * The whole mix through a soft saturating limiter, as the sound editor plays and renders it:
    * tanh(1.05 * 0.89 * tanh(x) / tanh(1.2)) / tanh(1.05). Loud peaks round off instead of clipping.
    */
   glue?: boolean | Glue;

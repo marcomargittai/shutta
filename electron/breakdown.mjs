@@ -15,9 +15,11 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 import { fileURLToPath } from "node:url";
 
 const VERSION = 1; // keep in step with VERSION in breakdown.py
@@ -88,7 +90,7 @@ function pump() {
   j.stage = stages[0];
   j.progress = 0;
   j.stageAt = j.phaseAt = Date.now();
-  const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}`, PYTHONUNBUFFERED: "1", ...(modelsHome ? { HOME: modelsHome } : {}) };
+  const env = toolEnv({ PYTHONUNBUFFERED: "1", ...(modelsHome ? { HOME: modelsHome } : {}) });
   const child = spawn("nice", ["-n", "10", python, script, next.film, outDir(next.film), stages.join(",")], { env, stdio: ["ignore", "pipe", "pipe"] });
   current = { ...next, child };
   const tail = [];
@@ -154,7 +156,8 @@ function where(film) {
  * `data` is the data folder (for relative paths in the answer).
  */
 export async function start(data, film) {
-  if (!python) throw new Error("The sound tools are not set up on this Mac (audio-env).");
+  // needs: the page offers to install them (electron/sound-setup.mjs) instead of only showing this
+  if (!python || !existsSync(python)) throw Object.assign(new Error("The sound tools are not set up on this Mac."), { needs: "sound-tools", status: 424 });
   if (!(await stat(film).catch(() => null))) throw new Error("No such film");
   const m = await readManifest(film);
   const ok = await fresh(film, m);
@@ -265,7 +268,7 @@ async function frameOf(film) {
   const m = await readManifest(film);
   if (m?.w && m?.h && m?.dur && (await fresh(film, m))) return { w: m.w, h: m.h, dur: m.dur };
   const out = await new Promise((resolve, reject) => {
-    const child = spawn("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration:stream=width,height:stream_side_data=rotation", "-of", "json", film], { env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` } });
+    const child = spawn("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration:stream=width,height:stream_side_data=rotation", "-of", "json", film], { env: toolEnv() });
     let s = "";
     child.stdout.on("data", (c) => (s += c));
     child.on("error", reject);
@@ -309,7 +312,7 @@ async function makeCutout(film, a, dur, file) {
   const h = even(f.h);
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp.webm`;
-  const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+  const env = toolEnv();
   const matte = spawn(bin, [film, String(a), String(len), String(w), String(h), String(CUTOUT_FPS)], { stdio: ["ignore", "pipe", "pipe"] });
   const enc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${w}x${h}`, "-r", String(CUTOUT_FPS), "-i", "pipe:0", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-auto-alt-ref", "0", "-b:v", "0", "-crf", "32", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-an", "-y", tmp], { stdio: ["pipe", "ignore", "pipe"], env });
   matte.stdout.pipe(enc.stdin);

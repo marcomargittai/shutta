@@ -14,13 +14,29 @@ export const filmNames = new Map<string, string>();
 const filmLabel = (f: string) => (filmNames.get(f) ? ` from ${filmNames.get(f)}` : "");
 export const RULER = 26;
 export const EVENTS = 22;
-const EDGE = 7;
+const EDGE = 6;
+/** The widest a trim handle reaches into a clip, in pixels. */
+const HANDLE = 10;
 
 type Op =
   | { type: "scrub" }
-  | { type: "move"; before: string; grabT: number; ids: string[]; follow: Set<string>; orig: Map<string, { start: number; track: string }>; ti0: number; moved: boolean; newAt?: number | null }
+  | {
+      type: "move";
+      before: string;
+      grabT: number;
+      ids: string[];
+      follow: Set<string>;
+      orig: Map<string, { start: number; track: string }>;
+      ti0: number;
+      moved: boolean;
+      newAt?: number | null;
+      /** Main-line clips held over the middle of another main-line clip: they land on a picture layer above it (track id, or null for a new one). */
+      layer?: { track: string | null } | null;
+      /** Main-line clips held near a seam between main-line clips: they go in there (the seam's time). */
+      seam?: number | null;
+    }
   | { type: "range"; t: number }
-  | { type: "trim-l" | "trim-r"; before: string; id: string; orig: Clip }
+  | { type: "trim-l" | "trim-r"; before: string; id: string; orig: Clip; tied: Clip[]; ripple: boolean; vt0: number }
   | { type: "fade-in" | "fade-out"; before: string; id: string }
   | { type: "pan"; x: number; t0: number; y: number; sy: number };
 
@@ -61,6 +77,8 @@ export class Engine {
   undoS: string[] = [];
   redoS: string[] = [];
   hoverX: number | null = null;
+  /** The clip edge or knob under the pointer (no drag going on): drawn as a lit handle. */
+  hoverHit: { id: string; zone: "body" | "l" | "r" | "fi" | "fo" } | null = null;
   /** The track whose header the pointer is over: its mute and solo show there (and wherever they are on). */
   hoverTrack: string | null = null;
   dropGhost: { track: number; start: number; dur: number; pic: boolean; newTrack: boolean; name: string; stem?: string } | null = null;
@@ -73,6 +91,12 @@ export class Engine {
   private viewT = 0;
   private needRestart = false;
   private op: Op | null = null;
+  /** Clips gliding into place after a drop: how far (seconds) each is still drawn from where it now is. */
+  private slide = new Map<string, number>();
+  /** Where the view glides to after a gesture left it out of bounds (a front trim of the first clip). */
+  private ease: number | null = null;
+  /** The pointer is on the playhead line (no drag going on): it is drawn a little bolder. */
+  private hoverHead = false;
   private snapLine: number | null = null;
   private need = false;
   private raf = 0;
@@ -116,11 +140,7 @@ export class Engine {
     cv.addEventListener("pointermove", this.move);
     cv.addEventListener("pointerup", this.up);
     cv.addEventListener("pointercancel", this.up);
-    cv.addEventListener("pointerleave", () => {
-      this.hoverX = null;
-      this.hoverTrack = null;
-      this.dirty();
-    });
+    cv.addEventListener("pointerleave", this.leave);
     cv.addEventListener("wheel", this.wheel, { passive: false });
     cv.addEventListener("dblclick", this.dbl);
     try {
@@ -132,8 +152,24 @@ export class Engine {
     this.resize();
   }
 
+  private leave = () => {
+    this.hoverX = null;
+    this.hoverHead = false;
+    this.hoverHit = null;
+    this.hoverTrack = null;
+    this.dirty();
+  };
   destroy() {
     this.dead = true;
+    // the canvas can outlive this engine (a hot reload makes a new one on it): a second set of handlers would act on a stale edit and save it
+    const cv = this.host.canvas;
+    cv.removeEventListener("pointerdown", this.down);
+    cv.removeEventListener("pointermove", this.move);
+    cv.removeEventListener("pointerup", this.up);
+    cv.removeEventListener("pointercancel", this.up);
+    cv.removeEventListener("pointerleave", this.leave);
+    cv.removeEventListener("wheel", this.wheel);
+    cv.removeEventListener("dblclick", this.dbl);
     this.pause();
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
@@ -1034,8 +1070,8 @@ export class Engine {
     }
     return out;
   }
-  private snapFor(cands: number[], skip: Set<string>) {
-    const targets: number[] = [this.head, 0];
+  private snapFor(cands: number[], skip: Set<string>, head = true) {
+    const targets: number[] = head ? [this.head, 0] : [0];
     for (const c of this.edit.clips) if (!skip.has(c.id)) targets.push(c.start, end(c));
     for (const e of this.events()) if (e.kind !== "beat" || this.evH) targets.push(e.t);
     let best: { d: number; t: number } | null = null;
@@ -1053,28 +1089,45 @@ export class Engine {
     const r = this.host.canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
+  /**
+   * What the pointer is on. The clip under the pointer wins (the last drawn when clips overlap), so where two clips
+   * touch, the left half of the seam is the left clip's end and the right half the right clip's start. Trim handles
+   * sit inside the clip's own edges (a third of it at most, so a short clip keeps a body to grab); just outside a clip,
+   * where no other clip is, its nearest edge still answers. Fade knobs answer only on a selected clip.
+   */
   private hit(x: number, y: number): { c: Clip; zone: "body" | "l" | "r" | "fi" | "fo" } | null {
     const ti = this.trackAt(y);
     const t = this.edit.tracks[ti];
     if (!t) return null;
     const ty = this.trackY(ti);
-    const T = this.T(x);
-    const cs = this.edit.clips.filter((c) => c.track === t.id && T >= c.start - EDGE / this.pps && T <= end(c) + EDGE / this.pps);
+    const cs = this.edit.clips.filter((c) => c.track === t.id);
     if (!cs.length) return null;
-    const c = cs.reduce((a, b) => (Math.abs(this.X(a.start + a.dur / 2) - x) < Math.abs(this.X(b.start + b.dur / 2) - x) ? a : b));
-    const x0 = this.X(c.start),
-      x1 = this.X(end(c));
-    const w = x1 - x0;
-    if (y - ty < 14 && w > 30) {
-      const fi = x0 + (c.fadeIn ?? 0) * this.pps,
-        fo = x1 - (c.fadeOut ?? 0) * this.pps;
-      if (Math.abs(x - fi) < 8) return { c, zone: "fi" };
-      if (Math.abs(x - fo) < 8) return { c, zone: "fo" };
+    const on = [...cs].reverse().find((c) => x >= this.X(c.start) && x < this.X(end(c)));
+    if (on) {
+      const x0 = this.X(on.start),
+        x1 = this.X(end(on));
+      const w = x1 - x0;
+      if (this.sel.has(on.id) && w > 30 && this.th(t) - 6 >= 24) {
+        const ky = ty + 3 + 6;
+        const fi = clamp(x0 + (on.fadeIn ?? 0) * this.pps, x0 + 6, x1 - 6),
+          fo = clamp(x1 - (on.fadeOut ?? 0) * this.pps, x0 + 6, x1 - 6);
+        if (Math.hypot(x - fi, y - ky) <= 6) return { c: on, zone: "fi" };
+        if (Math.hypot(x - fo, y - ky) <= 6) return { c: on, zone: "fo" };
+      }
+      const zw = clamp(w / 3, 3, HANDLE);
+      if (x - x0 < zw) return { c: on, zone: "l" };
+      if (x1 - x <= zw) return { c: on, zone: "r" };
+      return { c: on, zone: "body" };
     }
-    if (Math.abs(x - x0) < EDGE && w > 10) return { c, zone: "l" };
-    if (Math.abs(x - x1) < EDGE && w > 10) return { c, zone: "r" };
-    if (x >= x0 && x <= x1) return { c, zone: "body" };
-    return null;
+    let best: { c: Clip; zone: "l" | "r" } | null = null;
+    let bd = EDGE;
+    for (const c of cs) {
+      const x0 = this.X(c.start),
+        x1 = this.X(end(c));
+      if (x < x0 && x0 - x < bd) (best = { c, zone: "l" }), (bd = x0 - x);
+      if (x >= x1 && x - x1 < bd) (best = { c, zone: "r" }), (bd = x - x1);
+    }
+    return best;
   }
   private headerHit(x: number, y: number) {
     const ti = this.trackAt(y);
@@ -1093,7 +1146,28 @@ export class Engine {
     }
     return { t, b: null };
   }
+  /**
+   * The playhead line can be grabbed anywhere along its height, over clips too: a band a few pixels wide around it
+   * wins over the clip under it. Where the playhead sits on a clip's edge (right after a trim, or snapped to a cut)
+   * only the line itself (2 px either side) is the playhead and the rest of the band stays that edge's trim handle,
+   * so the edge can still be trimmed.
+   */
+  private onHead(x: number, y: number) {
+    if (this.tool !== "select" || x < HW || y < this.top) return false;
+    const px = this.X(this.head);
+    const d = Math.abs(x - px);
+    if (d > 5) return false;
+    const h = this.hit(x, y);
+    if (h && (h.zone === "l" || h.zone === "r")) {
+      // the playhead stands inside this edge's handle (it lands a frame inside the end after a trim, so at most zooms
+      // it is a few pixels in): only the line itself is the playhead, the rest of the handle still trims
+      const ex = this.X(h.zone === "l" ? h.c.start : end(h.c));
+      if (Math.abs(ex - px) <= HANDLE + 2) return d <= 1.5;
+    }
+    return true;
+  }
   private down = (e: PointerEvent) => {
+    this.ease = null;
     if (e.button === 1 || (e.button === 0 && e.altKey && e.metaKey)) {
       this.op = { type: "pan", x: e.clientX, t0: this.t0, y: e.clientY, sy: this.sy };
       this.host.canvas.setPointerCapture(e.pointerId);
@@ -1136,6 +1210,11 @@ export class Engine {
       this.seek(this.snapT(this.T(x)));
       return;
     }
+    if (this.onHead(x, y)) {
+      // the playhead itself, grabbed over a clip: drag it, nothing gets selected
+      this.op = { type: "scrub" };
+      return;
+    }
     const h = this.hit(x, y);
     if (this.tool === "blade" && h) {
       this.change(() => this.split(h.c, this.snapT(this.T(x))));
@@ -1155,7 +1234,10 @@ export class Engine {
     }
     if (h.zone === "l" || h.zone === "r") {
       if (!this.sel.has(h.c.id)) this.select([h.c.id]);
-      this.op = { type: h.zone === "l" ? "trim-l" : "trim-r", before, id: h.c.id, orig: { ...h.c } };
+      const ripple = this.isMain(h.c);
+      const tied = ripple ? this.edit.clips.filter((k) => linked(k, h.c)).map((k) => ({ ...k })) : [];
+      this.op = { type: h.zone === "l" ? "trim-l" : "trim-r", before, id: h.c.id, orig: { ...h.c }, tied, ripple, vt0: this.t0 };
+      this.seek(h.zone === "l" ? h.c.start : Math.max(h.c.start, end(h.c) - 1 / FPS));
       return;
     }
     if (e.shiftKey || e.metaKey) this.select([h.c.id], true);
@@ -1199,10 +1281,14 @@ export class Engine {
     this.hoverTrack = x < HW ? (this.edit.tracks[this.trackAt(y)]?.id ?? null) : null;
     const op = this.op;
     if (!op) {
+      this.hoverHead = this.onHead(x, y);
+      const h = x >= HW && y >= this.top && this.tool !== "blade" && !this.hoverHead ? this.hit(x, y) : null;
+      this.hoverHit = h ? { id: h.c.id, zone: h.zone } : null;
       this.cursor(x, y);
       this.dirty();
       return;
     }
+    this.hoverHit = null;
     if (op.type === "pan") {
       this.t0 = op.t0 - (e.clientX - op.x) / this.pps;
       this.sy = op.sy - (e.clientY - op.y);
@@ -1247,13 +1333,52 @@ export class Engine {
       const kinds = new Set(own0.map((c) => (c.kind === "audio" ? "audio" : "video")));
       const kind = kinds.size === 1 && !own0.some((c) => this.isMain(c)) ? [...kinds][0] : null;
       op.newAt = kind ? (this.inGap(y) && this.gap!.kind === kind ? this.gap!.at : this.edgeAt(y, kind)) : null;
-      this.openGap(op.newAt ?? null, kind ?? "audio");
-      if (op.newAt != null && own0[0]) {
+      // main-line pictures held on the main line: over the middle of another shot they go onto a layer above it
+      // (shown at once), near a seam they go in between
+      const wasLayer = !!op.layer;
+      op.layer = null;
+      op.seam = null;
+      const mi = this.edit.tracks.findIndex((t) => t.id === this.main);
+      // the pictures held; sound picked along with them (their own) rides along onto the layer drop
+      const pics = own0.filter((c) => c.kind !== "audio");
+      const ownSound = own0.every((c) => c.kind !== "audio" || pics.some((p) => c.attach === p.id));
+      if (pics.length && ownSound && pics.every((c) => op.orig.get(c.id)!.track === this.main) && mi >= 0) {
+        // the main line's row, counting the opening above it (it pushes the row down while it is open)
+        const top0 = this.trackY(mi) - (this.gap && this.gap.at <= mi ? this.gap.h : 0);
+        if (y >= top0 && y < this.trackY(mi) + this.th(this.edit.tracks[mi])) {
+          // (over the track headers nothing is under the pointer: the clips scrolled under them are out of sight)
+          const under = x < HW ? undefined : this.edit.clips.find((c) => c.track === this.main && !op.ids.includes(c.id) && x >= this.X(c.start) && x < this.X(end(c)));
+          if (under) {
+            const ux0 = this.X(under.start),
+              ux1 = this.X(end(under));
+            // a shot too narrow to aim at its middle is only ever a seam (passing over a row of quick cuts must not
+            // flick the clip onto a layer and back)
+            const b = ux1 - ux0 < 40 ? (ux1 - ux0) / 2 + 0.01 : Math.min(18, (ux1 - ux0) / 4);
+            if (x - ux0 < b) op.seam = under.start;
+            else if (ux1 - x <= b) op.seam = end(under);
+            else {
+              const a = Math.min(...pics.map((c) => op.orig.get(c.id)!.start)) + dt,
+                z = Math.max(...pics.map((c) => op.orig.get(c.id)!.start + c.dur)) + dt;
+              const above = this.edit.tracks[mi - 1];
+              const free = above && above.kind === "video" && !this.edit.clips.some((o) => o.track === above.id && !op.ids.includes(o.id) && o.start < z - 1e-4 && end(o) > a + 1e-4);
+              op.layer = { track: free ? above.id : null };
+              const pc = pics[0];
+              this.dropGhost = { track: free ? mi - 1 : mi, start: qf(op.orig.get(pc.id)!.start + dt), dur: pics.length > 1 ? z - a : pc.dur, pic: true, newTrack: !free, name: pics.length > 1 ? `${own0.length} clips` : pc.name };
+            }
+          }
+        }
+      }
+      if (op.layer) this.openGap(op.layer.track ? null : mi, "video");
+      else this.openGap(op.newAt ?? null, kind ?? "audio");
+      if (wasLayer && !op.layer) this.dropGhost = null;
+      if (op.layer) {
+        // the ghost is set above
+      } else if (op.newAt != null && own0[0]) {
         const pc = own0[0];
         this.dropGhost = { track: op.newAt, start: qf(op.orig.get(pc.id)!.start + dt), dur: pc.dur, pic: pc.kind !== "audio", newTrack: true, name: own0.length > 1 ? `${own0.length} clips` : pc.name, stem: pc.stem };
       } else if (this.dropGhost?.newTrack) this.dropGhost = null;
       // track change: every selected clip moves by the same number of tracks, only onto tracks of its kind
-      let dTi = op.newAt != null ? 0 : this.trackAt(y) - op.ti0;
+      let dTi = op.newAt != null || op.layer || op.seam != null ? 0 : this.trackAt(y) - op.ti0;
       if (dTi) {
         const ok = op.ids.every((id) => {
           if (op.follow.has(id)) return true;
@@ -1273,6 +1398,7 @@ export class Engine {
         c.track = this.edit.tracks[i + dTi]?.id ?? or.track;
       }
       if (Math.abs(x - this.X(op.grabT)) > 2) op.moved = true;
+      if (op.moved && this.host.canvas.style.cursor !== "grabbing") this.host.canvas.style.cursor = "grabbing";
       this.autoScroll(x);
       this.rev++;
       this.host.onChange("sel");
@@ -1281,19 +1407,8 @@ export class Engine {
     }
     const c = this.clip(op.id);
     if (!c) return;
-    if (op.type === "trim-l") {
-      const o = op.orig;
-      let ns = this.snapT(this.T(x));
-      const minStart = c.kind === "still" || c.kind === "text" ? 0 : o.start - o.in;
-      ns = clamp(ns, Math.max(0, minStart), end(o) - 1 / FPS);
-      c.start = ns;
-      c.in = c.kind === "still" || c.kind === "text" ? 0 : o.in + (ns - o.start) * speedOf(c);
-      c.dur = end(o) - ns;
-    } else if (op.type === "trim-r") {
-      const o = op.orig;
-      let ne = this.snapT(this.T(x));
-      ne = clamp(ne, o.start + 1 / FPS, o.start + (this.sourceDur(o) - o.in) / speedOf(o));
-      c.dur = ne - c.start;
+    if (op.type === "trim-l" || op.type === "trim-r") {
+      this.trim(op, c, x);
     } else if (op.type === "fade-in") {
       c.fadeIn = clamp(qf(this.T(x) - c.start), 0, c.dur - (c.fadeOut ?? 0));
     } else if (op.type === "fade-out") {
@@ -1303,9 +1418,12 @@ export class Engine {
     this.host.onChange("sel");
     this.dirty();
   };
-  private up = () => {
+  private up = (e?: PointerEvent) => {
     const op = this.op;
     this.op = null;
+    // a drop: where everything was drawn as it was let go, so what the main line moves when it closes up (and the
+    // dropped clips going into their place) glides there instead of jumping
+    const was = op?.type === "move" && op.moved ? new Map(this.edit.clips.map((c) => [c.id, c.start])) : null;
     this.snapLine = null;
     if (op?.type === "move" && op.newAt != null) {
       // let go over the opening: the clips go onto a new lane right there
@@ -1320,6 +1438,46 @@ export class Engine {
         this.label = own.length === 1 ? `Moved ${own[0].name} to a new lane` : `Moved ${own.length} clips to a new lane`;
         reattach(this.edit, own.filter((c) => !this.isMain(c)).map((c) => c.id));
       }
+    } else if (op?.type === "move" && op.moved && op.layer) {
+      // let go over another shot: onto the picture layer right above the main line there (a new one if that is taken),
+      // attached to the shot under it, so it moves with it; the main line closes up behind it
+      const own = op.ids.filter((id) => !op.follow.has(id)).map((id) => this.clip(id)!).filter(Boolean);
+      const hang = this.edit.clips.filter((k) => !op.ids.includes(k.id) && own.some((c) => k.attach === c.id)).map((k) => k.id);
+      this.gap = null;
+      this.dropGhost = null;
+      let tr = op.layer.track ? this.track(op.layer.track) : undefined;
+      if (!tr) {
+        const n = this.edit.tracks.filter((x) => x.kind === "video").length + 1;
+        tr = { id: uid(), kind: "video", name: `Layer ${n}` };
+        this.edit.main ??= this.main;
+        this.edit.tracks.splice(this.edit.tracks.findIndex((x) => x.id === this.main), 0, tr);
+      }
+      for (const c of own) if (c.kind !== "audio") c.track = tr.id;
+      // B-roll is picture only: the shot's own sound that only came along (not picked with it) leaves the cut, so two
+      // parts of the song never play at once. Picked together with the shot, its sound comes along to a free lane.
+      const quiet = new Set([...op.follow].filter((id) => this.clip(id)?.kind === "audio"));
+      if (quiet.size) this.edit.clips = this.edit.clips.filter((k) => !quiet.has(k.id));
+      const follow = [...op.follow].filter((id) => this.clip(id));
+      const picked = op.ids.filter((id) => !op.follow.has(id) && this.clip(id)?.kind === "audio");
+      this.unstack([...follow, ...picked]);
+      reattach(this.edit, [...own.map((c) => c.id), ...follow, ...hang]);
+      this.label = own.length === 1 ? `Put ${own[0].name} on a layer` : `Put ${own.length} clips on a layer`;
+    } else if (op?.type === "move" && op.moved && op.seam != null) {
+      // let go at a seam: the clips go in there, in their own order (the main line packs them in on commit)
+      const own = op.ids
+        .filter((id) => !op.follow.has(id))
+        .map((id) => this.clip(id)!)
+        .filter(Boolean)
+        .sort((a, b) => op.orig.get(a.id)!.start - op.orig.get(b.id)!.start);
+      own.forEach((c, i) => {
+        const ns = op.seam! - 1e-3 * (own.length - i);
+        const d = ns - c.start;
+        c.start = ns;
+        for (const k of this.edit.clips) if (k.attach === c.id && op.follow.has(k.id)) k.start += d;
+      });
+      // free hand: what was attached to them stays where it is
+      if (!this.link) for (const c of own) for (const k of this.edit.clips) if (k.attach === c.id && !op.ids.includes(k.id)) delete k.attach;
+      this.label = own.length === 1 ? `Moved ${own[0].name}` : `Moved ${own.length} clips`;
     } else if (op?.type === "move" && op.moved) {
       const own = op.ids.filter((id) => !op.follow.has(id));
       const prim = this.clip(own[0]);
@@ -1329,32 +1487,116 @@ export class Engine {
       this.unstack(own.filter((id) => !this.isMain(this.clip(id)!)));
       reattach(this.edit, own.filter((id) => !this.isMain(this.clip(id)!)));
     }
-    if ((op?.type === "trim-l" || op?.type === "trim-r") && this.clip(op.id) && this.isMain(this.clip(op.id)!)) {
-      // its own sound trims with it
-      const c = this.clip(op.id)!,
-        o = op.orig;
-      for (const k of this.edit.clips)
-        if (linked(k, o)) {
-          k.in += c.in - o.in;
-          k.start = c.start;
-          k.dur = c.dur;
-        }
-      this.label = `Trimmed ${c.name}`;
+    if ((op?.type === "trim-l" || op?.type === "trim-r") && this.clip(op.id)) {
+      const c = this.clip(op.id)!;
+      if (Math.abs(c.dur - op.orig.dur) > 1e-4 || Math.abs(c.in - op.orig.in) > 1e-4) this.label = `Trimmed ${c.name}`;
     }
     if (op && "before" in op) this.commit(op.before);
+    if (was && op?.type === "move") {
+      this.slide.clear();
+      for (const c of this.edit.clips) {
+        const s0 = was.get(c.id);
+        if (s0 == null) continue;
+        if (Math.abs(s0 - c.start) * this.pps > 1) this.slide.set(c.id, s0 - c.start);
+      }
+    }
+    if (op?.type === "trim-l" && op.ripple) {
+      // the view already scrolled with the trim; only where that went past the film's start (the first shot) or end
+      // does it glide back into bounds
+      const t = this.t0;
+      this.clampView();
+      const to = this.t0;
+      this.t0 = t;
+      if (Math.abs(to - t) * this.pps > 0.5) this.ease = to;
+    }
+    if (e) {
+      const p = this.local(e);
+      this.cursor(p.x, p.y);
+    }
     this.dirty();
   };
+  /**
+   * Trim a clip from the pointer. The clip shows a window on its whole source, so either edge goes back out as far as
+   * the source reaches, however much was cut off before. On the main line it is a ripple trim, the way CapCut and Edits
+   * do it, and its own sound trims with it. The dragged edge always follows the pointer: trimming the end, the clips
+   * after it close up or make room; trimming the start, the clip's end and everything after it stay where they are on
+   * screen and the clips before it slide along with the edge. The film still starts at 0: the main line packs as
+   * usual and the view scrolls by the trimmed amount, so nothing jumps, now or when you let go. Elsewhere the edge
+   * simply follows the pointer. The viewer shows the frame at the edge.
+   */
+  private trim(op: { type: "trim-l" | "trim-r"; orig: Clip; tied: Clip[]; ripple: boolean; vt0: number }, c: Clip, x: number) {
+    const o = op.orig;
+    const sp = speedOf(o);
+    const free = c.kind === "still" || c.kind === "text";
+    const room = free ? Infinity : o.in / sp; // how far the start can go back out
+    const roomEnd = (this.sourceDur(o) - o.in) / sp; // how long the clip can get from its in point
+    const min = 1 / FPS;
+    const skip = new Set([c.id, ...op.tied.map((k) => k.id)]);
+    if (op.ripple) for (const k of this.edit.clips) if (k.track === c.track && k.start >= end(o) - 1e-3) skip.add(k.id);
+    // off the main line an edge stops at the clip next to it on its lane: a trim never runs one clip over another
+    let lo = -Infinity,
+      hi = Infinity;
+    if (!op.ripple)
+      for (const k of this.edit.clips) {
+        if (k.track !== c.track || skip.has(k.id)) continue;
+        if (end(k) <= o.start + 1e-3) lo = Math.max(lo, end(k));
+        else if (k.start >= end(o) - 1e-3) hi = Math.min(hi, k.start);
+      }
+    if (op.type === "trim-l") {
+      if (op.ripple) {
+        // in the model the start stays where it is and what moves is where the clip begins in its source; on screen the
+        // view scrolls by as much, so the left edge is what you see move (measured against the view the drag began in)
+        const d = clamp(qf(op.vt0 + (x - HW) / this.pps - o.start), -room, o.dur - min);
+        this.snapLine = null;
+        c.start = o.start;
+        c.in = free ? 0 : o.in + d * sp;
+        c.dur = o.dur - d;
+        this.t0 = op.vt0 - d;
+      } else {
+        const v = this.snapTrim(this.T(x), skip);
+        const ns = clamp(v, Math.max(0, o.start - room, lo), end(o) - min);
+        if (ns !== v) this.snapLine = null; // held at a limit: no snap line where the edge is not
+        c.start = ns;
+        c.in = free ? 0 : o.in + (ns - o.start) * sp;
+        c.dur = end(o) - ns;
+      }
+    } else {
+      const v = this.snapTrim(this.T(x), skip);
+      const ne = clamp(v, o.start + min, Math.min(o.start + roomEnd, hi));
+      if (ne !== v) this.snapLine = null;
+      c.dur = ne - c.start;
+    }
+    for (const k0 of op.tied) {
+      const k = this.clip(k0.id);
+      if (!k) continue;
+      k.in = k0.in + (c.in - o.in);
+      k.start = c.start;
+      k.dur = c.dur;
+    }
+    if (op.ripple) pack(this.edit);
+    this.seek(op.type === "trim-l" ? c.start : Math.max(c.start, end(c) - 1 / FPS));
+  }
+  /** Snap a trimmed edge: to clip edges, cuts and hits, never to the clip itself, what ripples with it or the playhead that follows it. */
+  private snapTrim(t: number, skip: Set<string>) {
+    if (!this.snap) return qf(t);
+    const s = this.snapFor([t], skip, false);
+    this.snapLine = s?.t ?? null;
+    return qf(s ? t + s.d : t);
+  }
   private cursor(x: number, y: number) {
     const cv = this.host.canvas;
     let c = "default";
-    if (y < this.top && x >= HW) c = "text";
+    if (this.onHead(x, y)) c = "col-resize";
+    else if (y < this.top && x >= HW) c = "text";
     else if (x < HW) c = this.headerHit(x, y)?.b ? "pointer" : "default";
     else if (this.tool === "blade") c = "crosshair";
     else {
       const h = this.hit(x, y);
-      c = !h ? "default" : h.zone === "l" || h.zone === "r" ? "col-resize" : h.zone === "body" ? "grab" : "ew-resize";
+      c = !h ? "default" : h.zone === "l" || h.zone === "r" ? "ew-resize" : h.zone === "body" ? "grab" : "ew-resize";
     }
     if (cv.style.cursor !== c) cv.style.cursor = c;
+    const tip = x >= HW && y >= this.top && this.coveredAt(x, y) ? "A layer above plays here, so this part of the clip is hidden in the film" : "";
+    if (cv.title !== tip) cv.title = tip;
   }
   private autoScroll(x: number) {
     let dx = 0;
@@ -1367,6 +1609,7 @@ export class Engine {
   }
   private wheel = (e: WheelEvent) => {
     e.preventDefault();
+    this.ease = null;
     const { x } = this.local(e);
     if (e.ctrlKey || e.metaKey) this.zoomAt(Math.exp(-e.deltaY * 0.01), Math.max(HW, x));
     else {
@@ -1601,7 +1844,8 @@ export class Engine {
     // every still of the cut is fetched and decoded as soon as the cut is open, not when the playhead reaches it
     if (this.preloaded !== this.edit) {
       this.preloaded = this.edit;
-      for (const c of this.edit.clips) if (c.kind === "still" && c.src) this.stillImg(c.src);
+      // (low priority: behind the sprites, waveforms and the film under the playhead)
+      for (const c of this.edit.clips) if (c.kind === "still" && c.src) this.stillImg(c.src, "low");
       for (const c of this.edit.clips) if (c.kind === "text" && c.text?.font) void loadFont(c.text.font).then(() => this.dirty());
     }
     const { w, h } = this.frame;
@@ -1648,11 +1892,13 @@ export class Engine {
       }
       if (el.readyState >= 2 && el.videoWidth) layers.push({ ...base, src: el, sw: el.videoWidth, sh: el.videoHeight, key: `${s.key}|${file}` });
     }
-    // the next clip on the main line waits, already in place, on the other element
-    if (this.playing) {
+    // the next clip on the main line waits, already in place, on the other element: while playing the one about to
+    // come, while still the one after the playhead's clip too (so Play, or a step over the cut, shows it at once)
+    {
       const main = this.main;
       const cur = this.edit.clips.find((x) => x.track === main && x.start <= t && end(x) > t);
-      const next = cur && this.edit.clips.filter((x) => x.track === main && x.kind === "video" && x.start >= end(cur) - 1e-3 && x.start - t < 1.2).sort((a, b) => a.start - b.start)[0];
+      const ahead = this.playing ? 1.2 : 4;
+      const next = cur && this.edit.clips.filter((x) => x.track === main && x.kind === "video" && x.start >= end(cur) - 1e-3 && x.start - t < ahead).sort((a, b) => a.start - b.start)[0];
       if (next) {
         const i = this.edit.clips.filter((x) => x.track === main && x.kind !== "audio" && x.start < next.start - 1e-3).length;
         const ne = videoFor(breakdown(next.film).manifest?.proxy ?? next.src, `${main}:${i % 2}`);
@@ -1680,6 +1926,24 @@ export class Engine {
       gp.h = Math.abs(d) < 0.6 ? gp.to : gp.h + d * 0.32;
       if (gp.h === 0 && gp.to === 0) this.gap = null;
       else if (gp.h !== gp.to) this.dirty();
+    }
+    if (this.slide.size) {
+      for (const [id, d] of this.slide) {
+        const n = d * 0.72;
+        if (Math.abs(n) * this.pps < 0.5) this.slide.delete(id);
+        else this.slide.set(id, n);
+      }
+      this.dirty();
+    }
+    if (this.ease != null) {
+      const d = this.ease - this.t0;
+      if (Math.abs(d) * this.pps < 0.5) {
+        this.t0 = this.ease;
+        this.ease = null;
+      } else {
+        this.t0 += d * 0.22;
+        this.dirty();
+      }
     }
     if (this.playing && this.needRestart) {
       this.needRestart = false;
@@ -1767,6 +2031,18 @@ export class Engine {
       g.globalAlpha = 1;
       g.fillRect(Math.round(a), this.top, 1.5, H - this.top);
       g.fillRect(Math.round(b) - 1, this.top, 1.5, H - this.top);
+    }
+    // a main-line shot held near a seam: where it goes in
+    const sop = this.op;
+    const smi = this.edit.tracks.findIndex((t) => t.id === this.main);
+    if (sop?.type === "move" && sop.seam != null && smi >= 0) {
+      const sx = Math.round(this.X(sop.seam));
+      const sy = this.trackY(smi),
+        sh = this.th(this.edit.tracks[smi]);
+      g.fillStyle = c.ink;
+      g.fillRect(sx - 1.5, sy + 1, 3, sh - 2);
+      g.fillRect(sx - 5, sy + 1, 10, 2);
+      g.fillRect(sx - 5, sy + sh - 3, 10, 2);
     }
     // drop preview: solid, named, never thinner than 24 px
     const gh = this.dropGhost;
@@ -2001,53 +2277,69 @@ export class Engine {
       g.stroke();
       g.setLineDash([]);
     }
-    if (this.hoverX != null && !this.op) {
+    if (this.hoverX != null && !this.op && !this.hoverHead) {
       g.fillStyle = c.line;
       g.fillRect(Math.round(this.hoverX), 0, 1, H);
     }
     const px = Math.round(this.X(this.head));
     g.fillStyle = c.ink;
-    g.fillRect(px - 0.5, 0, 1.5, H);
+    // bolder while the pointer is on it or it is dragged: it can be grabbed anywhere along its height
+    const bold = this.hoverHead || this.op?.type === "scrub";
+    g.fillRect(px - (bold ? 1 : 0.5), 0, bold ? 2.5 : 1.5, H);
     rr(g, px - 5, 2, 11, 12, 3);
     g.fill();
     g.restore();
   }
   private drawClip(g: CanvasRenderingContext2D, cl: Clip, y: number, h: number, dim: boolean) {
     const { c } = this;
-    const x0 = this.X(cl.start),
-      x1 = this.X(end(cl));
+    // a clip that just jumped (the main line closing up after a drop) glides the rest of the way
+    const off = this.slide.get(cl.id) ?? 0;
+    const x0 = this.X(cl.start + off),
+      x1 = this.X(end(cl) + off);
     if (x1 < HW || x0 > this.W) return;
     const w = Math.max(2, x1 - x0);
     const sel = this.sel.has(cl.id);
     g.save();
     g.globalAlpha = dim ? 0.38 : 1;
+    // held over another shot: it is shown landing on the layer above, so the one under the pointer fades back
+    const mop = this.op;
+    if (mop?.type === "move" && mop.layer && mop.ids.includes(cl.id) && !mop.follow.has(cl.id)) g.globalAlpha *= 0.3;
     rr(g, x0, y, w, h, 7);
     g.save();
     g.clip();
     const thin = h < 24;
-    // a sound clip is drawn only where there is sound: its quiet stretches are a faint dotted line, so a lane shows
-    // when each sound actually plays (a stem is silent for most of many films)
-    const spans = cl.kind === "audio" ? this.soundSpans(cl, x0, w) : null;
+    // a sound clip is one even body over its whole length (selected or not, you see where it starts and ends); inside
+    // it the waveform shows where there is sound, and its quiet stretches are a dotted line (a stem is silent for most
+    // of many films)
     if (cl.kind === "audio") {
       const col = this.stemColor(cl.stem);
       const mid = y + (thin ? h / 2 : 13 + (h - 15) / 2);
-      g.strokeStyle = c.lineStrong;
-      g.setLineDash([2, 4]);
-      g.lineWidth = 1;
-      g.beginPath();
-      g.moveTo(Math.max(x0, HW), Math.round(mid) + 0.5);
-      g.lineTo(Math.min(x0 + w, this.W), Math.round(mid) + 0.5);
-      g.stroke();
-      g.setLineDash([]);
-      for (const [a, b] of spans ?? [[x0, x0 + w]]) {
-        g.fillStyle = c.surface3;
-        rr(g, a, y, b - a, h, 5);
-        g.fill();
-        g.fillStyle = col;
-        g.globalAlpha = (dim ? 0.38 : 1) * 0.22;
-        rr(g, a, y, b - a, h, 5);
-        g.fill();
-        g.globalAlpha = dim ? 0.38 : 1;
+      g.fillStyle = c.surface3;
+      g.fillRect(x0, y, w, h);
+      g.fillStyle = col;
+      g.globalAlpha = (dim ? 0.38 : 1) * 0.16;
+      g.fillRect(x0, y, w, h);
+      g.globalAlpha = dim ? 0.38 : 1;
+      const spans = this.soundSpans(cl, x0, w);
+      if (spans) {
+        // the quiet stretches: between the sounds, and before the first and after the last
+        const quiet: [number, number][] = [];
+        let at = x0;
+        for (const [a, b] of spans) {
+          if (a - at > 3) quiet.push([at, a]);
+          at = Math.max(at, b);
+        }
+        if (x0 + w - at > 3) quiet.push([at, x0 + w]);
+        g.strokeStyle = c.faint;
+        g.setLineDash([2, 4]);
+        g.lineWidth = 1;
+        g.beginPath();
+        for (const [a, b] of quiet) {
+          g.moveTo(Math.max(a + 2, HW), Math.round(mid) + 0.5);
+          g.lineTo(Math.min(b - 2, this.W), Math.round(mid) + 0.5);
+        }
+        g.stroke();
+        g.setLineDash([]);
       }
       if (thin) this.wave(g, cl, x0, y + 1, w, h - 2, col);
       else this.wave(g, cl, x0, y + 13, w, h - 15, col);
@@ -2126,8 +2418,7 @@ export class Engine {
     g.lineWidth = 1;
     if (tied) g.setLineDash([3, 2]);
     g.beginPath();
-    if (spans && !sel && !tied) for (const [a, b] of spans) rr(g, a + 0.5, y + 0.5, b - a - 1, h - 1, 5);
-    else rr(g, x0 + 0.5, y + 0.5, w - 1, h - 1, thin ? 4 : 7);
+    rr(g, x0 + 0.5, y + 0.5, w - 1, h - 1, thin ? 4 : 7);
     g.stroke();
     g.setLineDash([]);
     // more than one take in this slot
@@ -2141,6 +2432,40 @@ export class Engine {
       g.fillStyle = c.onInk;
       g.textBaseline = "middle";
       g.fillText(t, x1 - tw + 1, y + 11);
+    }
+    // trim handles: both on a selected clip, the one under the pointer on any clip, lit while it is dragged.
+    // A dragged edge says how long the clip is now.
+    const op = this.op;
+    const act = op && (op.type === "trim-l" || op.type === "trim-r") && op.id === cl.id ? (op.type === "trim-l" ? "l" : "r") : null;
+    const hv = !op && this.hoverHit?.id === cl.id ? this.hoverHit.zone : null;
+    for (const side of ["l", "r"] as const) {
+      const lit = act === side || hv === side;
+      if (!lit && !sel) continue;
+      const bw = Math.min(lit ? 6 : 4, w / 3);
+      const bx = side === "l" ? x0 : x1 - bw;
+      g.fillStyle = c.ink;
+      g.globalAlpha = lit ? 1 : 0.75;
+      g.beginPath();
+      g.roundRect(bx, y, bw, h, side === "l" ? [thin ? 4 : 7, 0, 0, thin ? 4 : 7] : [0, thin ? 4 : 7, thin ? 4 : 7, 0]);
+      g.fill();
+      if (h >= 18 && bw >= 4) {
+        g.fillStyle = c.onInk;
+        g.fillRect(Math.round(bx + bw / 2 - 0.5), Math.round(y + h / 2 - 5), 1, 10);
+      }
+      g.globalAlpha = 1;
+    }
+    if (act) {
+      const t = `${cl.dur < 10 ? cl.dur.toFixed(1) : Math.round(cl.dur)} s`;
+      g.font = "600 10px Inter, system-ui, sans-serif";
+      const tw = g.measureText(t).width + 10;
+      const tx = clamp(act === "l" ? x0 + 8 : x1 - tw - 8, HW + 2, this.W - tw - 2);
+      const tyy = y + h / 2 - 8;
+      g.fillStyle = c.ink;
+      rr(g, tx, tyy, tw, 16, 8);
+      g.fill();
+      g.fillStyle = c.onInk;
+      g.textBaseline = "middle";
+      g.fillText(t, tx + 5, tyy + 8.5);
     }
     if (sel && w > 30 && !thin) {
       for (const hx of [x0 + fi, x1 - fo]) {
@@ -2347,59 +2672,94 @@ export class Engine {
     const sp = m?.sprite;
     const im = spriteOf(m);
     if (!sp || !im) {
-      // its film is still being prepared (or its pictures are on their way): say so, never an empty clip
+      // its pictures are not here yet: one calm, even placeholder (the clip's own body colour), a word only on a clip
+      // wide enough to hold it, and a plain line when it could not load. Nothing is shaded or lit while it waits.
       ensureBreakdown(cl.film);
       const b = breakdown(cl.film);
-      const said = b.state === "error" ? "Could not load this film" : b.progress ? `Loading ${Math.round(b.progress * 100)}%` : "Loading";
-      if (w > 40 && h > 14) {
+      const failed = b.state === "error";
+      if (w > (failed ? 60 : 110) && h > 22) {
         g.save();
-        g.fillStyle = "rgba(255,255,255,.06)";
-        g.fillRect(x0, y, w, h);
-        if (b.progress) {
-          g.fillStyle = "rgba(255,255,255,.14)";
-          g.fillRect(x0, y + h - 3, w * b.progress, 3);
-        }
         g.font = "500 11px Inter, system-ui, sans-serif";
-        g.fillStyle = "rgba(255,255,255,.6)";
+        g.fillStyle = failed ? this.c.inkBody : this.c.faint;
         g.textBaseline = "middle";
-        g.fillText(said, x0 + 9, y + h / 2 + (h > 34 ? 6 : 0));
+        g.fillText(failed ? "Could not load this film" : b.progress ? `Loading ${Math.round(b.progress * 100)}%` : "Loading", x0 + 9, y + h / 2 + (h > 34 ? 6 : 0));
         g.restore();
       }
       return;
     }
     const tw = (sp.tw / sp.th) * h;
-    const a = Math.max(x0, HW - tw);
-    const start = x0 + Math.floor((a - x0) / tw) * tw;
+    // the tiles sit on the source, not on the clip's edge: where the source's first moment would be drawn is their
+    // grid, so trimming either edge uncovers or hides frames under it and the ones that stay never slide
+    const spd = speedOf(cl);
+    const xs = x0 - (cl.in / spd) * this.pps;
+    const a = Math.max(x0, HW) - tw;
+    const start = xs + Math.ceil((a - xs) / tw) * tw;
     for (let x = start; x < Math.min(x0 + w, this.W); x += tw) {
-      // the source moment under the tile's middle, kept inside the clip (a last, cut-off tile never shows the tail past it)
-      const t = cl.in + clamp((x - x0 + Math.min(tw, x0 + w - x) / 2) / this.pps, 0, cl.dur) * speedOf(cl);
+      // the source moment under the tile's middle, kept inside the clip (a cut-off tile at either end never shows
+      // what was trimmed away: it shows the clip's edge frame)
+      const t = cl.in + clamp((x + tw / 2 - x0) / this.pps, 0, Math.max(0, cl.dur - 1 / FPS)) * spd;
       const i = spriteCell(m, t);
       g.drawImage(im, (i % sp.cols) * sp.tw, Math.floor(i / sp.cols) * sp.th, sp.tw, sp.th, x, y, tw, h);
     }
   }
-  // where a picture layer plays over a main-line clip, the main line is not what you see: shade those frames
-  private covered(g: CanvasRenderingContext2D, cl: Clip, x0: number, y: number, w: number, h: number) {
-    const hidden = new Set(this.edit.tracks.filter((t) => t.kind !== "video" || t.id === this.main || t.mute).map((t) => t.id));
-    const a = cl.start, b = cl.start + cl.dur;
-    g.save();
-    g.fillStyle = "rgba(0,0,0,0.62)";
+  /**
+   * Does this layer clip hide the main line under it? Only a full-frame, opaque picture does: a cut-out (alpha), a
+   * picture made smaller (picture in picture), a PNG or WebP still (captions, a logo: see-through) or a text card do not.
+   */
+  private hides(o: Clip) {
+    const small = (t?: { scale?: number }) => (t?.scale ?? 1) < 0.999;
+    if (small(o.tf) || small(o.tf2)) return false;
+    if (o.kind === "video") return !o.alpha;
+    if (o.kind === "still") return /\.(jpe?g|heic)$/i.test(o.src);
+    return false;
+  }
+  /** Where on this main-line clip a layer above hides it (timeline seconds). */
+  private hiddenSpans(cl: Clip) {
+    const off = new Set(this.edit.tracks.filter((t) => t.kind !== "video" || t.id === this.main || t.mute).map((t) => t.id));
+    const a = cl.start,
+      b = cl.start + cl.dur;
+    const out: [number, number][] = [];
     for (const o of this.edit.clips) {
-      if (hidden.has(o.track) || (o.kind !== "video" && o.kind !== "still")) continue;
-      const s = Math.max(a, o.start), e = Math.min(b, o.start + o.dur);
-      if (e <= s) continue;
-      const xa = Math.max(x0, x0 + (s - a) * this.pps), xb = Math.min(x0 + w, x0 + (e - a) * this.pps);
-      if (xb > xa) g.fillRect(xa, y, xb - xa, h);
+      if (off.has(o.track) || !this.hides(o)) continue;
+      const s = Math.max(a, o.start),
+        e = Math.min(b, o.start + o.dur);
+      if (e > s) out.push([s, e]);
+    }
+    return out;
+  }
+  // where a picture layer plays over a main-line clip, the main line is not what you see: those frames are shaded and
+  // a hairline over them says a layer takes over there (hover says so in words)
+  private covered(g: CanvasRenderingContext2D, cl: Clip, x0: number, y: number, w: number, h: number) {
+    const spans = this.hiddenSpans(cl);
+    if (!spans.length) return;
+    g.save();
+    for (const [s, e] of spans) {
+      const xa = Math.max(x0, x0 + (s - cl.start) * this.pps),
+        xb = Math.min(x0 + w, x0 + (e - cl.start) * this.pps);
+      if (xb <= xa) continue;
+      g.fillStyle = "rgba(0,0,0,0.42)";
+      g.fillRect(xa, y, xb - xa, h);
+      g.fillStyle = "rgba(255,255,255,0.55)";
+      g.fillRect(xa, y, xb - xa, 1.5);
     }
     g.restore();
   }
+  /** Over the shaded part of a main-line clip: what the shade means. */
+  private coveredAt(x: number, y: number) {
+    const h = this.hit(x, y);
+    if (!h || h.c.track !== this.main || h.c.kind !== "video") return false;
+    const t = this.T(x);
+    return this.hiddenSpans(h.c).some(([s, e]) => t >= s && t < e);
+  }
   private preloaded: unknown = null;
-  private stillImg(src: string) {
+  private stillImg(src: string, prio: "high" | "low" | "auto" = "auto") {
     let im = this.stills.get(src);
     if (!im) {
       const img = new Image();
       im = img;
       img.crossOrigin = "anonymous";
       img.decoding = "async";
+      img.fetchPriority = prio;
       img.src = fileUrl(src);
       void img.decode().then(() => this.dirty(), () => this.dirty());
       this.stills.set(src, img);

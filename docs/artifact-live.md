@@ -39,7 +39,7 @@ It cannot write boards or anything else.
 ## Making one
 
 ```bash
-node scripts/artifact-export.mjs --board tunnelvision --cut <cut id> --out <folder>
+node scripts/artifact-export.mjs --board my-brand --cut <cut id> --out <folder>
 ```
 
 Then publish the folder's `files.json`, and declare `db` and the `mcp` above.

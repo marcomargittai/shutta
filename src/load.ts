@@ -45,7 +45,11 @@ export function moved() {
 export function pause(on: boolean) {
   if (paused === on) return;
   paused = on;
-  if (!on) soon();
+  if (on) {
+    // what is on its way stops too: the connections and the server go to the Studio at once (asked again on return)
+    for (const img of running.values()) img.src = "";
+    running.clear();
+  } else soon();
 }
 
 /** A film is starting or playing: pictures step aside. Returns the release. */

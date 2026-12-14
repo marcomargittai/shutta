@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 
 /** The newest Claude Code on this Mac: on PATH, the standalone install, or the one inside the Claude app. */
 export async function findClaude() {
@@ -47,8 +48,12 @@ async function writeChat(data, board, chat) {
   await rename(`${file}.tmp`, file);
 }
 
-/** Is Claude Code there, and signed in? */
+/** Is Claude Code there, and signed in? (Or Cursor's agent, when the chat runs on Cursor: it says so itself at the first message.) */
 export async function agentStatus() {
+  if ((await chatRunner()) === "cursor") {
+    const cursor = await findCursor();
+    if (cursor) return { ready: true, bin: cursor, runner: "cursor" };
+  }
   const bin = await findClaude();
   if (!bin) return { ready: false, reason: "missing" };
   const out = await new Promise((resolve) => {
@@ -124,6 +129,7 @@ export async function agentLoginCode(code) {
  * when it uses a tool, { type: "done" } or { type: "error", error }. Returns when the turn is over.
  */
 export async function runTurn(opts) {
+  if (!opts.retried && (await chatRunner()) === "cursor" && (await findCursor())) return runCursorTurn(opts);
   const { data, board, text, context, system, mcpConfig, allowedTools, model, effort, send, signal, retried } = opts;
   const bin = await findClaude();
   if (!bin) throw new Error("Claude Code was not found. Install the Claude desktop app, or Claude Code.");
@@ -147,8 +153,9 @@ export async function runTurn(opts) {
   chat.messages.push(user);
   await writeChat(data, board, chat);
 
-  const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+  const env = toolEnv();
   const child = spawn(bin, args, { cwd: data, env });
+  const began = Date.now();
   child.stdin.end(prompt);
   signal?.addEventListener("abort", () => child.kill("SIGINT"));
   let buffer = "";
@@ -169,6 +176,8 @@ export async function runTurn(opts) {
       }
       if (ev.type === "system" && ev.session_id) chat.session = ev.session_id;
       if (ev.type === "stream_event" && ev.event?.type === "content_block_delta" && ev.event.delta?.type === "text_delta") {
+        // How long Claude thought before its first words ("Thought for 8s" in the chat).
+        if (reply.thought === undefined && ev.event.delta.text) reply.thought = Math.round((Date.now() - began) / 1000);
         reply.text += ev.event.delta.text;
         send({ type: "text", text: ev.event.delta.text });
       }
@@ -225,6 +234,11 @@ function toolDetail(name, input = {}) {
   if (name === "Read") return short(path.basename(input.file_path ?? ""));
   if (name === "Edit" || name === "Write") return short(path.basename(input.file_path ?? ""));
   if (name === "Bash") return short(input.description || input.command);
+  if (name === "Glob") return short(input.pattern);
+  if (name === "Grep") return short(input.pattern);
+  if (name === "WebFetch") return short(String(input.url ?? "").replace(/^https?:\/\/(www\.)?/, ""));
+  if (name === "WebSearch") return short(input.query);
+  if (/cosmos/.test(name)) return short(input.query ?? input.q ?? input.context ?? input.description ?? "");
   if (name.includes("generate")) return short(input.prompt);
   return short(input.context ?? input.description ?? "");
 }
@@ -233,7 +247,7 @@ function toolDetail(name, input = {}) {
 export async function clearChat(data, board) {
   const chat = await readChat(data, board);
   const past = chat.past ?? [];
-  if (chat.messages?.length) past.unshift({ session: chat.session, messages: chat.messages, at: new Date().toISOString() });
+  if (chat.messages?.length) past.unshift({ session: chat.session, ...(chat.cursorSession ? { cursorSession: chat.cursorSession } : {}), messages: chat.messages, at: new Date().toISOString() });
   await writeChat(data, board, { session: null, messages: [], past: past.slice(0, 30) });
 }
 
@@ -244,8 +258,8 @@ export async function resumeChat(data, board, i) {
   const pick = past[i];
   if (!pick) return summary(chat);
   past.splice(i, 1);
-  if (chat.messages?.length) past.unshift({ session: chat.session, messages: chat.messages, at: new Date().toISOString() });
-  const next = { session: pick.session, messages: pick.messages, past };
+  if (chat.messages?.length) past.unshift({ session: chat.session, ...(chat.cursorSession ? { cursorSession: chat.cursorSession } : {}), messages: chat.messages, at: new Date().toISOString() });
+  const next = { session: pick.session, ...(pick.cursorSession ? { cursorSession: pick.cursorSession } : {}), messages: pick.messages, past };
   await writeChat(data, board, next);
   return summary(next);
 }
@@ -257,4 +271,176 @@ export function summary(chat) {
     messages: chat.messages ?? [],
     past: (chat.past ?? []).map((c) => ({ title: String(c.messages.find((m) => m.role === "user")?.text ?? "Conversation").replace(/\s+/g, " ").slice(0, 80), at: c.at, count: c.messages.length })),
   };
+}
+
+// ---------- Cursor as the board's brain (optional) ----------
+//
+// The chat can run on Cursor's command line agent instead of Claude Code (Connectors, "Chat runs on"). Same prompt
+// (agent-prompt.md and the model catalog), same conversation file, same events to the window. Read-only the Cursor
+// way: ask mode (read-only Q&A), its sandbox on, no --force (nothing is auto-approved) and no --approve-mcps.
+// Cursor has no "append system prompt", so the instructions go in front of the first message of its conversation;
+// it keeps its own conversation id (`cursorSession`) next to Claude's, so switching back and forth never mixes them.
+
+const appHome = path.join(os.homedir(), "Library", "Application Support", "Film Board");
+const runnerFile = path.join(appHome, "chat-runner.json");
+
+/** What the chat runs on: "claude" (the default) or "cursor". This Mac only, not in the synced data folder. */
+export async function chatRunner() {
+  try {
+    return JSON.parse(await readFile(runnerFile, "utf8")).runner === "cursor" ? "cursor" : "claude";
+  } catch {
+    return "claude";
+  }
+}
+
+export async function setChatRunner(runner) {
+  if (runner !== "claude" && runner !== "cursor") throw new Error("Claude or Cursor?");
+  if (runner === "cursor" && !(await findCursor())) throw new Error("Cursor's command line agent is not on this Mac.");
+  await mkdir(appHome, { recursive: true });
+  await writeFile(`${runnerFile}.tmp`, JSON.stringify({ runner }, null, 2));
+  await rename(`${runnerFile}.tmp`, runnerFile);
+}
+
+/** Cursor's command line agent (cursor.com/cli), where its installer puts it. Not the bare `agent`: too common a name. */
+export async function findCursor() {
+  if (process.env.FILM_BOARD_CURSOR_BIN) return process.env.FILM_BOARD_CURSOR_BIN;
+  const home = os.homedir();
+  for (const p of [path.join(home, ".local/bin/cursor-agent"), "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent"]) if (existsSync(p)) return p;
+  return null;
+}
+
+let cursorSeen = null;
+/** Is Cursor's agent here, and signed in (`cursor-agent status`)? Asked at most once a minute. */
+export async function cursorStatus() {
+  const bin = await findCursor();
+  if (!bin) return { found: false, user: null };
+  if (cursorSeen && Date.now() - cursorSeen.at < 60_000) return cursorSeen.value;
+  const out = await new Promise((resolve) => {
+    const p = spawn(bin, ["status"], { env: { ...toolEnv(), NO_COLOR: "1" } });
+    let text = "";
+    p.stdout.on("data", (d) => (text += d));
+    p.stderr.on("data", (d) => (text += d));
+    const t = setTimeout(() => p.kill(), 15000);
+    p.on("close", () => (clearTimeout(t), resolve(text)));
+    p.on("error", () => (clearTimeout(t), resolve("")));
+  });
+  const who = out.match(/Logged in as\s+(\S+)/i)?.[1] ?? null;
+  const value = { found: true, signedIn: !!who && !/not logged in/i.test(out), user: who };
+  cursorSeen = { at: Date.now(), value };
+  return value;
+}
+
+/** Cursor's tool calls ({ readToolCall: { args } }) as the chat's short tool lines. */
+function cursorTool(call = {}) {
+  const key = Object.keys(call).find((k) => /ToolCall$/.test(k)) ?? Object.keys(call)[0] ?? "tool";
+  const args = call[key]?.args ?? {};
+  const names = { readToolCall: "Read", grepToolCall: "Grep", globToolCall: "Glob", lsToolCall: "LS", semSearchToolCall: "Search", webSearchToolCall: "WebSearch", webFetchToolCall: "WebFetch" };
+  const name = names[key] ?? key.replace(/ToolCall$/, "");
+  const short = (s) => String(s ?? "").replace(/\s+/g, " ").slice(0, 120);
+  const detail = args.path ? path.basename(String(args.path)) : short(args.pattern ?? args.globPattern ?? args.query ?? args.searchTerm ?? args.url ?? args.command ?? "");
+  return { name, detail };
+}
+
+async function runCursorTurn(opts) {
+  const { data, board, text, context, system, send, signal } = opts;
+  const bin = await findCursor();
+  if (!bin) throw new Error("Cursor's command line agent was not found.");
+  const chat = await readChat(data, board);
+  let prompt = context ? `${text}\n\n<board-context>\n${context}\n</board-context>` : text;
+  if (!chat.cursorSession) {
+    // A new Cursor conversation: Shutta's instructions first, and what was said so far (maybe with Claude).
+    const before = (chat.messages ?? []).slice(-12).map((m) => `${m.role === "user" ? "User" : "You"}: ${String(m.text ?? "").slice(0, 2000)}`).join("\n\n");
+    prompt = `<shutta-instructions>\n${system ?? ""}\n\nYou are running in Cursor's agent, not Claude Code: the cosmos tools are not available here, so do not search Cosmos yourself; propose Cosmos shots only by ids the user or the context gave you, and point the user to More like this for browsing.\n</shutta-instructions>\n\n${before ? `<conversation-so-far>\n${before}\n</conversation-so-far>\n\n` : ""}${prompt}`;
+  }
+  const args = ["-p", "--output-format", "stream-json", "--stream-partial-output", "--mode", "ask", "--sandbox", "enabled", "--trust", "--workspace", data];
+  if (chat.cursorSession) args.push("--resume", chat.cursorSession);
+  if (process.env.FILM_BOARD_CURSOR_MODEL) args.push("--model", process.env.FILM_BOARD_CURSOR_MODEL);
+  // "--" ends the options, so nothing in the message can be read as a flag.
+  args.push("--", prompt);
+  if (busy.has(board)) throw new Error("Cursor is still answering the last message.");
+  busy.add(board);
+
+  const user = { role: "user", text, at: new Date().toISOString() };
+  const reply = { role: "claude", by: "cursor", text: "", tools: [], at: "" };
+  chat.messages.push(user);
+  await writeChat(data, board, chat);
+
+  const child = spawn(bin, args, { cwd: data, env: { ...toolEnv(), NO_COLOR: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+  const began = Date.now();
+  signal?.addEventListener("abort", () => child.kill("SIGINT"));
+  let buffer = "";
+  let errText = "";
+  let failed = "";
+  let final = "";
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let i;
+    while ((i = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, i).trim();
+      buffer = buffer.slice(i + 1);
+      if (!line) continue;
+      let ev;
+      try {
+        ev = JSON.parse(line);
+      } catch {
+        errText += `${line}\n`;
+        continue;
+      }
+      if (ev.session_id) chat.cursorSession = ev.session_id;
+      // With --stream-partial-output the words come as deltas (they carry timestamp_ms); the same words come again
+      // as whole copies before a tool call (model_call_id) and at the end (no timestamp_ms): those are skipped.
+      if (ev.type === "assistant" && ev.timestamp_ms && !ev.model_call_id) {
+        const piece = (ev.message?.content ?? []).map((c) => (c.type === "text" ? (c.text ?? "") : "")).join("");
+        if (piece) {
+          if (reply.thought === undefined) reply.thought = Math.round((Date.now() - began) / 1000);
+          reply.text += piece;
+          send({ type: "text", text: piece });
+        }
+      }
+      if (ev.type === "tool_call" && ev.subtype === "started") {
+        const t = cursorTool(ev.tool_call);
+        reply.tools.push(t);
+        send({ type: "tool", ...t });
+        if (reply.text && !reply.text.endsWith("\n\n")) reply.text += "\n\n";
+      }
+      if (ev.type === "result") {
+        if (ev.is_error) failed = String(ev.result || ev.subtype || "Cursor stopped with an error");
+        else final = String(ev.result ?? "");
+      }
+    }
+  });
+  child.stderr.on("data", (d) => (errText += d));
+  const code = await new Promise((resolve) => {
+    child.on("close", resolve);
+    child.on("error", (e) => {
+      errText += e.message;
+      resolve(1);
+    });
+  }).finally(() => busy.delete(board));
+  // No deltas came (an older Cursor): the result holds the whole answer.
+  if (!reply.text.trim() && final) {
+    reply.text = final;
+    send({ type: "text", text: final });
+  }
+  reply.text = reply.text.trim();
+  reply.at = new Date().toISOString();
+  // The Cursor conversation to continue is gone: start a fresh one (with the instructions again), once.
+  if ((failed || code) && chat.cursorSession && !reply.text && !reply.tools.length && !opts.cursorRetried && !signal?.aborted && !/authentication required|not logged in/i.test(failed + errText)) {
+    chat.messages = chat.messages.filter((m) => m !== user);
+    delete chat.cursorSession;
+    await writeChat(data, board, chat);
+    return runCursorTurn({ ...opts, cursorRetried: true });
+  }
+  if (failed || (code && !reply.text)) {
+    const why = failed || errText.trim().split("\n").pop() || "Cursor stopped";
+    const error = /authentication required|not logged in|agent login/i.test(failed + errText) ? "Cursor is not signed in. Run cursor-agent login in Terminal once, or switch the chat back to Claude in Connectors." : why;
+    reply.error = error;
+    chat.messages.push(reply);
+    await writeChat(data, board, chat);
+    send({ type: "error", error });
+    return;
+  }
+  chat.messages.push(reply);
+  await writeChat(data, board, chat);
+  send({ type: "done" });
 }

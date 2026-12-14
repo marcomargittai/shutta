@@ -30,11 +30,15 @@
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
-.rv-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.rv-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 0 1 auto; }
 .rv-title h1 { margin: 0; font: 600 13px var(--font-head); letter-spacing: var(--track-head); text-transform: uppercase; }
 .rv-title span { color: var(--ink-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rv-add { border-radius: var(--r-pill); color: var(--ink-muted); }
-.rv-add:hover { color: var(--ink); }
+/* the header's small icon buttons: what they are and their key in the tooltip */
+.rv-hb { flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: var(--r-pill); color: var(--ink-muted); }
+.rv-hb svg { width: 16px; height: 16px; }
+.rv-hb:hover { color: var(--ink); background: var(--hover); }
+.rv-hb.on { color: var(--ink); background: var(--active); }
+.rv-head .rv-hb + .rv-start { margin-left: 6px; }
 .rv-start, .rv-empty .primary {
   padding: 8px 18px;
   border-radius: var(--r-pill);
@@ -50,117 +54,48 @@
 .rv-import-bar i { display: block; height: 100%; background: var(--ink); transition: width 0.4s var(--ease); }
 .rv-error { padding: 8px 18px; font-size: 12.5px; color: var(--danger); background: var(--danger-soft); border-bottom: 1px solid var(--danger-line); }
 
-.rv-filters { display: flex; align-items: center; gap: 4px; padding: 12px 18px 4px; }
-.rv-filter { padding: 5px 12px; border-radius: var(--r-pill); font-size: 13px; color: var(--ink-muted); }
+.rv-filters { display: flex; align-items: center; gap: 2px; margin-left: 8px; min-width: 0; overflow: hidden; }
+.rv-filter { flex: none; padding: 5px 11px; border-radius: var(--r-pill); font-size: 13px; color: var(--ink-muted); white-space: nowrap; }
+.rv-filter:hover { color: var(--ink); }
 .rv-filter span { margin-left: 4px; font-family: var(--font-mono); font-size: 10px; color: var(--ink-faint); }
 .rv-filter.on { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 
 .rv-grid {
   flex: 1;
   overflow-y: auto;
-  padding: 12px 18px 40px;
+  padding: 16px 18px 40px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(var(--rv-min, 180px), 1fr));
+  gap: 18px 14px;
   align-content: start;
   align-items: start;
 }
 .rv-none { color: var(--ink-faint); font-size: 13px; padding: 30px 0; }
+/* where a run of clips comes from: this film, other films, or a page */
+.rv-group { grid-column: 1 / -1; margin-top: 6px; padding-bottom: 2px; font-family: var(--font-mono); font-size: 10px; letter-spacing: var(--track-mono); text-transform: uppercase; color: var(--ink-muted); border-bottom: 1px solid var(--line); }
+.rv-group:first-child { margin-top: 0; }
 
-.rv-tile {
-  position: relative;
-  border-radius: var(--r-m);
-  overflow: hidden;
-  background: var(--well);
-  cursor: pointer;
-  max-height: 340px;
-  justify-self: stretch;
-  outline: 0 solid var(--select);
-  outline-offset: 2px;
-  transition: opacity 0.15s, outline-width 0.1s;
+/* ----- Popovers: sort and size, keys, use it as. Over everything, never moving it ----- */
+.rv-pop {
+  position: fixed; z-index: 5; min-width: 200px; padding: 8px; overflow-y: auto; box-sizing: border-box;
+  background: var(--panel); border: 1px solid var(--card-line); border-radius: var(--r-m); box-shadow: var(--shadow-2);
+  animation: rv-pop-in 0.12s ease-out;
 }
-.rv-tile img, .rv-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-.rv-tile.focus { outline-width: 1.5px; }
-.rv-tile.kept { outline: 2px solid var(--ink); outline-offset: 2px; }
-.rv-tile.skipped { opacity: 0.38; }
-.rv-tile.skipped:hover { opacity: 0.8; }
-.rv-tile-meta {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 18px 9px 7px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
-  color: var(--on-media);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--track-mono);
-  text-transform: uppercase;
-  pointer-events: none;
-}
-.rv-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rv-tile-parts { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--on-media-line); pointer-events: none; }
-.rv-tile-parts i { position: absolute; top: 0; bottom: 0; background: var(--on-media); }
-.rv-tile-head { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--on-media); pointer-events: none; }
-.rv-badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  padding: 3px 8px;
-  border-radius: var(--r-pill);
-  font: 600 10px var(--font-head);
-  letter-spacing: var(--track-head);
-  text-transform: uppercase;
-  background: var(--media-chip);
-  color: var(--on-media);
-  pointer-events: none;
-}
-.rv-badge.must { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; pointer-events: auto; }
-.rv-badge.must svg { width: 13px; height: 13px; }
-.rv-tile-notes {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--r-pill);
-  display: grid;
-  place-items: center;
-  background: var(--media-chip);
-  color: var(--on-media);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  grid-auto-flow: column;
-  gap: 3px;
-}
-.rv-tile-notes svg { width: 12px; height: 12px; }
-.rv-tile-acts {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 30px;
-  display: flex;
-  gap: 6px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.rv-tile:hover .rv-tile-acts, .rv-tile.focus .rv-tile-acts { opacity: 1; }
-.rv-tile-acts button {
-  flex: 1;
-  padding: 6px 0;
-  border-radius: var(--r-pill);
-  background: var(--media-chip);
-  color: var(--on-media);
-  font: 600 10.5px var(--font-head);
-  letter-spacing: var(--track-head);
-  text-transform: uppercase;
-}
-.rv-tile-acts button:hover:not(:disabled) { background: var(--media-chip-hover); }
-.rv-tile-acts button.on { background: var(--on-media); color: var(--media-black); }
+@keyframes rv-pop-in { from { opacity: 0; transform: translateY(-3px); } }
+.rv-pop .rv-p-label { margin: 4px 6px 6px; }
+.rv-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--r-s); font-size: 13px; color: var(--ink-body); text-align: left; }
+.rv-row:hover { background: var(--hover); color: var(--ink); }
+.rv-row.on { color: var(--ink); }
+.rv-ck { width: 14px; height: 14px; flex: none; display: grid; place-items: center; }
+.rv-view-size { margin-top: 12px !important; }
+.rv-sizes { display: flex; gap: 2px; padding: 0 4px 4px; }
+.rv-sizes button { flex: 1; padding: 5px 0; border-radius: var(--r-s); font-family: var(--font-mono); font-size: 10px; letter-spacing: var(--track-mono); color: var(--ink-muted); }
+.rv-sizes button:hover { color: var(--ink); background: var(--hover); }
+.rv-sizes button.on { color: var(--ink); background: var(--active); }
+.rv-keys { width: min(560px, calc(100vw - 40px)); display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 18px; padding: 4px; }
+.rv-keys-group { min-width: 0; }
+.rv-keys-row { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; padding: 3px 6px; font-size: 12.5px; color: var(--ink-body); line-height: 1.35; }
+.rv-keys-row kbd { justify-self: start; white-space: nowrap; }
 
 .rv-empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; gap: 10px; padding: 40px; }
 .rv-empty h2 { margin: 0; font: 600 15px var(--font-head); letter-spacing: var(--track-head); text-transform: uppercase; }
@@ -229,8 +164,8 @@
 .rv-mute { margin-left: auto; width: 30px; height: 30px; border-radius: var(--r-pill); color: var(--ink-muted); }
 .rv-mute svg { width: 18px; height: 18px; }
 
-.rv-scrub { position: relative; height: 26px; margin: 8px 0 12px; border-radius: var(--r-s); background: var(--tint-2); cursor: pointer; touch-action: none; overflow: hidden; }
-.rv-scrub-played { position: absolute; left: 0; top: 0; bottom: 0; background: var(--tint-2); pointer-events: none; }
+.rv-scrub { position: relative; height: 26px; margin: 8px 0 12px; border-radius: var(--r-s); background: var(--tint-2); cursor: pointer; touch-action: none; }
+.rv-scrub-played { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--r-s) 0 0 var(--r-s); background: var(--tint-2); pointer-events: none; }
 .rv-scrub-part { position: absolute; top: 5px; bottom: 5px; border-radius: 3px; background: var(--ink); opacity: 0.85; pointer-events: none; }
 .rv-scrub-part.open { opacity: 0.35; }
 .rv-scrub-note { position: absolute; top: 2px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--ink-muted); box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none; }
@@ -258,6 +193,32 @@
 .rv-act.icon { width: 38px; height: 38px; padding: 0; justify-content: center; border-color: var(--line); color: var(--ink-muted); }
 .rv-act.icon.on { color: var(--ink); border-color: var(--line-strong); }
 .rv-act-gap { flex: 1; }
+
+/* ----- Good parts on a bar: click to select, drag an edge, × removes ----- */
+.rv-parts { position: absolute; inset: 5px 0; pointer-events: none; }
+.rv-part-span { position: absolute; top: 0; bottom: 0; min-width: 4px; border-radius: 3px; background: var(--ink); opacity: 0.85; pointer-events: auto; cursor: pointer; }
+.rv-part-span:hover { opacity: 1; }
+.rv-part-span.sel { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
+.rv-part-span .edge { position: absolute; top: -5px; bottom: -5px; width: 10px; cursor: ew-resize; touch-action: none; }
+.rv-part-span .edge.in { left: -5px; }
+.rv-part-span .edge.out { right: -5px; }
+.rv-part-span .edge::after { content: ""; position: absolute; left: 4px; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--ink); opacity: 0; }
+.rv-part-span:hover .edge::after, .rv-part-span.sel .edge::after { opacity: 1; }
+.rv-part-x {
+  position: absolute; right: -9px; top: -24px; width: 18px; height: 18px; padding: 0; display: grid; place-items: center;
+  border-radius: 50%; background: var(--ink); color: var(--on-ink); box-shadow: 0 0 0 1.5px var(--surface);
+}
+.rv-part-x:hover { background: color-mix(in srgb, var(--ink) 80%, var(--surface)); }
+/* in a tile: over the film, in its own light ink */
+.rv-parts.compact { inset: 0; }
+.rv-parts.compact .rv-part-span { border-radius: 0; background: var(--on-media); opacity: 1; }
+.rv-parts.compact .rv-part-span.sel { box-shadow: 0 0 0 1.5px var(--media-black); }
+.rv-parts.compact .rv-part-span .edge { top: -8px; bottom: 0; }
+.rv-parts.compact .rv-part-span .edge::after { top: -4px; bottom: 0; background: var(--on-media); }
+.rv-parts.compact .rv-part-x { top: -26px; background: var(--on-media); color: var(--media-black); box-shadow: 0 0 0 1px var(--media-black); }
+.rv-part.sel .rv-part-time { background: var(--ink); color: var(--on-ink); }
+.rv-part.sel .ghost { opacity: 1; }
+.rv-kinds .rv-kinds-more.on { background: var(--active); color: var(--ink); }
 
 /* The way in, in the left panel: shown when the open page has clips. */
 .sb-review {
@@ -287,3 +248,60 @@
 .rv-kinds .rv-kinds-more svg { width: 13px; height: 13px; }
 .rv-kind { font-weight: 600; margin-right: 6px; }
 .rv-kind.out { text-decoration: line-through; }
+
+/* Inside the Studio: Media full screen sits over the Studio (z 900) */
+.rv { z-index: 960; }
+.rv-gone {
+  position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 3;
+  display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: var(--r-pill);
+  background: var(--ink); color: var(--surface); font-size: 13px; box-shadow: 0 8px 30px rgba(0, 0, 0, .25);
+}
+.rv-gone button { padding: 5px 12px; border-radius: var(--r-pill); background: var(--surface); color: var(--ink); font-size: 12.5px; display: inline-flex; gap: 6px; align-items: center; }
+.rv-gone kbd { border-color: var(--line); }
+
+/* ----- A clip in the grid: the picture (a fixed 4:5 box, never taller), then its name and tools ----- */
+.rv-tile { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 6px; transition: opacity 0.15s; }
+.rv-tile.skipped, .rv-tile.piece { opacity: 0.4; }
+.rv-tile.piece:hover, .rv-tile.piece.focus { opacity: 0.85; }
+.rv-tile.skipped:hover, .rv-tile.skipped.focus { opacity: 0.85; }
+.rv-tile-pic { position: relative; height: 0; padding-top: 125%; border-radius: var(--r-m); overflow: hidden; background: var(--well); cursor: pointer; outline: 0 solid var(--select); outline-offset: 2px; }
+.rv-tile.focus .rv-tile-pic { outline-width: 1.5px; }
+.rv-tile.kept .rv-tile-pic { outline: 2px solid var(--ink); outline-offset: 2px; }
+.rv-tile-pic img, .rv-tile-pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.rv-tile-track { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--on-media-line); pointer-events: none; transition: height 0.12s; }
+.rv-tile:hover .rv-tile-track, .rv-tile.has-sel .rv-tile-track { height: 8px; }
+.rv-tile-track .part { position: absolute; top: 0; bottom: 0; background: var(--on-media); }
+.rv-tile-track .part.open { opacity: 0.5; }
+.rv-tile-track > b { position: absolute; bottom: 6px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--on-media); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+.rv-tile-head { position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--on-media); box-shadow: 0 0 0 .5px rgba(0, 0, 0, .4); pointer-events: none; }
+.rv-tile-play { position: absolute; left: 8px; bottom: 12px; width: 30px; height: 30px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--media-chip); color: var(--on-media); opacity: 0; transition: opacity .12s; }
+.rv-tile-play:hover { background: var(--media-chip-hover); }
+.rv-tile:hover .rv-tile-play, .rv-tile.focus .rv-tile-play, .rv-tile.playing .rv-tile-play { opacity: 1; }
+.rv-tile-len { position: absolute; right: 8px; bottom: 12px; padding: 3px 7px; border-radius: var(--r-pill); background: var(--media-chip); color: var(--on-media); font-family: var(--font-mono); font-size: 10px; letter-spacing: var(--track-mono); font-variant-numeric: tabular-nums; pointer-events: none; }
+.rv-tile-len:empty { display: none; }
+.rv-tile-star { position: absolute; left: 8px; top: 8px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--media-chip); color: var(--on-media); pointer-events: none; }
+.rv-tile-star svg { width: 12px; height: 12px; }
+.rv-tile-state { position: absolute; right: 8px; top: 8px; padding: 3px 8px; border-radius: var(--r-pill); background: var(--media-chip); color: var(--on-media); font: 600 9.5px var(--font-head); letter-spacing: var(--track-head); text-transform: uppercase; pointer-events: none; }
+.rv-tile-state.kept { background: var(--on-media); color: var(--media-black); }
+
+.rv-tile-bar { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 2px; }
+.rv-tile-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; letter-spacing: var(--track-mono); color: var(--ink-muted); text-transform: uppercase; }
+.rv-tile-count { display: inline-flex; align-items: center; gap: 3px; font-family: var(--font-mono); font-size: 10px; color: var(--ink-muted); }
+.rv-tile-count svg { width: 12px; height: 12px; }
+.rv-tile-tools { display: none; gap: 1px; }
+.rv-tile:hover .rv-tile-tools, .rv-tile.focus .rv-tile-tools { display: inline-flex; }
+.rv-tile:hover .rv-tile-name, .rv-tile.focus .rv-tile-name, .rv-tile:hover .rv-tile-count, .rv-tile.focus .rv-tile-count { display: none; }
+.rv-tile-tools button { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: var(--r-s); color: var(--ink-muted); }
+.rv-tile-tools button:hover { background: var(--surface-2); color: var(--ink); }
+.rv-tile-tools button.on { background: var(--ink); color: var(--on-ink); }
+.rv-tile-tools svg { width: 14px; height: 14px; }
+.rv-tile-tools button:first-child { margin-left: auto; }
+.rv-tile-bar:has(.rv-tile-tools) { justify-content: space-between; }
+/* the annotation box sits over the picture, so the grid never moves */
+.rv-tile-write { position: absolute; left: 6px; right: 6px; bottom: 14px; z-index: 2; display: grid; gap: 6px; padding: 8px; border-radius: var(--r-s); background: var(--panel); box-shadow: var(--shadow-2); cursor: auto; }
+.rv-tile-write .rv-note-t { justify-self: start; }
+.rv-tile-write textarea { width: 100%; min-height: 52px; max-height: 120px; resize: none; box-sizing: border-box; padding: 7px 8px; font: 13px var(--font-sans); border-radius: var(--r-s); }
+/* a selected good part's × takes the place of the length chip */
+.rv-tile.has-sel .rv-tile-len { opacity: 0; }
+/* no clip that way: no arrow */
+.rv-nav:disabled { opacity: 0; pointer-events: none; }

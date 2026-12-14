@@ -1,8 +1,30 @@
 # Shutta
 
-A free canvas per film: references, shot-by-shot breakdowns, and generated images and videos wired to shot beats. It runs as a Mac app, and everything stays local.
+A film board for your Mac: references, shot-by-shot breakdowns, and pictures and clips made on the board, then cut into a film in the Studio. Everything stays on your Mac.
 
 ![A Shutta board](docs/screenshot.png)
+
+**Free and open source (AGPL-3.0). Support: https://shutta.app/support**
+
+## Requirements
+
+- A Mac with Apple Silicon. macOS 14 or newer for the sound tools (stems, hits, sound study); the rest runs on older versions.
+- [Claude Code](https://claude.com/claude-code), signed in once. It is the board's assistant.
+- Optional: an ElevenLabs API key (making pictures, clips and sound) and a Higgsfield key (more models). Without them you can still plan, break films down and edit.
+
+## Install
+
+From a release: download `Shutta.app` from the Releases page, move it to `/Applications`, and right-click > Open the first time (the app is not signed by Apple).
+
+From source:
+
+```bash
+pnpm install
+bash scripts/fetch-tools.sh   # ffmpeg, ffprobe, yt-dlp (once)
+pnpm install-app              # builds and copies Shutta.app into /Applications
+```
+
+or run it straight from the source with `pnpm dev`. More under "Develop" below.
 
 ## Use it
 
@@ -55,6 +77,16 @@ pnpm install-app
 ```
 
 That builds `release/mac-arm64/Shutta.app` and copies it into `/Applications`, replacing the old copy. `pnpm app` builds without installing.
+
+### Tools that ship with the app
+
+Shutta runs ffmpeg, ffprobe and yt-dlp. So it works on a Mac without Homebrew, fetch them once before `pnpm app`:
+
+```bash
+bash scripts/fetch-tools.sh
+```
+
+That puts static arm64 builds in `vendor/bin/` (not in git), and `pnpm app` copies them into the app (`Contents/Resources/bin`). `electron/tools.mjs` looks for each tool in the app first, then `~/Library/Application Support/Film Board/bin`, then Homebrew, then `PATH`, so without `vendor/bin` the app still uses Homebrew's copies. ffmpeg is GPL in these builds: ship its licence note with it (see the top of the script). `GET /api/setup` says what was found, and the app shows a small card on start only when something is missing.
 
 Other commands: `pnpm typecheck`, `pnpm icon` (turns `build/icon.svg` into `build/icon.png`).
 

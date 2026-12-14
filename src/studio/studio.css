@@ -41,7 +41,7 @@ body.st-dragging .st-tab.board:hover { background: var(--ink); color: var(--on-i
 .studio-layer .mono { font: 10.5px/1.3 "TV Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .02em; color: var(--ink-muted); }
 
 /* right-click menus */
-.st-menu { position: fixed; z-index: 1000; pointer-events: auto; min-width: 230px; padding: 5px; background: var(--surface, #fff); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2, 0 14px 40px rgba(0,0,0,.2)); font: 13px/1.3 Inter, system-ui, sans-serif; animation: st-fade .1s both; }
+.st-menu { position: fixed; z-index: 1000; max-height: calc(100vh - 16px); overflow: auto; pointer-events: auto; min-width: 230px; padding: 5px; background: var(--surface, #fff); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-2, 0 14px 40px rgba(0,0,0,.2)); font: 13px/1.3 Inter, system-ui, sans-serif; animation: st-fade .1s both; }
 .st-menu button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .st-menu button:hover:not(:disabled) { background: var(--surface-3); }
 .st-menu button:disabled { opacity: .35; cursor: default; }
@@ -360,7 +360,6 @@ body.st-dragging .st-up {
   background: linear-gradient(var(--surface, #fff) 55%, transparent);
   font: 600 12px/1 Inter, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--ink);
 }
-body.st-dragging .st-up span { padding: 8px 16px; border-radius: 999px; background: var(--ink); color: var(--on-ink, #fff); }
 
 /* ---------- the one slider: thin track, filled from its resting point, magnetic at zero ---------- */
 .stx-slider { display: grid; gap: 2px; padding: 4px 0 2px; }
@@ -462,7 +461,7 @@ body.st-dragging .st-up span { padding: 8px 16px; border-radius: 999px; backgrou
 .stx-subtabs button.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .stx-media-cta { margin: 0 4px 12px !important; }
 .stx-media-foot { margin: 12px 4px; }
-.stx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px 8px; padding: 0 4px 14px; }
+.stx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px 6px; padding: 0 4px 12px; }
 .stx-tile { position: relative; display: grid; gap: 5px; min-width: 0; cursor: grab; border-radius: var(--r-m, 10px); }
 .stx-tile:active { cursor: grabbing; }
 .stx-tile-pic { position: relative; display: block; overflow: hidden; border-radius: var(--r-m, 10px); background: var(--surface-3); }
@@ -475,7 +474,8 @@ body.st-dragging .st-up span { padding: 8px 16px; border-radius: 999px; backgrou
 .stx-tile.st-picked .stx-tile-name { color: var(--ink); font-weight: 500; }
 .stx-tile-dur { position: absolute; right: 6px; top: 6px; padding: 3px 6px; border-radius: 999px; background: var(--media-chip, rgba(10, 10, 10, .72)); color: var(--on-media, #fff); font: 500 10.5px/1 var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; pointer-events: none; }
 .stx-tile-used { position: absolute; left: 7px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .45); pointer-events: none; }
-.stx-tile-name { font-size: 12px; line-height: 1.3; color: var(--ink-body); padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stx-tile-uses { margin-top: -2px; font-size: 10.5px; line-height: 1.3; color: var(--ink-muted); padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stx-tile-name { font-size: 11px; line-height: 1.3; color: var(--ink-body); padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stx-film { margin-bottom: 4px; }
 .stx-film > header { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px 0; }
 .stx-film-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; border: 0; background: none; padding: 4px; border-radius: var(--r-s, 6px); cursor: pointer; text-align: left; color: var(--ink); }
@@ -534,9 +534,6 @@ body.st-dragging .st-up span { padding: 8px 16px; border-radius: 999px; backgrou
 .st-ghost { position: fixed; left: -1000px; top: -1000px; border-radius: 10px; background: var(--surface-3) no-repeat center / cover; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
 .st-ghost.words { padding: 7px 12px; border-radius: 999px; background: var(--ink); color: var(--on-ink, #fff); font: 500 12px/1.2 Inter, system-ui, sans-serif; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 body.st-dragging .st-up { z-index: 60; }
-body.st-dragging .st-up span { display: inline-flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 13px; animation: st-up-nudge 1.4s ease-in-out infinite; }
-body.st-dragging .st-up span svg { width: 15px; height: 15px; }
-@keyframes st-up-nudge { 50% { transform: translateY(-3px); } }
 /* the film is still being prepared */
 .stx-working { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px; margin-left: 6px; border-radius: 999px; background: var(--surface-2); color: var(--ink-body); font-size: 12px; white-space: nowrap; }
 .stx-working .mono { color: var(--ink-muted); font-size: 11px; }
@@ -545,7 +542,7 @@ body.st-dragging .st-up span svg { width: 15px; height: 15px; }
 @keyframes stx-spin { to { transform: rotate(360deg); } }
 /* the Export menu */
 .stx-export { position: relative; }
-.stx-export-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 70; width: 340px; display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2); box-shadow: 0 12px 40px rgba(0, 0, 0, .35); cursor: default; }
+.stx-export-menu { position: absolute; right: 0; top: calc(100% + 8px); z-index: 70; width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow: auto; display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2); box-shadow: 0 12px 40px rgba(0, 0, 0, .35); cursor: default; }
 .stx-export-row { display: grid; gap: 6px; font-size: 12px; color: var(--ink-muted); }
 .stx-export-row .st-seg { display: flex; flex-wrap: wrap; gap: 2px; }
 .stx-export-row .st-seg button { flex: 1; white-space: nowrap; }
@@ -555,3 +552,61 @@ body.st-dragging .st-up span svg { width: 15px; height: 15px; }
 /* Show in Media: the piece lights up a moment */
 .st-flash { animation: st-flash 1.5s ease-out; border-radius: var(--r-m, 10px); }
 @keyframes st-flash { 0%, 30% { background: var(--surface-3); box-shadow: 0 0 0 6px var(--surface-3); } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+
+/* Media full screen (review) sits next to Hide */
+.stx-media-title .stx-media-full { margin-left: auto; margin-right: 2px; }
+.stx-tile-dur { right: 4px; top: 4px; padding: 2px 5px; font-size: 9.5px; }
+
+/* Drag up to the board: a big, plain zone across the top. Hold over it a moment and the Studio steps aside. */
+body.st-dragging .st-up {
+  height: 132px; padding: 14px 14px 0; background: linear-gradient(var(--surface, #fff) 70%, transparent);
+  align-items: stretch;
+}
+body.st-dragging .st-up .st-up-zone { text-transform: none; letter-spacing: 0;
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  height: 104px; padding: 0; border-radius: 16px; animation: none;
+  border: 1.5px dashed var(--line-strong); background: var(--surface-2); color: var(--ink-body);
+  transition: background .15s, border-color .15s, color .15s;
+  position: relative; overflow: hidden;
+}
+body.st-dragging .st-up .st-up-zone svg { width: 20px; height: 20px; }
+body.st-dragging .st-up .st-up-zone b { font-size: 14px; font-weight: 600; color: var(--ink); }
+body.st-dragging .st-up .st-up-zone small { font-size: 12px; color: var(--ink-muted); }
+body.st-dragging .st-up.hot .st-up-zone { border-style: solid; border-color: var(--ink); background: var(--surface-3); }
+/* the hold fills in from the left */
+body.st-dragging .st-up .st-up-zone::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--ink); }
+body.st-dragging .st-up.hot .st-up-zone::after { width: 100%; transition: width .38s linear; }
+
+/* Media, Sound: one row per sound. The play mark is always there; click the row to hear it, again to stop. */
+.stx-snd { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 6px 5px 4px; margin: 0 -4px 1px; border-radius: 9px; cursor: pointer; user-select: none; }
+.stx-snd:hover { background: var(--surface-2); }
+.stx-snd:active { cursor: grabbing; }
+.stx-snd.on { background: var(--surface-3); }
+.stx-snd-play { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--ink-muted); transition: background .12s, color .12s; }
+.stx-snd:hover .stx-snd-play { background: var(--surface-3); color: var(--ink); }
+.stx-snd.on .stx-snd-play { background: var(--ink); color: var(--surface); }
+.stx-snd-play svg { width: 11px; height: 11px; }
+.stx-snd-name { display: grid; min-width: 0; line-height: 1.25; }
+.stx-snd-name b { font-weight: 500; font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stx-snd-name small { font-size: 11px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stx-snd .st-mini { opacity: .85; }
+
+/* Media, Words: the text is the thing. Click a line and type; Enter keeps it, Esc lets go. */
+.stw { display: grid; gap: 18px; padding: 2px 2px 16px; }
+.stw-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 6px; font-size: 11px; color: var(--ink-muted); }
+.stw-head b { font-weight: 500; color: var(--ink-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stw-head span:not(.stw-thumb) { white-space: nowrap; }
+.stw-thumb { margin-left: auto; cursor: grab; flex: none; }
+.stw-thumb .st-thumb { border-radius: 4px; }
+.stw-line { display: grid; grid-template-columns: 34px minmax(0, 1fr) 18px; gap: 6px; align-items: baseline; padding: 3px 4px; border-radius: 8px; }
+.stw-line:hover, .stw-line:focus-within { background: var(--surface-2); }
+.stw-time { padding: 0; font: 500 10px/1.6 var(--font-mono, ui-monospace, monospace); color: var(--ink-faint); text-align: left; cursor: pointer; }
+.stw-time:hover { color: var(--ink); }
+.stw-text { font-size: 14px; line-height: 1.45; color: var(--ink); outline: none; cursor: text; border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
+.stw-text:focus { box-shadow: 0 0 0 1.5px var(--line-strong); background: var(--surface); padding: 0 3px; margin: 0 -3px; }
+.stw-grip { align-self: center; width: 18px; height: 18px; display: grid; place-items: center; color: var(--ink-faint); cursor: grab; opacity: 0; }
+.stw-grip svg { width: 13px; height: 13px; }
+.stw-line:hover .stw-grip { opacity: 1; }
+.stw-grip:hover { color: var(--ink); }
+.stx-id { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font: 500 10.5px/1.5 var(--font-mono, ui-monospace, monospace); color: var(--ink-muted); background: var(--surface-2); vertical-align: 1px; }
+.stx-id:hover { color: var(--ink); background: var(--surface-3); }

@@ -3,7 +3,7 @@
  * directly, the canvas renders it. Key order in each node: id, type, in, x, y, w, h, then content.
  */
 
-export type NodeType = "section" | "note" | "text" | "image" | "video" | "link" | "generate" | "sound" | "audio";
+export type NodeType = "section" | "note" | "text" | "image" | "video" | "link" | "generate" | "sound" | "audio" | "swatch" | "doc";
 
 /**
  * A broken-down film's sound, measured: loudness every tenth of a second (0 silent to 100 loud), the quiet stretches,
@@ -103,12 +103,28 @@ export type Node = {
   text?: string;
   /** text */
   size?: number;
+  /** text: auto width (it grows with what you type, like Figma's); missing is a fixed width (`w`), the lines wrap. */
+  autoWidth?: boolean;
+  /** text: the typeface (a key of FONTS in src/textStyle.ts: sans, serif, mono, display); missing is sans. */
+  font?: string;
+  /** text: weight 400 to 700; missing is 500. */
+  weight?: number;
+  /** text: line height as a multiple of the size; missing is 1.2. */
+  lead?: number;
+  /** text: letter spacing in % of the size (Figma's unit); missing is 0. */
+  track?: number;
+  /** text: alignment; missing is left. */
+  align?: "left" | "center" | "right";
+  /** text: its colour (CSS colour); missing follows the theme's ink. */
+  ink?: string;
+  /** section or note: its fill (CSS colour, may carry alpha as #rrggbbaa); missing is the board's own quiet tint (a note's is laid over its card). */
+  fill?: string;
   /**
    * section: this section is the project's look. Its pictures (liked first, up to three) go with every picture made
    * in the project as style references, and its notes are added to every prompt. One per board.
    */
   look?: boolean;
-  /** section: the beat this block plays, one of the project's beats (BoardFile.beats). A section with a beat is a block. */
+  /** Retired: an old block's beat (sections with a beat were blocks). Still read so old boards load; not shown, not made. */
   beat?: Beat;
   /** image, video */
   src?: string;
@@ -143,6 +159,10 @@ export type Node = {
   whole?: boolean;
   /** section: a film's shots in auto layout (on unless false; only for a film's section). */
   flow?: boolean;
+  /** section: a wall (after Storyflow): its cards stack in one column, full width, in the order they sit top to bottom. */
+  wall?: boolean;
+  /** swatch: a colour card (CSS colour, e.g. "#c8a27a"); its name is `title`. */
+  color?: string;
   /** The whole film: where its cuts are (seconds), marked on its scrub bar. */
   cuts?: number[];
   /** sound: the film's measured sound. */
@@ -281,7 +301,7 @@ export type BoardInfo = { id: string; name: string };
 
 export type View = { x: number; y: number; k: number };
 
-export type Tool = "move" | "hand" | "note" | "text" | "section" | "connect" | "generate";
+export type Tool = "move" | "hand" | "note" | "text" | "wall" | "swatch" | "section" | "connect" | "generate";
 
 export type Box = { x: number; y: number; w: number; h: number };
 

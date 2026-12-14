@@ -17,9 +17,10 @@ import { createWriteStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 import { pipeline } from "node:stream/promises";
 
-const ENV = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+const ENV = toolEnv();
 const FILM = /\.(mov|mp4|m4v|mkv|webm|avi|mts|m2ts)$/i;
 const COLS = 8;
 const CARD_W = 200;
@@ -214,7 +215,7 @@ async function one(data, item, job) {
       w,
       h,
       src,
-      caption: path.basename(item.name, path.extname(item.name)),
+      // no caption: text on the board is only what the user writes (the file's name is in `original` and `src`)
       ...(item.original ? { original: item.original } : {}),
       ...(small.duration ? { duration: Math.round(small.duration * 100) / 100 } : {}),
       ...(info.taken ? { taken: info.taken } : {}),

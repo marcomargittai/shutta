@@ -44,7 +44,17 @@
       "electron/layers.py",
       "electron/sound-study.py",
       "electron/breakdown.py",
-      "electron/isolate.py"
+      "electron/isolate.py",
+      "electron/sound-requirements.txt"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/bin",
+        "to": "bin",
+        "filter": [
+          "**/*"
+        ]
+      }
     ]
   },
   "devDependencies": {

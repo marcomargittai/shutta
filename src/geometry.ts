@@ -102,29 +102,42 @@ export function tidy(list: Node[], gap = 24): Map<string, { x: number; y: number
 }
 
 /** Snap a moving box to the edges and centres of other boxes. Returns the shift and the guide lines. */
-export function snapToOthers(moving: Box, others: Box[], threshold: number) {
+export type Guides = { x?: number; y?: number; x0?: number; x1?: number; y0?: number; y1?: number };
+
+/**
+ * Snap a moving box to the edges and centres of the others. The guides it returns run only between the moving box
+ * and the box it lines up with (x: a vertical line at x from y0 to y1; y: a horizontal one), never across the board.
+ */
+export function snapToOthers(moving: Box, others: Box[], threshold: number, reach = Infinity) {
   const xs = [moving.x, moving.x + moving.w / 2, moving.x + moving.w];
   const ys = [moving.y, moving.y + moving.h / 2, moving.y + moving.h];
-  let bestX: { d: number; line: number } | null = null;
-  let bestY: { d: number; line: number } | null = null;
+  let bestX: { d: number; line: number; o: Box } | null = null;
+  let bestY: { d: number; line: number; o: Box } | null = null;
   for (const o of others) {
+    // only what is near: a thing far across the board does not pull, and so never draws a long line
+    if (gapY(moving, o) <= reach)
     for (const line of [o.x, o.x + o.w / 2, o.x + o.w])
       for (const v of xs) {
         const d = line - v;
-        if (Math.abs(d) <= threshold && (!bestX || Math.abs(d) < Math.abs(bestX.d))) bestX = { d, line };
+        if (Math.abs(d) <= threshold && (!bestX || Math.abs(d) < Math.abs(bestX.d) || (Math.abs(d) === Math.abs(bestX.d) && gapY(moving, o) < gapY(moving, bestX.o)))) bestX = { d, line, o };
       }
+    if (gapX(moving, o) <= reach)
     for (const line of [o.y, o.y + o.h / 2, o.y + o.h])
       for (const v of ys) {
         const d = line - v;
-        if (Math.abs(d) <= threshold && (!bestY || Math.abs(d) < Math.abs(bestY.d))) bestY = { d, line };
+        if (Math.abs(d) <= threshold && (!bestY || Math.abs(d) < Math.abs(bestY.d) || (Math.abs(d) === Math.abs(bestY.d) && gapX(moving, o) < gapX(moving, bestY.o)))) bestY = { d, line, o };
       }
   }
-  return {
-    dx: bestX?.d ?? 0,
-    dy: bestY?.d ?? 0,
-    guides: { x: bestX?.line, y: bestY?.line },
-  };
+  const dx = bestX?.d ?? 0;
+  const dy = bestY?.d ?? 0;
+  const m = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
+  const guides: Guides = {};
+  if (bestX) Object.assign(guides, { x: bestX.line, y0: Math.min(m.y, bestX.o.y), y1: Math.max(m.y + m.h, bestX.o.y + bestX.o.h) });
+  if (bestY) Object.assign(guides, { y: bestY.line, x0: Math.min(m.x, bestY.o.x), x1: Math.max(m.x + m.w, bestY.o.x + bestY.o.w) });
+  return { dx, dy, guides };
 }
+const gapY = (a: Box, b: Box) => Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h));
+const gapX = (a: Box, b: Box) => Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
 
 /** Where a connector leaves a box towards a point: the middle of the nearest side. */
 export function anchor(b: Box, toward: { x: number; y: number }) {
@@ -284,9 +297,50 @@ export function framesInOrder(sec: Node, all: Node[]) {
  * (each at its own size, in order), the section as tall as that. The width is yours; the hidden player sits in a corner.
  * `only` limits it to some sections (a live resize).
  */
+/** A wall's insides: the same padding and gap as a film's section (board px). */
+export const WALL = { pad: 40, gap: 24, minH: 120 };
+
+/** The width a wall needs to hold its cards at their own size: the widest one plus the padding. */
+export function wallWidth(sec: Node, all: Node[]) {
+  const kids = all.filter((n) => n.in === sec.id && !hiddenOnBoard(n, all));
+  return Math.max(160, ...kids.map((n) => n.w + 2 * WALL.pad));
+}
+
+/**
+ * A wall (a section with `wall`) stacks what is in it: one column, in the order the cards sit top to bottom, and the
+ * wall grows or shrinks to hold them. Every card keeps its own width (so it can be resized in the wall); only a card
+ * wider than the column is brought down to it (pictures and films keep their shape). Dropping a card into a wall puts
+ * it where its middle is.
+ */
+function stackWall(sec: Node, all: Node[], moved: Map<string, Partial<Node>>) {
+  const kids = all.filter((n) => n.in === sec.id && !hiddenOnBoard(n, all)).sort((a, b) => a.y + a.h / 2 - (b.y + b.h / 2) || a.x - b.x);
+  const inner = Math.max(40, sec.w - 2 * WALL.pad);
+  let y = sec.y + WALL.pad;
+  for (const n of kids) {
+    const x = sec.x + WALL.pad;
+    const media = n.type === "image" || n.type === "video";
+    const w = Math.min(n.w, inner);
+    const h = media && n.w > 0 && w !== n.w ? Math.round((n.h * w) / n.w) : n.h;
+    if (n.x !== x || n.y !== y || n.w !== w || n.h !== h) moved.set(n.id, { x, y, w, h });
+    if (n.type === "section")
+      for (const k of withChildren(new Set([n.id]), all))
+        if (k !== n.id) {
+          const c = all.find((q) => q.id === k)!;
+          moved.set(k, { x: c.x + x - n.x, y: c.y + y - n.y });
+        }
+    y += h + WALL.gap;
+  }
+  const h = Math.max(WALL.minH, y - (kids.length ? WALL.gap : 0) + WALL.pad - sec.y);
+  if (h !== sec.h) moved.set(sec.id, { h });
+}
+
 export function flowFilms(all: Node[], only?: Set<string>): Node[] {
   const moved = new Map<string, Partial<Node>>();
   for (const sec of all) {
+    if (sec.type === "section" && sec.wall && (!only || only.has(sec.id))) {
+      stackWall(sec, all, moved);
+      continue;
+    }
     if (sec.type !== "section" || sec.flow === false || (only && !only.has(sec.id))) continue;
     const whole = filmOfSection(sec, all);
     if (!whole) continue;
@@ -348,3 +402,141 @@ export function orderFrames(all: Node[], secId: string, ids?: string[]): Node[] 
   const pos = new Map(sorted.map((n, i) => [n.id, { x: sec.x + 40 + i * 100000, y }]));
   return flowFilms(all.map((n) => (pos.has(n.id) ? { ...n, ...pos.get(n.id)! } : n)), new Set([secId]));
 }
+
+/** The wall a node sits in (directly or through sections inside it), from the `in` chain. */
+function wallAround(n: Node, byId: Map<string, Node>): string | undefined {
+  const seen = new Set<string>();
+  for (let p = n.in; p && !seen.has(p); p = byId.get(p)?.in) {
+    seen.add(p);
+    if (byId.get(p)?.wall) return p;
+  }
+  return undefined;
+}
+
+/** Whether a node sat in section `id` (at any depth). */
+function within(n: Node, id: string, byId: Map<string, Node>) {
+  const seen = new Set<string>();
+  for (let p = n.in; p && !seen.has(p); p = byId.get(p)?.in) {
+    if (p === id) return true;
+    seen.add(p);
+  }
+  return false;
+}
+
+/**
+ * Only a card that is put into a wall joins it. A wall moved or grown over cards that stayed where they were would
+ * take them in, stack and resize them; instead they step out to the wall's right. `before` is the board as it was,
+ * `nodes` the change with `in` set (withSections).
+ */
+export function keepOutOfWalls(before: Node[], nodes: Node[]): Node[] {
+  if (!nodes.some((n) => n.wall)) return nodes;
+  // where everything was, worked out from the places (a file written by hand may leave `in` out)
+  const was = new Map(withSections(before).map((n) => [n.id, n]));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const shift = new Map<string, number>();
+  for (const n of nodes) {
+    if (shift.has(n.id)) continue;
+    const w = wallAround(n, byId);
+    const b = was.get(n.id);
+    if (!w || !b || b.x !== n.x || b.y !== n.y || within(b, w, was)) continue;
+    // its section came along into the wall with it: that is the section's move, not this card's
+    if (n.in && n.in !== w && shift.has(n.in)) continue;
+    const wall = byId.get(w)!;
+    const dx = wall.x + wall.w + 24 - n.x;
+    for (const id of withChildren(new Set([n.id]), nodes)) if (!shift.has(id)) shift.set(id, dx);
+  }
+  return shift.size ? withSections(nodes.map((n) => (shift.has(n.id) ? { ...n, x: n.x + shift.get(n.id)! } : n))) : nodes;
+}
+
+/**
+ * A wall that grew (a card added, a note that got longer) pushes down what sits just under it, so its column never
+ * slides over the next thing. `before` is the board before the walls stacked, `after` after (both with `in` set).
+ */
+export function roomUnderWalls(before: Node[], after: Node[]): Node[] {
+  const was = new Map(before.map((n) => [n.id, n]));
+  const now = new Map(after.map((n) => [n.id, n]));
+  const shift = new Map<string, number>();
+  const GAP = 32; // room for the next section's title
+  // what pushes: a wall that grew, then whatever it pushed (so a pushed card never lands on the next one)
+  const queue: { id: string; page?: string; x0: number; x1: number; from: number; to: number }[] = [];
+  for (const w of after) {
+    const b = was.get(w.id);
+    if (w.wall && b && w.h > b.h) queue.push({ id: w.id, page: w.page, x0: w.x, x1: w.x + w.w, from: b.y + b.h, to: w.y + w.h });
+  }
+  for (let i = 0; i < queue.length && i < 200; i++) {
+    const p = queue[i];
+    for (const n of after) {
+      const o = was.get(n.id) ?? n;
+      // what was inside the pusher stays; a card inside something already pushed goes along with it
+      if (n.id === p.id || n.page !== p.page || shift.has(n.id) || within(o, p.id, was) || (n.in && shift.has(n.in))) continue;
+      if (o.x + o.w <= p.x0 || o.x >= p.x1 || o.y < p.from - 1 || o.y >= p.to + GAP + (n.type === "section" ? 40 : 0)) continue;
+      // a section's name sits above its box: leave it room too
+      const dy = p.to + GAP + (n.type === "section" ? 40 : 0) - o.y;
+      for (const id of withChildren(new Set([n.id]), after)) if (!shift.has(id)) shift.set(id, dy);
+      const m = now.get(n.id)!;
+      queue.push({ id: n.id, page: n.page, x0: m.x, x1: m.x + m.w, from: o.y + m.h, to: o.y + dy + m.h });
+    }
+  }
+  return shift.size ? withSections(after.map((n) => (shift.has(n.id) ? { ...n, y: n.y + shift.get(n.id)! } : n))) : after;
+}
+
+/* ---------- The chain through a film's shots ---------- */
+
+/**
+ * Thin connectors from each shot of a film's section to the next, in cut order (the auto layout's order), drawn, never
+ * saved. Side by side on a row: a short straight line between the facing edges. At a line break: down from the last
+ * shot of the row, back through the gap between the rows and into the top of the first shot of the next row, with
+ * rounded corners. `skip` leaves cards out (the dimmed ones at the end, which are not in the cut).
+ */
+export function filmChains(all: Node[], skip?: Set<string>): string[] {
+  const out: string[] = [];
+  const f = (v: number) => Math.round(v * 10) / 10;
+  for (const sec of all) {
+    if (sec.type !== "section" || sec.wall || sec.flow === false || !filmOfSection(sec, all)) continue;
+    const frames = framesInOrder(sec, all).filter((n) => !skip?.has(n.id));
+    // rows as the layout made them: a card that starts left of the one before begins a new row
+    const rowOf: number[] = [];
+    let r = 0;
+    frames.forEach((n, i) => {
+      if (i && n.x <= frames[i - 1].x) r++;
+      rowOf.push(r);
+    });
+    const bottomOf = new Map<number, number>();
+    frames.forEach((n, i) => bottomOf.set(rowOf[i], Math.max(bottomOf.get(rowOf[i]) ?? -Infinity, n.y + n.h)));
+    for (let i = 0; i + 1 < frames.length; i++) {
+      const a = frames[i],
+        b = frames[i + 1];
+      if (rowOf[i] === rowOf[i + 1]) {
+        const gap = b.x - (a.x + a.w);
+        if (gap <= 0) continue;
+        // the middle of what the two have in common, else the middle of the two
+        const top = Math.max(a.y, b.y),
+          bot = Math.min(a.y + a.h, b.y + b.h);
+        const y = bot > top ? (top + bot) / 2 : (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+        out.push(`M ${f(a.x + a.w)} ${f(y)} H ${f(b.x)}`);
+        continue;
+      }
+      // down near the shot's right corner, so it stays clear of the caption under it (captions start on the left)
+      const ax = a.x + a.w - Math.min(16, a.w / 4),
+        bx = b.x + b.w / 2;
+      const rowBottom = bottomOf.get(rowOf[i])!;
+      const gap = b.y - rowBottom;
+      if (gap <= 4) continue;
+      // under the captions, nearer the next row
+      const ym = rowBottom + gap * 0.66;
+      const r1 = Math.max(0, Math.min(12, (ym - (a.y + a.h)) / 2, Math.abs(ax - bx) / 2));
+      const r2 = Math.max(0, Math.min(12, (b.y - ym) / 2, Math.abs(ax - bx) / 2));
+      const s = bx < ax ? -1 : 1;
+      out.push(
+        `M ${f(ax)} ${f(a.y + a.h)} V ${f(ym - r1)} Q ${f(ax)} ${f(ym)} ${f(ax + s * r1)} ${f(ym)} H ${f(bx - s * r2)} Q ${f(bx)} ${f(ym)} ${f(bx)} ${f(ym + r2)} V ${f(b.y)}`,
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * How heavy wires and connect dots look at a zoom (1 at 100 %): they thin out with the cards as you zoom out, within
+ * limits, so a dot never outweighs the wire it starts.
+ */
+export const wireWeight = (k: number) => Math.min(1.25, Math.max(0.5, Math.sqrt(k)));

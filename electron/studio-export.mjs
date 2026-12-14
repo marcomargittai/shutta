@@ -16,8 +16,9 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 
-const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` };
+const env = toolEnv();
 const SHAPES = { smooth: "qsin", linear: "tri", exp: "exp", log: "log", s: "esin" };
 
 function tool(cmd, args, signal) {

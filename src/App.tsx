@@ -1,4 +1,5 @@
 import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
+import { seedFor } from "./cosmosSeed";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import {
   align,
@@ -10,26 +11,35 @@ import {
   placeIn,
   smooth,
   snapToOthers,
+  type Guides,
   tidy,
   topLevel,
   withChildren,
   withSections,
   flowFilms,
+  keepOutOfWalls,
+  roomUnderWalls,
   hiddenOnBoard,
   filmOfSection,
   framesInOrder,
   orderFrames,
+  filmChains,
+  wireWeight,
+  anchor,
+  wallWidth,
   type AlignMode,
 } from "./geometry";
 import { Icon } from "./icons";
 import { Inspector } from "./Inspector";
-import { moved as viewMoved, pause as pauseLoading } from "./load";
-import { setPreviews } from "./previews";
+import { hold as holdLoading, moved as viewMoved, pause as pauseLoading } from "./load";
+import { setInstant, setPreviews } from "./previews";
 import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
 import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
 import { exportCut } from "./studio/render";
-import { getThemePref, setThemePref, ThemeToggle } from "./theme";
+import { success } from "./Support";
+import { ThemeToggle } from "./theme";
+import { ThemeButton } from "./ThemeButton";
 import type { Piece } from "./studio/model";
 import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, usePeople, type Me } from "./Together";
 import type { Person } from "./live";
@@ -37,19 +47,23 @@ import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type
 import { following, onFileChange, onFocus, type Focus } from "./live";
 import { boardFollowsCut, cutFollowsBoard, filmOfCard, readCut } from "./filmSync";
 import { AssetsContext, type Asset } from "./Mentions";
-import { Sidebar } from "./Sidebar";
+import { readingOrder, Sidebar, type CardTo } from "./Sidebar";
 import { Review, type ReviewPart } from "./review/Review";
+import { mediaOf, type MediaScope } from "./review/scope";
 import { exportFiles, Strip } from "./Strip";
 import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
-import { ClaudePicker, Composer, type Draft, type Setup } from "./Composer";
+import { ClaudePicker, Composer, costsCredits, type Draft, type Setup } from "./Composer";
 import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
 import { Viewer } from "./Viewer";
 import { useDismiss } from "./dismiss";
 import { copyText } from "./copy";
 import { Tooltips } from "./Tooltips";
+import { SetupCheck } from "./Setup";
 import { projectTemplate } from "./templates";
 import { Wires } from "./Wires";
+import { MapAndZoom, ToolDock, type DockAction } from "./Dock";
+import { clearDropTarget, markDropTarget, markDropTargetAt } from "./dropTarget";
 
 /**
  * The film board: a free canvas per film, Forma's style in dark, Figma's controls. One board is one
@@ -149,17 +163,47 @@ async function upload(file: File, board: string) {
   return ((await r.json()) as { path: string }).path;
 }
 
-function mediaSize(file: File): Promise<{ w: number; h: number }> {
+/** A dropped picture or film's size, and a picture of it to show at once (the file itself, or the film's first frame). */
+function mediaSize(file: File): Promise<{ w: number; h: number; look?: string }> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     if (file.type.startsWith("video")) {
       const v = document.createElement("video");
-      v.onloadedmetadata = () => resolve({ w: v.videoWidth || 16, h: v.videoHeight || 9 });
-      v.onerror = () => resolve({ w: 16, h: 9 });
+      v.muted = true;
+      v.preload = "auto";
+      let size = { w: 16, h: 9 };
+      const done = (look?: string) => {
+        URL.revokeObjectURL(url);
+        resolve({ ...size, look });
+      };
+      // a film the Mac cannot draw here (or one that takes long) still comes in, just without the early frame
+      const late = window.setTimeout(() => done(), 1500);
+      v.onloadedmetadata = () => {
+        size = { w: v.videoWidth || 16, h: v.videoHeight || 9 };
+        v.currentTime = Math.min(0.1, (v.duration || 1) / 2);
+      };
+      v.onseeked = () => {
+        clearTimeout(late);
+        try {
+          const c = document.createElement("canvas");
+          const k = Math.min(1, 640 / Math.max(1, size.w));
+          c.width = Math.round(size.w * k);
+          c.height = Math.round(size.h * k);
+          c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+          done(c.toDataURL("image/jpeg", 0.8));
+        } catch {
+          done();
+        }
+      };
+      v.onerror = () => {
+        clearTimeout(late);
+        done();
+      };
       v.src = url;
     } else {
       const i = new Image();
-      i.onload = () => resolve({ w: i.naturalWidth || 1, h: i.naturalHeight || 1 });
+      // the file itself stays the card's picture until its own small copy is there
+      i.onload = () => resolve({ w: i.naturalWidth || 1, h: i.naturalHeight || 1, look: url });
       i.onerror = () => resolve({ w: 4, h: 3 });
       i.src = url;
     }
@@ -168,11 +212,23 @@ function mediaSize(file: File): Promise<{ w: number; h: number }> {
 
 /** The nearest place to a box where it overlaps nothing: searched in rings around it, right and down first. */
 function freeSpot(nodes: Box[], want: Box): Box {
-  const clear = (b: Box) => !nodes.some((n) => overlaps(n, { x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 }));
+  const gap = 40;
+  const clear = (b: Box) => !nodes.some((n) => overlaps(n, { x: b.x - gap, y: b.y - gap, w: b.w + gap * 2, h: b.h + gap * 2 }));
   if (clear(want)) return want;
-  for (let ring = 1; ring < 30; ring++) {
+  // the nearest gap: just past an edge of something nearby (right of it, under it, left of it, above it), else a fine search
+  const far = 4000;
+  const near = nodes.filter((n) => overlaps(n, { x: want.x - far, y: want.y - far, w: want.w + far * 2, h: want.h + far * 2 }));
+  const xs = [want.x, ...near.flatMap((n) => [n.x + n.w + gap, n.x - gap - want.w])];
+  const ys = [want.y, ...near.flatMap((n) => [n.y + n.h + gap, n.y - gap - want.h])];
+  const cands: Box[] = [];
+  for (const x of xs) cands.push({ ...want, x });
+  for (const y of ys) cands.push({ ...want, y });
+  const dist = (b: Box) => Math.hypot(b.x - want.x, b.y - want.y);
+  cands.sort((a, b) => dist(a) - dist(b));
+  for (const b of cands.slice(0, 400)) if (clear(b)) return b;
+  for (let ring = 1; ring < 60; ring++) {
     for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-      const b = { ...want, x: want.x + dx * ring * 320, y: want.y + dy * ring * 220 };
+      const b = { ...want, x: want.x + dx * ring * 80, y: want.y + dy * ring * 80 };
       if (clear(b)) return b;
     }
   }
@@ -244,7 +300,7 @@ export function App() {
     if (!b) return null;
     return { board: b, page: q.get("page") ?? undefined, studio: q.get("studio") ?? undefined, nodes: q.get("nodes")?.split(",").filter(Boolean), at: Date.now() };
   });
-  const [board, setBoard] = useState(() => focus?.board || localStorage.getItem("board") || "sunday-kit");
+  const [board, setBoard] = useState(() => focus?.board || localStorage.getItem("board") || "my-brand");
   // Who I am (my name and colour for the others), and whether this window is a guest on someone else's Mac.
   const [me, setMe] = useState<Me | null>(() => getMe());
   const [guest, setGuest] = useState<boolean | null>(null);
@@ -288,14 +344,15 @@ export function App() {
   // The remembered project is gone (merged or removed): open the first one instead of an error.
   useEffect(() => {
     if (guest === null) return;
-    if (boards.length && !boards.some((b) => b.id === board)) open((boards.find((b) => b.id === "sunday-kit") ?? boards[0]).id);
+    if (boards.length && !boards.some((b) => b.id === board)) open(boards[0].id);
   }, [boards, board, guest]);
   /** A new project is a new board file, made from the template. */
   const newProject = async (structure: Structure) => {
     const taken = new Set(boards.map((b) => b.id));
     let name = "New project";
     for (let i = 2; taken.has(slug(name)); i++) name = `New project ${i}`;
-    await fetch(fileApi(slug(name)), { method: "PUT", body: JSON.stringify(projectTemplate(name, structure)) });
+    // 402: the free plan's one project (the plan's pop opens by itself, see src/main.tsx)
+    if (!(await fetch(fileApi(slug(name)), { method: "PUT", body: JSON.stringify(projectTemplate(name, structure)) })).ok) return;
     await refresh();
     open(slug(name));
   };
@@ -306,12 +363,13 @@ export function App() {
     if (!window.confirm(`Delete the project "${name}"?\n\nIt moves to the trash folder inside the Shutta folder in Documents, so it can be brought back. Its pictures and clips stay where they are.`)) return;
     const r = await fetch(`/api/board?id=${encodeURIComponent(board)}`, { method: "DELETE" });
     if (!r.ok) return window.alert("Could not delete the project.");
-    open((boards.find((b) => b.id !== board && b.id === "sunday-kit") ?? boards.find((b) => b.id !== board)!).id);
+    open(boards.find((b) => b.id !== board)!.id);
     await refresh();
   };
   return (
     <>
       <Tooltips />
+      {guest === false ? <SetupCheck /> : null}
       {guest === null ? null : (
         <Canvas key={board} board={board} boards={boards} me={me} guest={guest} focus={focus?.board === board ? focus : null} onJoin={join} onBoard={open} onNewProject={(structure) => void newProject(structure)} onDeleteProject={() => void deleteProject()} onBoardsChanged={refresh} />
       )}
@@ -374,6 +432,17 @@ function Canvas({
   const [boardName, setBoardName] = useState(board);
   const [loaded, setLoaded] = useState(false);
   const [filmLength, setFilmLength] = useState<number | undefined>();
+  // A picture or clip that just finished being made is a good moment for the quiet "support Shutta" card (src/Support.tsx).
+  const madeSeen = useRef<{ board: string; keys: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!loaded) return;
+    const keys = new Set<string>();
+    for (const n of nodes) if (n.made) n.versions?.forEach((v, i) => v.src && !v.status && keys.add(`${n.id}:${i}:${v.src}`));
+    const before = madeSeen.current;
+    madeSeen.current = { board, keys };
+    if (!before || before.board !== board) return;
+    for (const k of keys) if (!before.keys.has(k)) success("made");
+  }, [nodes, loaded, board]);
   /** This project's beats, in order. */
   const [beats, setBeats] = useState<string[]>(DEFAULT_BEATS);
   /** Recently deleted pages (kept 30 days), for the project menu. */
@@ -400,7 +469,12 @@ function Canvas({
   /** Films being brought in: a placeholder section where each will land, until it is there. */
   const [incoming, setIncoming] = useState<Incoming[]>([]);
   /** Where a picture asked of Claude will land, shown while Claude thinks (one picture or shot selected). */
-  const [thinking, setThinking] = useState<{ page: string; x: number; y: number; w: number; h: number } | null>(null);
+  /** Cosmos shots dropped on the board, shown at once from their thumbnails until their cards are here. */
+  const [cosmosGhosts, setCosmosGhosts] = useState<{ key: string; page: string; x: number; y: number; w: number; h: number; thumb: string; gone?: boolean }[]>([]);
+  /** Where Claude's picture from one selected shot will land, shown while it thinks (wired to the shot already). make() puts the picture exactly here. */
+  const [thinking, setThinking] = useState<{ page: string; x: number; y: number; w: number; h: number; from?: string; section?: string; grown?: Box } | null>(null);
+  const thinkingRef = useRef(thinking);
+  thinkingRef.current = thinking;
   const incomingRef = useRef<Incoming[]>([]);
   incomingRef.current = incoming;
   /* Making: setup, the conversation with Claude, the bar's target and options, the viewer. */
@@ -431,14 +505,17 @@ function Canvas({
   // Studio: a video broken down into a timeline (src/studio). Large overlay or a window over the board.
   const [studio, setStudio] = useState<StudioVideo | null>(null);
   const openStudio = useRef<(n: Node) => boolean>(() => false);
+  const filmTicket = useRef(0);
   const [studioMode, setStudioMode] = useState<"full" | "pop">(() => (localStorage.getItem("studio-mode") === "pop" ? "pop" : "full"));
   /** The Studio has stepped aside (Board tab, or a piece taken up to the board). */
   const [studioAway, setStudioAway] = useState(false);
-  /** Review: the open page's clips, one by one, keep or skip (src/review/). */
-  const [review, setReview] = useState(false);
+  /** Media full screen over the Studio: the open film's clips, one by one, keep or skip (src/review/). */
+  const [review, setReview] = useState<MediaScope | null>(null);
   // The Studio full size or Review covers the board: it loads nothing meanwhile.
-  const covered = (!!studio && studioMode === "full" && !studioAway) || review;
+  const covered = (!!studio && studioMode === "full" && !studioAway) || (!!review && !!studio);
   useEffect(() => pauseLoading(covered), [covered]);
+  // the Studio as a window over the board: the board's pictures still come, one at a time, behind the Studio's media
+  useEffect(() => (studio && !covered ? holdLoading() : undefined), [!!studio, covered]); // eslint-disable-line
   // under a full-size Studio the board neither plays nor draws: all of the Mac goes to the timeline
   useEffect(() => {
     if (!studio || studioMode !== "full" || studioAway) return;
@@ -450,6 +527,7 @@ function Canvas({
   }, [!!studio, studioMode, studioAway]); // eslint-disable-line
   const [keyOpen, setKeyOpen] = useState(false);
   const [dockH, setDockH] = useState(0);
+  const [dockW, setDockW] = useState(0);
   const asking = useRef<AbortController | null>(null);
   const spaceMoved = useRef(false);
   const openViewer = useRef(() => {});
@@ -465,6 +543,8 @@ function Canvas({
   const [outOfCut, setOutOfCut] = useState<Set<string>>(new Set());
   const breakDownRef = useRef(async (_link: string, _at?: { x: number; y: number }, _page?: string) => {});
   const toggleChat = useRef(() => {});
+  /** Open Claude in the right panel and put the cursor in its box. */
+  const openChat = useRef(() => {});
   const askRef = useRef(async (_text: string, _about?: Node, _evenLocked?: boolean) => {});
   /** Named assets on the other boards (brand assets), so @name works across projects. */
   const [elsewhere, setElsewhere] = useState<(Node & { where?: string })[]>([]);
@@ -482,8 +562,8 @@ function Canvas({
   const [editing, setEditing] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("move");
   const [marquee, setMarquee] = useState<Box | null>(null);
-  const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
-  const [draft, setDraft] = useState<{ from: string; x: number; y: number } | null>(null);
+  const [guides, setGuides] = useState<Guides>({});
+  const [draft, setDraft] = useState<{ from: string; x: number; y: number; to?: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [ui, setUi] = useState(true);
   // The right panel shows the details of the one selected thing. × hides it for that thing only.
@@ -493,7 +573,8 @@ function Canvas({
   const [nav, setNav] = useState(() => localStorage.getItem("nav") !== "off");
   /** The panels' widths, dragged at their inner edge and remembered. */
   const [navW, setNavW] = useState(() => Number(localStorage.getItem("navW")) || 240);
-  const [panelW, setPanelW] = useState(() => Number(localStorage.getItem("panelW")) || 300);
+  // one width for the right panel, Details or Claude alike, so switching tabs never moves the board
+  const [panelW, setPanelW] = useState(() => Math.max(260, Number(localStorage.getItem("panelW")) || 300));
   useEffect(() => {
     localStorage.setItem("navW", String(navW));
     localStorage.setItem("panelW", String(panelW));
@@ -519,13 +600,15 @@ function Canvas({
   }, []);
   const closeZoom = useCallback(() => setZoomMenu(false), []);
   const closeMenu = useCallback(() => setMenu(null), []);
-  useDismiss(zoomMenu, ".zoom-chip", closeZoom);
+  useDismiss(zoomMenu, ".map-zoom", closeZoom);
   useDismiss(!!menu, ".menu", closeMenu);
   const [flash, setFlash] = useState<Set<string>>(new Set());
   const [focusComment, setFocusComment] = useState(0);
   const area = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  /** ⌘F and the top bar's find button: search in the left panel's own field (the panel opens if it was hidden). */
+  const startFind = useRef(() => {});
   const busy = useRef(false);
   /** The last pointer position on the canvas (screen), for paste; and where the last pastes went. */
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -565,6 +648,11 @@ function Canvas({
     }
     return null;
   };
+  /** The one plain film a section holds, when it holds exactly one (not a breakdown: those have their own whole film). */
+  const oneFilmIn = (sec: Node) => {
+    const vids = nodes.filter((k) => k.in === sec.id && k.type === "video" && !k.whole && k.src && !k.src.startsWith("/"));
+    return vids.length === 1 ? vids[0] : undefined;
+  };
   /** The shots among these cards (from broken-down films), in reading order on the board: row by row, left to right. */
   const filmShots = (list: Node[]) => {
     const all = live.current.every;
@@ -587,19 +675,13 @@ function Canvas({
     });
   };
   /** A new film in the Studio from the shots you picked on the board: a timeline to tell the story with. */
-  /** The clips on this page for Review: plain videos (not a breakdown's whole film), row by row, left to right. */
-  const reviewClips = useMemo(
-    () =>
-      shown
-        .filter((n) => n.type === "video" && !!n.src && !n.src.startsWith("/") && !n.whole && /\.(mp4|mov|m4v|webm)$/i.test(n.src))
-        .sort((a, b) => (Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : a.x - b.x)),
-    [shown],
-  );
+  /** The Studio's full-screen Media (Review): the media of the film open in the Studio (src/review/scope.ts). */
+  const reviewMedia = useMemo(() => (review ? mediaOf(review, nodes, pages) : null), [review, nodes, pages]);
   /** A new film in the Studio from reviewed clips (their good parts when marked), in review order. */
   const startFilmFrom = (parts: ReviewPart[]) => {
     const v = parts.length ? studioVideoOf(parts[0].n) : null;
     if (!v) return;
-    setReview(false);
+    setReview(null);
     setStudio({ ...v, at: undefined, make: { name: "From review", shots: parts.map((p) => ({ film: p.n.src!, in: p.in, dur: p.dur, name: p.n.caption?.split("\n")[0] || "Clip", thumb: small(p.n.src!, 320, p.in + 0.1) })) } });
   };
   const startFilm = (list: Node[]) => {
@@ -608,20 +690,28 @@ function Canvas({
     if (!v) return;
     setStudio({ ...v, at: undefined, make: { name: "New film", shots: shots.map((s) => ({ film: s.film, in: s.in, dur: s.dur, name: s.n.caption?.split(" · ")[0] || "Shot", thumb: s.n.src })) } });
   };
+  /**
+   * Open a film in the Studio as ONE tab: decide first which edit it is, then open it once.
+   * A film with no edit of its own but cuts of it (Claude's "<id>~v2") opens its newest cut, not the bare clip;
+   * opening the bare clip first and the cut a moment later used to leave two tabs.
+   */
+  const openFilm = (v: StudioVideo) => {
+    if (v.make || v.id.includes("~")) return void setStudio(v);
+    const ticket = ++filmTicket.current;
+    void fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)
+      .then((r) => r.json())
+      .then(({ edits }: { edits: { id: string; name?: string; changed?: { at: number } }[] }) => {
+        if (ticket !== filmTicket.current) return;
+        if (edits.some((e) => e.id === v.id)) return void setStudio(v);
+        const cut = edits.filter((e) => e.id.startsWith(`${v.id}~`)).sort((a, b) => (b.changed?.at ?? 0) - (a.changed?.at ?? 0))[0];
+        setStudio(cut ? { ...v, id: cut.id, name: cut.name ?? v.name } : v);
+      })
+      .catch(() => ticket === filmTicket.current && setStudio(v));
+  };
   openStudio.current = (n) => {
     const v = studioVideoOf(n);
     if (!v) return false;
-    setStudio(v);
-    // A film with no edit of its own but cuts of it (Claude's "<id>~v2"): open the newest cut, not the bare clip.
-    if (!v.make)
-      void fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)
-        .then((r) => r.json())
-        .then(({ edits }: { edits: { id: string; name?: string; changed?: { at: number } }[] }) => {
-          if (edits.some((e) => e.id === v.id)) return;
-          const cut = edits.filter((e) => e.id.startsWith(`${v.id}~`)).sort((a, b) => (b.changed?.at ?? 0) - (a.changed?.at ?? 0))[0];
-          if (cut) setStudio({ ...v, id: cut.id, name: cut.name ?? v.name });
-        })
-        .catch(() => {});
+    openFilm(v);
     return true;
   };
   // Follow Claude: go where Claude is working. Its page, what it changed framed, its cut open in the Studio.
@@ -674,6 +764,7 @@ function Canvas({
   /* ----- File: load, live reload, save ----- */
   const retryLoad = useRef(0);
   const loadRef = useRef(() => {});
+  const commitRef = useRef<(change: (s: State) => State, record?: "new" | "undo" | "redo" | "none") => Promise<void>>(async () => {});
 
   const load = useCallback(() => {
     // Not while you drag, type or save: try again a moment later, so a change from someone else is never lost.
@@ -705,9 +796,13 @@ function Canvas({
         }
         setNodes(d.nodes);
         setWires(wires);
+        // A change from outside (Claude writing the file) that leaves a wall or a film section out of order: stack it
+        // now, as a save would, so a wall never shows its cards on top of each other.
+        const placed = withSections(d.nodes);
+        if (!guest && flowFilms(placed) !== placed) void commitRef.current((st) => ({ ...st }), "none");
       })
       .catch((err) => setError(String(err.message ?? err)));
-  }, [board]);
+  }, [board, guest]);
   loadRef.current = load;
 
   useEffect(() => {
@@ -733,14 +828,14 @@ function Canvas({
           const n = d.nodes.find((x) => x.id === focus);
           if (n) {
             setSelected(new Set([n.id]));
-            setTimeout(() => frame([n]), 0);
+            setTimeout(() => frame([n], true), 0);
             return;
           }
         }
         // A page opened for the first time fits itself to the screen.
         const first = d.pages?.find((p) => p.id === page) ?? d.pages?.[0];
         if (!hadView.current) {
-          setTimeout(() => frame(d.nodes.filter((n) => (n.page ?? d.pages?.[0]?.id ?? "main") === (first?.id ?? "main"))), 0);
+          setTimeout(() => frame(d.nodes.filter((n) => (n.page ?? d.pages?.[0]?.id ?? "main") === (first?.id ?? "main")), true), 0);
         }
       })
       .catch((err) => setError(String(err.message ?? err)));
@@ -774,7 +869,8 @@ function Canvas({
             const next = change(before);
             const have = new Set(next.nodes.map((n) => n.id));
             const kept = unexpired(next.trash);
-            const after: State = { ...next, nodes: withSections(flowFilms(withSections(next.nodes))), wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)), trash: kept.length ? kept : undefined };
+            const nodesAfter = settle(before.nodes, next.nodes);
+            const after: State = { ...next, nodes: nodesAfter, wires: next.wires.filter((w) => have.has(w.from) && have.has(w.to)), trash: kept.length ? kept : undefined };
             const step = diff(before, after);
             if (empty(step)) return;
             file.nodes = after.nodes;
@@ -818,6 +914,7 @@ function Canvas({
     },
     [board],
   );
+  commitRef.current = commit;
   const patchNodes = useCallback(
     (ids: Set<string>, patch: (n: Node) => Partial<Node>) =>
       commit((s) => ({ ...s, nodes: s.nodes.map((n) => (ids.has(n.id) ? { ...n, ...patch(n) } : n)) })),
@@ -847,6 +944,7 @@ function Canvas({
         return;
       }
       e.preventDefault();
+      cancelAnimationFrame(gliding.current);
       setView((v) => {
         if (e.ctrlKey || e.metaKey) {
           const r = el.getBoundingClientRect();
@@ -862,31 +960,74 @@ function Canvas({
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  const frame = useCallback((list: Box[]) => {
+  /** The view moves to a new place smoothly (fit, zoom to a card, the zoom buttons); a wheel or a drag stops it. */
+  const gliding = useRef(0);
+  const glide = useCallback((to: View) => {
+    cancelAnimationFrame(gliding.current);
+    const from = live.current.view;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || (Math.abs(from.k - to.k) < 1e-3 && Math.hypot(from.x - to.x, from.y - to.y) < 2)) return setView(to);
+    const t0 = performance.now();
+    const ms = 280;
+    // zoom moves in log space, so zooming far in or out feels even
+    const lk0 = Math.log(from.k);
+    const lk1 = Math.log(to.k);
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / ms);
+      const e = 1 - Math.pow(1 - t, 3);
+      const k = Math.exp(lk0 + (lk1 - lk0) * e);
+      // keep the path straight on screen: interpolate the board point at the centre, not the raw offsets
+      const r = area.current?.getBoundingClientRect();
+      const cw = (r?.width ?? 0) / 2;
+      const ch = (r?.height ?? 0) / 2;
+      const c0 = { x: (cw - from.x) / from.k, y: (ch - from.y) / from.k };
+      const c1 = { x: (cw - to.x) / to.k, y: (ch - to.y) / to.k };
+      const cx = c0.x + (c1.x - c0.x) * e;
+      const cy = c0.y + (c1.y - c0.y) * e;
+      setView(t >= 1 ? to : { k, x: cw - cx * k, y: ch - cy * k });
+      if (t < 1) gliding.current = requestAnimationFrame(step);
+    };
+    gliding.current = requestAnimationFrame(step);
+  }, []);
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const stop = () => cancelAnimationFrame(gliding.current);
+    el.addEventListener("pointerdown", stop, true);
+    return () => el.removeEventListener("pointerdown", stop, true);
+  }, []);
+
+  const frame = useCallback((list: Box[], instant = false) => {
     if (!list.length || !area.current) return;
     const r = area.current.getBoundingClientRect();
     const b = bounds(list);
-    const pad = 120;
-    // The left panel covers part of the canvas: centre on what is still visible.
-    const inset = navRef.current ? widths.current.navW + 8 : 0;
-    const width = r.width - inset - Math.max(panelRef.current ? widths.current.panelW : 0, document.querySelector(".cz") ? 444 : 0);
-    const k = clamp(Math.min((width - pad * 2) / Math.max(b.w, 1), (r.height - pad * 2) / Math.max(b.h, 1), 1));
-    setView({ k, x: inset + (width - b.w * k) / 2 - b.x * k, y: (r.height - b.h * k) / 2 - b.y * k });
-  }, []);
+    // The canvas is already the panel between the left and right panels (and the dock at the bottom), so fit inside it.
+    // Only the Cosmos pop-up floats over it.
+    const pad = Math.min(96, Math.max(40, Math.min(r.width, r.height) * 0.08));
+    const bottom = 72; // the tool dock
+    const width = r.width - (document.querySelector(".cz:not(.inline)") ? 444 : 0);
+    const height = r.height - bottom;
+    const k = clamp(Math.min((width - pad * 2) / Math.max(b.w, 1), (height - pad * 2) / Math.max(b.h, 1), 1));
+    const to = { k, x: (width - b.w * k) / 2 - b.x * k, y: (height - b.h * k) / 2 - b.y * k };
+    if (instant) {
+      cancelAnimationFrame(gliding.current);
+      setView(to);
+    } else glide(to);
+  }, [glide]);
 
   const zoomTo = useCallback((k: number) => {
-    setView((v) => {
-      const r = area.current!.getBoundingClientRect();
-      const nk = clamp(k);
-      return { k: nk, x: r.width / 2 - ((r.width / 2 - v.x) * nk) / v.k, y: r.height / 2 - ((r.height / 2 - v.y) * nk) / v.k };
-    });
-  }, []);
+    const v = live.current.view;
+    const r = area.current!.getBoundingClientRect();
+    const nk = clamp(k);
+    glide({ k: nk, x: r.width / 2 - ((r.width / 2 - v.x) * nk) / v.k, y: r.height / 2 - ((r.height / 2 - v.y) * nk) / v.k });
+  }, [glide]);
 
   /* ----- Create ----- */
 
   const add = useCallback(
     (list: Omit<Node, "id">[], edit = false, extraWires: Omit<Wire, "id">[] = []) => {
       const made = list.map((n) => ({ ...n, id: uid(n.type), page: live.current.page }) as Node);
+      // on the board at once, where it was put (the save reads the file first; it lands a moment later, same ids)
+      setNodes((all) => [...all, ...made]);
       void commit((s) => ({
         nodes: [...s.nodes, ...made],
         wires: [...s.wires, ...extraWires.map((w) => ({ ...w, id: uid("wire") }))],
@@ -898,35 +1039,69 @@ function Canvas({
     [commit],
   );
 
+  /** A link card; the page's own name fills in a moment later (no undo step of its own). */
+  const addLink = useCallback(
+    (url: string, at: { x: number; y: number }) => {
+      const [n] = add([{ type: "link", x: Math.round(at.x), y: Math.round(at.y), w: 440, h: 56, url, text: "" }]);
+      void fetch(`/api/link-title?url=${encodeURIComponent(url)}`)
+        .then((r) => r.json())
+        .then((d: { title?: string }) => {
+          if (d.title) void commit((s) => ({ ...s, nodes: s.nodes.map((x) => (x.id === n.id && !x.text && x.url === url ? { ...x, text: d.title } : x)) }), "none");
+        })
+        .catch(() => {});
+    },
+    [add, commit],
+  );
+
+  /**
+   * What was just dropped, shown where it landed while it is brought in (files copied into the project, a Studio piece
+   * cut): its own picture at once, so nothing blinks. The card takes its place, and fades in over it.
+   */
+  const [ghosts, setGhosts] = useState<{ id: string; page: string; x: number; y: number; w: number; h: number; look?: string }[]>([]);
+  const ghostsGone = (ids: string[], later = 260) => window.setTimeout(() => setGhosts((g) => g.filter((x) => !ids.includes(x.id))), later);
+
   const addFiles = useCallback(
     async (files: File[], at: { x: number; y: number }) => {
       const media = files.filter((f) => /^(image|video)\//.test(f.type));
-      const made: Omit<Node, "id">[] = [];
-      let x = at.x;
-      let y = at.y;
+      const docs = files.filter((f) => !/^(image|video)\//.test(f.type) && /\.(pdf|txt|md|rtf|docx?|pages|csv|xlsx?|key|pptx?)$/i.test(f.name));
+      if (!media.length && !docs.length) return;
+      // first what is known here at once (sizes, a picture of each), so the drop shows where it landed
+      const sizes = await Promise.all(media.map((f) => mediaSize(f)));
+      const boxes = [
+        ...media.map((f, i) => ({ f, w: 320, h: Math.round((320 * sizes[i].h) / sizes[i].w), look: sizes[i].look })),
+        ...docs.map((f) => ({ f, w: 240, h: /\.pdf$/i.test(f.name) ? 360 : 64, look: undefined as string | undefined })),
+      ];
+      // the first one is centred on the pointer, the rest follow to its right in rows
+      const x0 = at.x - boxes[0].w / 2;
+      let x = x0;
+      let y = at.y - boxes[0].h / 2;
       let rowH = 0;
-      for (const f of media) {
-        const [path, size] = await Promise.all([upload(f, board), mediaSize(f)]);
-        const w = 320;
-        const h = Math.round((w * size.h) / size.w);
-        if (x - at.x > 1400) {
-          x = at.x;
+      const placed = boxes.map((b) => {
+        if (x - x0 > 1400) {
+          x = x0;
           y += rowH + 64;
           rowH = 0;
         }
-        made.push({
-          type: f.type.startsWith("video") ? "video" : "image",
-          x: Math.round(x),
-          y: Math.round(y),
-          w,
-          h,
-          src: path,
-          caption: f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "),
+        const spot = { x: Math.round(x), y: Math.round(y) };
+        x += b.w + 32;
+        rowH = Math.max(rowH, b.h);
+        return { ...b, ...spot, id: uid("drop") };
+      });
+      const page = live.current.page;
+      setGhosts((g) => [...g, ...placed.map((p) => ({ id: p.id, page, x: p.x, y: p.y, w: p.w, h: p.h, look: p.look }))]);
+      try {
+        const paths = await Promise.all(placed.map((p) => upload(p.f, board)));
+        const made: Omit<Node, "id">[] = placed.map((p, i) => {
+          if (p.look) setInstant(paths[i], p.look);
+          const isMedia = /^(image|video)\//.test(p.f.type);
+          return isMedia
+            ? { type: p.f.type.startsWith("video") ? "video" : "image", x: p.x, y: p.y, w: p.w, h: p.h, src: paths[i] } // no caption from the file name: text on the board is only what the user writes
+            : { type: "doc", x: p.x, y: p.y, w: p.w, h: p.h, src: paths[i], title: p.f.name.replace(/\.[^.]+$/, "") };
         });
-        x += w + 32;
-        rowH = Math.max(rowH, h);
+        add(made);
+      } finally {
+        ghostsGone(placed.map((p) => p.id));
       }
-      if (made.length) add(made);
     },
     [board, add],
   );
@@ -977,13 +1152,7 @@ function Canvas({
     const w0 = toWorld(e.clientX, e.clientY);
 
     if (live.current.locked && t !== "move" && t !== "hand") setTool("move");
-    if (!live.current.locked && (t === "note" || t === "text")) {
-      setTool("move");
-      const at = { x: Math.round(w0.x), y: Math.round(w0.y) };
-      if (t === "note") add([{ type: "note", ...at, w: 280, h: 140, text: "" }], true);
-      if (t === "text") add([{ type: "text", ...at, w: 480, h: 48, text: "", size: 32 }], true);
-      return;
-    }
+    if (!live.current.locked && !panning && PLACING.has(t)) return startPlace(e, t);
 
     // Inside an already selected section, a drag moves the section.
     const inSection = live.current.nodes
@@ -1029,28 +1198,74 @@ function Canvas({
           setPinned(false);
         }
       }
-      if (t === "section" && !live.current.locked) {
-        setTool("move");
-        const w1 = toWorld(ev.clientX, ev.clientY);
-        const drawn = Math.abs(ev.clientX - start.cx) > 8;
-        add(
-          [
-            {
-              type: "section",
-              x: Math.round(drawn ? Math.min(w0.x, w1.x) : w0.x),
-              y: Math.round(drawn ? Math.min(w0.y, w1.y) : w0.y),
-              w: drawn ? Math.round(Math.abs(w1.x - w0.x)) : 1200,
-              h: drawn ? Math.round(Math.abs(w1.y - w0.y)) : 800,
-              title: "",
-            },
-          ],
-          true,
-        );
-      }
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up, { once: true });
+  };
+
+  /**
+   * A placing tool, like Figma's: a click puts the thing at the pointer at its own size, a drag draws its box (text: a
+   * click makes auto-width text, a drag a fixed width). The box shows while you draw; Escape lets go of it. Then the
+   * tool goes back to select, the new thing is selected, and text and notes are ready to type in.
+   */
+  const startPlace = (e: RPointerEvent, t: Tool) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const w0 = toWorld(sx, sy);
+    let drawn = false;
+    const boxOf = (ev: { clientX: number; clientY: number }) => {
+      const w1 = toWorld(ev.clientX, ev.clientY);
+      return { x: Math.min(w0.x, w1.x), y: Math.min(w0.y, w1.y), w: Math.abs(w1.x - w0.x), h: Math.abs(w1.y - w0.y) };
+    };
+    const move = (ev: PointerEvent) => {
+      if (!drawn && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 6) return;
+      drawn = true;
+      const r = area.current!.getBoundingClientRect();
+      setMarquee({ x: Math.min(sx, ev.clientX) - r.left, y: Math.min(sy, ev.clientY) - r.top, w: Math.abs(ev.clientX - sx), h: Math.abs(ev.clientY - sy) });
+      markDropTarget(boxOf(ev), live.current.nodes);
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("keydown", esc, true);
+      setMarquee(null);
+      clearDropTarget();
+    };
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+      setTool("move");
+    };
+    const up = (ev: PointerEvent) => {
+      stop();
+      setTool("move");
+      const b = drawn ? boxOf(ev) : null;
+      const at = { x: Math.round(w0.x), y: Math.round(w0.y) };
+      // drawn: its box, never smaller than a card can be; a click: its own size from the pointer
+      const box = (w: number, h: number, minW = 60, minH = 40) =>
+        b ? { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(Math.max(minW, b.w)), h: Math.round(Math.max(minH, b.h)) } : { ...at, w, h };
+      if (t === "note") add([{ type: "note", ...box(280, 140, 120, 60), text: "" }], true);
+      else if (t === "text") {
+        // a click: auto width, the line starts at the pointer (its middle on the pointer, like Figma's caret)
+        if (b) add([{ type: "text", ...box(480, 48, 40, 40), text: "", size: 32 }], true);
+        else add([{ type: "text", x: at.x, y: at.y - 20, w: 40, h: 40, text: "", size: 32, autoWidth: true }], true);
+      } else if (t === "wall") add([{ type: "section", wall: true, title: "", ...box(320, 160, 160, 120) }]);
+      else if (t === "swatch") {
+        const grey = ["#d9d4cc", "#3a3632", "#8c9a88", "#3f5677", "#a89f91"];
+        const n = live.current.nodes.filter((x) => x.type === "swatch").length;
+        add([{ type: "swatch", title: "", color: grey[n % grey.length], ...box(200, 140, 80, 60) }]);
+      } else if (t === "section") add([{ type: "section", title: "", ...box(1200, 800, 120, 80) }]);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("keydown", esc, true);
   };
 
   /* ----- Pointer on an item: move (alt duplicates, shift locks the axis), resize, connect ----- */
@@ -1060,6 +1275,8 @@ function Canvas({
     e.stopPropagation();
     setMenu(null);
     if (space.current || live.current.tool === "hand") return onBackgroundDown(e);
+    // a placing tool places over cards too (a note on a picture, a frame around cards)
+    if (PLACING.has(live.current.tool) && !live.current.locked) return startPlace(e, live.current.tool);
     if (live.current.tool === "connect" && mode === "move") return startConnect(e, node);
     const sel = new Set([...live.current.selected].filter((id) => !id.startsWith("wire:")));
     if (e.shiftKey && mode === "move") {
@@ -1078,6 +1295,7 @@ function Canvas({
     const sx = e.clientX;
     const sy = e.clientY;
     let all = live.current.nodes;
+    const start = live.current.every;
     let lead = node;
     // hidden parts (a film's whole-film player, sound lines) move with their section too, or they fall out of it
     let moving = mode === "move" ? withChildren(sel, live.current.every) : new Set([node.id]);
@@ -1089,7 +1307,7 @@ function Canvas({
       all = [...all, ...clones];
       lead = clones.find((c) => c.id === ids.get(node.id))!;
       moving = new Set(clones.map((c) => c.id));
-      setNodes(all);
+      setNodes((list) => [...list, ...clones]);
       setSelected(new Set([...sel].map((id) => ids.get(id)!)));
     }
     const origin = new Map([...live.current.every.filter((n) => moving.has(n.id)), ...all].map((n) => [n.id, { x: n.x, y: n.y, w: n.w, h: n.h }]));
@@ -1125,20 +1343,57 @@ function Canvas({
       dx = (ev.clientX - sx) / k;
       dy = (ev.clientY - sy) / k;
       if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 3) return;
-      if (!moved) setDragging(true);
+      if (!moved) {
+        setDragging(true);
+        // the cursor says what the drag does: a copy (alt) or a move
+        if (mode === "move") area.current?.classList.add(clones.length ? "copying" : "moving");
+      }
       moved = true;
       if (mode === "move") {
         if (ev.shiftKey) {
           if (Math.abs(dx) > Math.abs(dy)) dy = 0;
           else dx = 0;
         }
-        const snapped = ev.metaKey ? { dx: 0, dy: 0, guides: {} } : snapToOthers({ ...movingBox, x: movingBox.x + dx, y: movingBox.y + dy }, others, 4 / k);
+        const snapped = ev.metaKey ? { dx: 0, dy: 0, guides: {} } : snapToOthers({ ...movingBox, x: movingBox.x + dx, y: movingBox.y + dy }, others, 4 / k, 600 / k);
         dx += snapped.dx;
         dy += snapped.dy;
         setGuides(snapped.guides);
+        // the section it will land in lights up (by its middle, the save's own rule)
+        markDropTarget({ ...movingBox, x: movingBox.x + dx, y: movingBox.y + dy }, live.current.nodes, moving);
       }
       // a film section being resized: its shots reflow as you drag
-      setNodes((list) => (mode === "resize" && node.type === "section" ? flowFilms(apply(list), new Set([node.id])) : apply(list)));
+      if (mode === "move" && !movingSection) {
+        setNodes(wallPreview(apply(clones.length ? [...start, ...clones] : start)));
+        // over a wall the wall decides where the card goes: no snapping lines
+        if (overWall) setGuides({});
+      }
+      else setNodes((list) => (mode === "resize" && node.type === "section" ? flowFilms(apply(list), new Set([node.id])) : apply(list)));
+    };
+    // Cards dragged in, out of or within a wall: the walls they leave and enter make room as you drag (where the card
+    // will land), the dragged cards stay under the pointer. A dragged section is left alone.
+    // a film's section in auto layout behaves the same: its shots make room where the card will go
+    const stacks = (sec: Node | undefined, list: Node[]) => !!sec && sec.type === "section" && (!!sec.wall || (sec.flow !== false && !!filmOfSection(sec, list)));
+    const fromWalls = new Set([...moving].map((id) => start.find((n) => n.id === id)?.in).filter((id): id is string => !!id && stacks(start.find((n) => n.id === id), start)));
+    const movingSection = [...moving].some((id) => all.find((n) => n.id === id)?.type === "section");
+    let overWall = false;
+    const wallPreview = (list: Node[]) => {
+      overWall = false;
+      if (mode !== "move" || movingSection) return list;
+      const placed = withSections(list);
+      const walls = new Set(fromWalls);
+      for (const n of placed)
+        if (moving.has(n.id) && n.in && !moving.has(n.in) && stacks(placed.find((q) => q.id === n.in), placed)) {
+          walls.add(n.in);
+          overWall = true;
+        }
+      if (!walls.size) return list;
+      const flowed = keepOutOfWalls(placed, roomUnderWalls(placed, withSections(flowFilms(placed, walls))));
+      const by = new Map(flowed.map((n) => [n.id, n]));
+      return list.map((n) => {
+        if (moving.has(n.id)) return n;
+        const f = by.get(n.id);
+        return f && (f.x !== n.x || f.y !== n.y || f.w !== n.w || f.h !== n.h) ? { ...n, x: f.x, y: f.y, w: f.w, h: f.h } : n;
+      });
     };
     // While resizing, the cursor stays the handle's cursor even off the handle.
     const cursors: Record<string, string> = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize" };
@@ -1149,6 +1404,8 @@ function Canvas({
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("keydown", cancel, true);
       document.body.style.cursor = "";
+      area.current?.classList.remove("copying", "moving");
+      clearDropTarget();
       busy.current = false;
       setDragging(false);
       setGuides({});
@@ -1158,7 +1415,8 @@ function Canvas({
       if (ev.key !== "Escape") return;
       ev.stopPropagation();
       stop();
-      setNodes((list) => list.filter((n) => !clones.some((c) => c.id === n.id)).map((n) => (origin.has(n.id) && moving.has(n.id) ? { ...n, ...origin.get(n.id)! } : n)));
+      // everything back, the walls that made room too
+      setNodes(start);
       if (clones.length) setSelected(sel);
     };
     window.addEventListener("keydown", cancel, true);
@@ -1176,7 +1434,8 @@ function Canvas({
       if (!moved) return;
       const finalClones = apply(clones);
       // a film section resized: its shots reflow before the save decides what is inside what
-      const flowNow = (list: Node[]) => (mode === "resize" && node.type === "section" ? flowFilms(list, new Set([node.id])) : list);
+      // (a wall stacks in the save itself, which also keeps what it grows over out of it)
+      const flowNow = (list: Node[]) => (mode === "resize" && node.type === "section" && !node.wall ? flowFilms(list, new Set([node.id])) : list);
       // shot cards moved within, into or out of a film's section: that film's cut follows (taking one out asks first)
       const films = new Set<string>();
       const out: Node[] = [];
@@ -1204,7 +1463,17 @@ function Canvas({
           }
         }
       }
-      void commit((s) => ({ ...s, nodes: clones.length ? [...s.nodes, ...finalClones] : flowNow(apply(s.nodes)) })).then(() => films.size && cutsFollowRef.current([...films], out));
+      // what was moved ends up on top of what it was dropped on (like Figma), never under it
+      const lifted = (list: Node[]) => {
+        if (mode !== "move") return list;
+        const up = list.filter((n) => moving.has(n.id) && n.type !== "section");
+        return up.length ? [...list.filter((n) => !(moving.has(n.id) && n.type !== "section")), ...up] : list;
+      };
+      const next = (list: Node[]) => lifted(clones.length ? [...list, ...finalClones] : flowNow(apply(list)));
+      // on screen at once as the save will have it: no blank moment, and into a wall or a film's row it glides
+      settleSoon();
+      setNodes(settle(start, next(start)));
+      void commit((s) => ({ ...s, nodes: next(s.nodes) })).then(() => films.size && cutsFollowRef.current([...films], out));
     };
     void lead;
     window.addEventListener("pointermove", move);
@@ -1212,18 +1481,44 @@ function Canvas({
     window.addEventListener("pointercancel", up);
   };
 
+  /** For a moment after a drop, cards glide to where the save puts them (a wall's column, a film's row). */
+  const settleTimer = useRef(0);
+  const settleSoon = () => {
+    const el = area.current;
+    if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    el.classList.add("settling");
+    clearTimeout(settleTimer.current);
+    settleTimer.current = window.setTimeout(() => el.classList.remove("settling"), 420);
+  };
+
   const startConnect = (e: RPointerEvent, node: Node) => {
     e.stopPropagation();
     busy.current = true;
-    const move = (ev: PointerEvent) => setDraft({ from: node.id, ...toWorld(ev.clientX, ev.clientY) });
-    const up = (ev: PointerEvent) => {
+    // the card under the pointer (a card before a section, never the card it starts from): the wire snaps to it
+    const target = (x: number, y: number) => {
+      const under = document.elementsFromPoint(x, y).filter((el) => !el.closest(".wires"));
+      const card = (sel: string) => under.map((el) => el.closest(sel)).find((el) => el && el.getAttribute("data-id") !== node.id)?.getAttribute("data-id") ?? undefined;
+      return card(".node:not(.section)[data-id]") ?? card(".node.section[data-id]");
+    };
+    const move = (ev: PointerEvent) => setDraft({ from: node.id, ...toWorld(ev.clientX, ev.clientY), to: target(ev.clientX, ev.clientY) });
+    const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", esc, true);
       busy.current = false;
       setDraft(null);
       setTool("move");
-      const hit = document.elementsFromPoint(ev.clientX, ev.clientY).map((el) => el.closest("[data-id]")).find((el) => el && el.getAttribute("data-id") !== node.id);
-      const to = hit?.getAttribute("data-id");
+    };
+    // Escape lets go of a wire you are drawing
+    const esc = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+    };
+    const up = (ev: PointerEvent) => {
+      stop();
+      const to = target(ev.clientX, ev.clientY);
       if (to && !live.current.wires.some((w) => w.from === node.id && w.to === to)) {
         void commit((s) => ({
           nodes:
@@ -1236,6 +1531,7 @@ function Canvas({
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", esc, true);
   };
 
   /* ----- Keyboard: Figma's shortcuts ----- */
@@ -1319,11 +1615,15 @@ function Canvas({
       } else if (mod && letter === "z") {
         done();
         flushNudge();
-        const from = e.shiftKey ? redo : undo;
-        const step = from.current.pop();
-        // Each step is reversed by restoring its "before" side; that reversal is itself recorded on the other stack.
-        const every = live.current.every;
-        if (step) void commit(applyStep(step, 1), e.shiftKey ? "redo" : "undo").then(() => followCuts(every));
+        const again = e.shiftKey;
+        // a save still on its way (a drop a moment ago) is its own step: wait for it, so undo takes back that one
+        void queue.current.then(() => {
+          const from = again ? redo : undo;
+          const step = from.current.pop();
+          // Each step is reversed by restoring its "before" side; that reversal is itself recorded on the other stack.
+          const every = live.current.every;
+          if (step) void commit(applyStep(step, 1), again ? "redo" : "undo").then(() => followCuts(every));
+        });
       } else if (mod && letter === "a") {
         done();
         setSelected(new Set(all.filter((n) => !n.in).map((n) => n.id)));
@@ -1338,8 +1638,13 @@ function Canvas({
         const picked = all.filter((n) => withChildren(ids, all).has(n.id));
         // Copies keep the wires between them.
         const fresh = new Map(picked.map((n) => [n.id, uid(n.type)]));
-        const made = picked.map((n) => ({ ...copyOf(n), id: fresh.get(n.id)!, in: undefined, page: live.current.page, x: n.x + 40, y: n.y + 40 }));
+        // the copy goes beside the original (right of it, else the nearest free place), never on top of something
+        const b = bounds(picked);
+        const around = all.filter((n) => !(n.type === "section" && n.x <= b.x && n.y <= b.y && n.x + n.w >= b.x + b.w && n.y + n.h >= b.y + b.h));
+        const spot = freeSpot(around, { x: b.x + b.w + 48, y: b.y, w: b.w, h: b.h });
+        const made = picked.map((n) => ({ ...copyOf(n), id: fresh.get(n.id)!, in: undefined, page: live.current.page, x: n.x + spot.x - b.x, y: n.y + spot.y - b.y }));
         const links = ws.filter((w) => fresh.has(w.from) && fresh.has(w.to)).map((w) => ({ id: uid("wire"), from: fresh.get(w.from)!, to: fresh.get(w.to)! }));
+        setNodes((list) => [...list, ...made]);
         void commit((s) => ({ ...s, nodes: [...s.nodes, ...made], wires: [...s.wires, ...links] }));
         setSelected(new Set([...ids].map((id) => fresh.get(id)!).filter(Boolean)));
       } else if (mod && letter === "g") {
@@ -1347,8 +1652,7 @@ function Canvas({
         wrapInSection();
       } else if (mod && letter === "f" && !e.shiftKey) {
         done();
-        setSearch((s) => ({ ...s, open: true }));
-        setTimeout(() => searchInput.current?.select(), 0);
+        startFind.current();
       } else if (mod && e.key === "\\") {
         done();
         setUi((u) => !u);
@@ -1430,7 +1734,7 @@ function Canvas({
           setMenu(null);
           setZoomMenu(false);
           setHelp(false);
-          setSearch((s) => ({ ...s, open: false }));
+          setSearch({ open: false, q: "", at: -1 });
         } else if (live.current.tool !== "move") setTool("move");
         else if (sel.size) {
           // Inside a section, Escape selects the section, like going up a layer in Figma.
@@ -1444,9 +1748,11 @@ function Canvas({
       } else if (!mod && !e.altKey) {
         if (code === "KeyV") setTool("move");
         else if (code === "KeyH") setTool("hand");
-        else if (code === "KeyF") setTool("section");
-        else if (code === "KeyN") setTool("note");
-        else if (code === "KeyT") setTool("note"); // one kind of text on the board: N, T and a double-click all make a note
+        // the placing tools (the dock's keys): shift gives the variant (a wall)
+        else if (code === "KeyF") setTool(e.shiftKey ? "wall" : "section");
+        else if (code === "KeyN" && !e.shiftKey) setTool("note");
+        else if (code === "KeyT") setTool("text");
+        else if (code === "KeyI") setTool("swatch");
         else if (code === "KeyX") setTool("connect");
         else if (code === "KeyL" && ids.size) {
           const allLiked = all.filter((n) => ids.has(n.id)).every((n) => n.liked);
@@ -1459,7 +1765,7 @@ function Canvas({
           setFocusComment((f) => f + 1);
         } else if (e.key === "/") {
           e.preventDefault();
-          setComposerFocus((f) => f + 1);
+          openChat.current();
         } else if (code === "KeyP" && ids.size === 1) {
           pickTake.current([...ids][0]);
         } else if (e.key === "?") setHelp((h) => !h);
@@ -1501,6 +1807,7 @@ function Canvas({
           const ids = new Map(parsed.board.map((n) => [n.id, uid(n.type)]));
           const made = parsed.board.map((n) => ({ ...copyOf(n), id: ids.get(n.id)!, in: undefined, page: live.current.page, x: Math.round(at.x + n.x - b.x), y: Math.round(at.y + n.y - b.y) }));
           const ws = (parsed.wires ?? []).map((w) => ({ id: uid("wire"), from: ids.get(w.from)!, to: ids.get(w.to)! }));
+          setNodes((list) => [...list, ...made]);
           void commit((s) => ({ nodes: [...s.nodes, ...made], wires: [...s.wires, ...ws] }));
           setSelected(new Set(made.map((n) => n.id)));
           return;
@@ -1508,7 +1815,7 @@ function Canvas({
       } catch {
         /* plain text */
       }
-      if (/^https?:\/\/\S+$/.test(text)) add([{ type: "link", x: Math.round(at.x), y: Math.round(at.y), w: 440, h: 56, url: text, text: "" }]);
+      if (/^https?:\/\/\S+$/.test(text)) addLink(text, at);
       else add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text }]);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1521,7 +1828,7 @@ function Canvas({
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("paste", onPaste);
     };
-  }, [commit, patchNodes, add, addFiles, frame, zoomTo, arrange, wrapInSection]);
+  }, [commit, patchNodes, add, addLink, addFiles, frame, zoomTo, arrange, wrapInSection]);
 
   /* ----- Pages ----- */
 
@@ -1533,7 +1840,7 @@ function Canvas({
     try {
       setView(JSON.parse(localStorage.getItem(`view:${board}:${id}`) ?? "") as View);
     } catch {
-      setTimeout(() => frame(nodes.filter((n) => (n.page ?? pages[0].id) === id)), 0);
+      setTimeout(() => frame(nodes.filter((n) => (n.page ?? pages[0].id) === id), true), 0);
     }
   };
   /** Pages and the project name save like everything else: through commit, so they undo too. */
@@ -1622,6 +1929,67 @@ function Canvas({
 
   /* ----- Sections, from the left panel ----- */
 
+  /**
+   * Cards dragged into a new order in the left panel's tree. A film's section (auto layout) reorders its cut, as moving
+   * its cards on the board does; a wall restacks; anything else swaps places in reading order. One undo step.
+   */
+  const orderCards = (secId: string, ids: string[]) => {
+    if (locked) return;
+    const every = live.current.every;
+    const sec = every.find((n) => n.id === secId);
+    if (!sec) return;
+    const film = !!filmOfSection(sec, every);
+    void commit((st) => {
+      const s2 = st.nodes.find((n) => n.id === secId);
+      if (!s2) return st;
+      if (film && s2.flow !== false) return { ...st, nodes: orderFrames(st.nodes, secId, ids) };
+      const kids = ids.map((id) => st.nodes.find((n) => n.id === id)).filter((n): n is Node => !!n && n.in === secId);
+      if (s2.wall) {
+        // a wall stacks by height: each card gets its middle in that order, inside the wall; the save stacks them
+        const ys = new Map(kids.map((n, i) => [n.id, Math.round(s2.y + ((i + 0.5) * s2.h) / kids.length - n.h / 2)]));
+        return { ...st, nodes: st.nodes.map((n) => (ys.has(n.id) ? { ...n, y: ys.get(n.id)! } : n)) };
+      }
+      const slots = readingOrder(kids).map((n) => ({ x: n.x, y: n.y }));
+      const at = new Map(kids.map((n, i) => [n.id, slots[i]]));
+      return { ...st, nodes: st.nodes.map((n) => (at.has(n.id) ? { ...n, ...at.get(n.id)! } : n)) };
+    }).then(() => film && cutsFollowRef.current([secId], []));
+  };
+  /**
+   * A card dragged out of its section in the left panel: moved or copied to a point on the board or into a section.
+   * Leaving a film's section takes it out of the cut and landing in one adds it, by the board's own rules (undo too).
+   */
+  const cardOut = (id: string, to: CardTo, copy: boolean) => {
+    if (locked) return;
+    const before = live.current.every;
+    const n = before.find((x) => x.id === id);
+    if (!n) return;
+    const nid = copy ? uid(n.type) : id;
+    const at = "x" in to ? toWorld(to.x, to.y) : null;
+    void commit((st) => {
+      const from = st.nodes.find((x) => x.id === id);
+      if (!from) return st;
+      let list = copy ? [...st.nodes, { ...copyOf(from), id: nid }] : st.nodes;
+      if (at) list = list.map((x) => (x.id === nid ? { ...x, x: Math.round(at.x - x.w / 2), y: Math.round(at.y - x.h / 2) } : x));
+      else if ("section" in to) list = placeIn(list, nid, to.section);
+      // on top of what it lands on
+      const moved = list.find((x) => x.id === nid)!;
+      return { ...st, nodes: [...list.filter((x) => x.id !== nid), moved] };
+    }).then(() => {
+      const after = live.current.every;
+      const m = after.find((x) => x.id === nid);
+      const filmSec = (all: Node[], sid?: string) => (sid && filmOfSection(all.find((s) => s.id === sid) ?? ({} as Node), all) ? sid : undefined);
+      if (n.type === "image" && n.shot) {
+        const was = copy ? undefined : filmSec(before, n.in),
+          now = filmSec(after, m?.in);
+        const films = [was, now].filter((x): x is string => !!x);
+        if (films.length) cutsFollowRef.current(films, was && was !== now ? [n] : []);
+      }
+      if (!m) return;
+      setSelected(new Set([nid]));
+      if (!at) frame([m]);
+    });
+  };
+
   const goSection = (id: string) => {
     const s = live.current.every.find((n) => n.id === id);
     if (s) frame([s]);
@@ -1655,6 +2023,21 @@ function Canvas({
 
   const byId = useMemo(() => new Map(shown.map((n) => [n.id, n])), [shown]);
   const everyId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  // the chain through each film section's shots, in cut order (drawn, never saved); it follows every reflow
+  const chains = useMemo(() => filmChains(nodes.filter((n) => (n.page ?? pages[0].id) === pageId), outOfCut), [nodes, pages, pageId, outOfCut]);
+  // the edges of each card a wire already leaves or arrives at: no connect dot there
+  const wiredSides = useMemo(() => {
+    const out = new Map<string, string>();
+    const mark = (id: string, side: string) => out.set(id, (out.get(id) ?? "") + side);
+    for (const w of wires) {
+      const a = byId.get(w.from),
+        b = byId.get(w.to);
+      if (!a || !b) continue;
+      mark(a.id, anchor(a, { x: b.x + b.w / 2, y: b.y + b.h / 2 }).side);
+      mark(b.id, anchor(b, { x: a.x + a.w / 2, y: a.y + a.h / 2 }).side);
+    }
+    return out;
+  }, [wires, byId]);
   useEffect(() => {
     // Read the other boards once for their named assets: brand assets work by @name in every project.
     void Promise.all(
@@ -1682,6 +2065,25 @@ function Canvas({
     for (const n of nodes) m.set(n.page ?? pages[0].id, (m.get(n.page ?? pages[0].id) ?? 0) + 1);
     return m;
   }, [nodes, pages]);
+  /**
+   * The left panel's small picture per section on the open page: the top-left picture or film frame right inside it,
+   * else the first one deeper in (a section inside it). A film's section shows its film's frame.
+   */
+  const sectionThumbs = useMemo(() => {
+    const secs = new Map(nodes.filter((n) => n.type === "section" && (n.page ?? pages[0].id) === pageId).map((n) => [n.id, n]));
+    const best = new Map<string, { n: Node; depth: number }>();
+    for (const n of nodes) {
+      if ((n.type !== "image" && n.type !== "video") || !n.src || /\.(pdf|svg)$/i.test(n.src) || !n.in) continue;
+      let depth = 0;
+      for (let at = n.in, seen = 0; at && secs.has(at) && seen < 12; at = secs.get(at)!.in ?? "", seen++, depth++) {
+        const b = best.get(at);
+        // a film's own frame wins in its section; then what sits right inside; then the top-left one
+        const score = (x: Node, d: number) => (x.type === "video" && x.whole ? -1e9 : 0) + d * 1e7 + x.y + x.x * 0.25;
+        if (!b || score(n, depth) < score(b.n, b.depth)) best.set(at, { n, depth });
+      }
+    }
+    return new Map([...best].map(([id, { n }]) => [id, small(n.src!, 160, n.type === "video" ? (n.whole ? 1 : 0.5) : undefined)]));
+  }, [nodes, pages, pageId]);
   const nodeSel = useMemo(() => nodes.filter((n) => selected.has(n.id)), [nodes, selected]);
   const matches = useMemo(() => {
     const raw = search.q.trim().toLowerCase();
@@ -1949,7 +2351,7 @@ function Canvas({
       wires: [],
     };
     const r = await fetch(fileApi(id), { method: "PUT", body: JSON.stringify(file) });
-    if (!r.ok) return setError("Could not make the project");
+    if (!r.ok) return r.status === 402 ? undefined : setError("Could not make the project");
     localStorage.setItem(`page:${id}`, "blocks");
     await onBoardsChanged();
     onBoard(id);
@@ -2001,7 +2403,7 @@ function Canvas({
    * shot with its start and length, then Claude fills in the facts. The breakdowns page may be locked: the lock keeps
    * what is there from changing, and adding a new film is how things get onto it.
    */
-  const breakDown = async (link: string, at?: { x: number; y: number }, onPage?: string) => {
+  const breakDown = async (link: string, at?: { x: number; y: number }, onPage?: string, every = false) => {
     const where: Page = pages.find((p) => p.id === onPage) ?? pages.find((p) => /breakdown/i.test(p.name)) ?? { id: pages.some((p) => p.id === "references") ? `breakdowns-${crypto.randomUUID().slice(0, 4)}` : "references", name: "Ad breakdowns", locked: true };
     // Below the films already on that page (and the ones still coming), lined up with them.
     const others: Box[] = [...live.current.every.filter((n) => n.page === where.id && n.type === "section" && !n.in), ...incomingRef.current.filter((x) => x.page === where.id)];
@@ -2017,7 +2419,14 @@ function Canvas({
     const done = () => setIncoming((xs) => xs.filter((x) => x.id !== wait.id));
     try {
       const r = await fetch(`/api/capture?board=${encodeURIComponent(board)}&url=${encodeURIComponent(link)}`, { method: "POST" });
-      const d = (await r.json()) as { error?: string; title: string; url: string; slug: string; film: string; frames: { src: string; start: number; seconds: number }[]; w: number; h: number; duration: number; sound: Heard | null };
+      const d = (await r.json()) as { error?: string; videos?: { link: string }[]; title: string; url: string; slug: string; film: string; frames: { src: string; start: number; seconds: number }[]; w: number; h: number; duration: number; sound: Heard | null };
+      // A page with several videos (409, `videos` in page order): from the right-click, bring every one of them.
+      if (r.status === 409 && every && d.videos?.length) {
+        done();
+        // the latest breakDown, which knows the page this one may just have made
+        for (const v of d.videos) await breakDownRef.current(v.link, undefined, where.id);
+        return;
+      }
       if (!r.ok || d.error) throw new Error(d.error ?? "Could not break the film down");
       const id = uid("section");
       // Top: the whole film (with controls) and the note. Then its sound as a timeline. Then every shot, in order.
@@ -2059,6 +2468,7 @@ function Canvas({
       if (fresh.length < made.length) throw new Error("This film is already broken down on this board.");
       await commit((st) => ({ ...st, pages: newPage && !(st.pages ?? []).some((p) => p.id === where.id) ? [...(st.pages ?? pages), where] : st.pages, nodes: placeIn([...st.nodes, ...fresh], id, null) }));
       done();
+      success("breakdown");
       if (live.current.page === where.id) setTimeout(() => goSection(id), 60);
       // in the queue, so two films broken down at once do not ask Claude at the same time
       if (setup?.agent.ready) void queueFactsRef.current([id]);
@@ -2419,11 +2829,21 @@ function Canvas({
         return n && (n.type === "image" || n.type === "video");
       });
       const anchor = refs.length ? byId.get(refs[0]) : undefined;
+      // Made from a picture, with no shape asked for: the shape of that picture (the model's "auto", else its closest)
+      const shapes = m.params?.find((p) => p.name === "aspect_ratio")?.options?.map(String);
+      if (anchor && params.aspect_ratio === undefined && shapes?.length) {
+        const want = Math.log(anchor.w / Math.max(1, anchor.h));
+        params.aspect_ratio = shapes.includes("auto") ? "auto" : shapes.filter((o) => /^\d+:\d+$/.test(o)).sort((p, q) => Math.abs(Math.log(ratio(p)) - want) - Math.abs(Math.log(ratio(q)) - want))[0] ?? params.aspect_ratio;
+        if (params.aspect_ratio === undefined) delete params.aspect_ratio;
+      }
       // The movement prompt carries over from the shot it is made from (marked as the original's, to rewrite later).
       const moving = refs.map((id) => byId.get(id)).find((r) => r?.motion?.text);
       const aspectValue = params.aspect_ratio ?? m.params?.find((p) => p.name === "aspect_ratio")?.default;
       const aspect = aspectValue === "auto" || aspectValue === undefined ? (anchor ? anchor.w / anchor.h : kind === "video" ? 16 / 9 : 1) : ratio(aspectValue);
-      const h = anchor ? Math.round(Math.max(260, Math.min(anchor.h, 520))) : 360;
+      // made from a picture: the same size as it (its height, the new picture's own shape)
+      const pre = thinkingRef.current;
+      const usePre = !!pre && !!anchor && pre.from === anchor.id && !made.some((x) => x.made?.refs?.[0] === anchor.id) && (!spec.target || spec.target === pre.section || spec.target === anchor.id || spec.target === anchor.in);
+      const h = usePre ? pre!.h : anchor ? Math.round(anchor.h) : 360;
       const w = Math.round(h * aspect);
       let section = spec.target ? byId.get(spec.target) : undefined;
       if (section && section.type !== "section") section = sectionOfNode(section);
@@ -2432,7 +2852,12 @@ function Canvas({
       const film = section && filmOfSection(section, all) ? section : undefined;
       if (film) section = undefined;
       let spot: Box;
-      if (film) spot = freeSpot([...live.current.nodes.filter((n) => !n.in || n.type === "section"), ...made], { x: film.x + film.w + 60, y: anchor ? anchor.y : film.y, w, h });
+      if (usePre) {
+        // exactly where its placeholder stood while Claude thought: no jump
+        section = pre!.section ? byId.get(pre!.section) : undefined;
+        spot = { x: pre!.x, y: pre!.y, w, h };
+        if (section && pre!.grown) grown.set(section.id, { ...(grown.get(section.id) ?? {}), ...pre!.grown });
+      } else if (film) spot = freeSpot([...live.current.nodes.filter((n) => !n.in || n.type === "section"), ...made], { x: film.x + film.w + 60, y: anchor ? anchor.y : film.y, w, h });
       else if (section) {
         // In its section, tidy: a free place inside, or the section grows where there is room.
         const box = { ...section, ...(grown.get(section.id) ?? {}) };
@@ -2444,7 +2869,7 @@ function Canvas({
         const placed = spotInSection(box, w, h, inside, others, anchor && anchor.in === section.id ? anchor : undefined);
         spot = placed.spot;
         grown.set(section.id, placed.grown);
-      } else if (anchor) spot = freeSpot(busy(), { x: anchor.x + anchor.w + 60, y: anchor.y, w, h });
+      } else if (anchor) spot = freeSpot([...live.current.nodes.filter((n) => n.page === anchor.page && (!n.in || n.type === "section")), ...made], { x: anchor.x + anchor.w + 60, y: anchor.y, w, h });
       else {
         const c0 = centre();
         spot = freeSpot(busy(), { x: c0.x - w / 2, y: c0.y - h / 2, w, h });
@@ -2878,18 +3303,43 @@ function Canvas({
    * Cosmos shots Claude picked, onto the board as pictures (moving ones as clips): into the section you pointed at,
    * or a new "From Cosmos" section where you are looking. Each keeps its Cosmos link; named ones work as @assets.
    */
-  const bringCosmos = async (picks: CosmosProposal[], pointedAt?: Node, title?: string, into?: string) => {
+  const bringCosmos = async (picks: (CosmosProposal & { w?: number; h?: number; thumb?: string })[], pointedAt?: Node, title?: string, into?: string, at?: { x: number; y: number }) => {
     if (!picks.length) return 0;
-    setReceipt(`Bringing ${picks.length} ${picks.length === 1 ? "shot" : "shots"} from Cosmos…`);
+    // Dropped by hand with each shot's size and thumbnail known: it shows where it was let go at once (the Cosmos
+    // thumbnail, at its own shape), and the card takes its place when the file is here.
+    const ghostKey = uid("cz");
+    const quickH = at ? Math.round(Math.min(640, Math.max(160, 170 / live.current.view.k))) : 0;
+    let quick: Map<string, { x: number; y: number; w: number }> | undefined;
+    if (at && picks.every((p) => p.w && p.h && p.thumb)) {
+      quick = new Map();
+      const ws = picks.map((p) => Math.round((quickH * p.w!) / p.h!));
+      let x = Math.round(at.x - ws[0] / 2);
+      const y0 = Math.round(at.y - quickH / 2);
+      picks.forEach((p, i) => {
+        if (i && i % 4 === 0) x = Math.round(at.x - ws[0] / 2);
+        quick!.set(p.id, { x, y: y0 + Math.floor(i / 4) * (quickH + 70), w: ws[i] });
+        x += ws[i] + 24;
+      });
+      setCosmosGhosts((g) => [...g, ...picks.map((p) => ({ key: `${ghostKey}:${p.id}`, page: pageId, ...quick!.get(p.id)!, h: quickH, thumb: p.thumb! }))]);
+    } else setReceipt(`Bringing ${picks.length} ${picks.length === 1 ? "shot" : "shots"} from Cosmos…`);
+    const dropGhosts = (fade: boolean) => {
+      const mine = (x: { key: string }) => x.key.startsWith(`${ghostKey}:`);
+      if (!fade) return setCosmosGhosts((g) => g.filter((x) => !mine(x)));
+      setCosmosGhosts((g) => g.map((x) => (mine(x) ? { ...x, gone: true } : x)));
+      setTimeout(() => setCosmosGhosts((g) => g.filter((x) => !mine(x))), 900);
+    };
     const r = await fetch(`/api/cosmos-bring?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ ids: picks.map((p) => p.id) }) });
     const got = ((await r.json().catch(() => [])) as { id: string; src?: string; kind?: "image" | "video"; w?: number; h?: number; url?: string; caption?: string | null; owner?: string | null; error?: string }[]).filter((x) => x.src);
     if (!got.length) {
+      dropGhosts(false);
       setReceipt("Could not bring those shots from Cosmos.");
       return 0;
     }
     const all = live.current.every;
     const taken = new Set(all.map((n) => n.name).filter(Boolean));
-    const H = 320;
+    // dropped by hand: a little smaller, right where you let go
+    // (about the size of the shot you dragged, on screen)
+    const H = at ? Math.round(Math.min(640, Math.max(160, 170 / live.current.view.k))) : 320;
     const per = 4;
     const sized = got.map((x) => ({ x, w: Math.round((H * (x.w || 1)) / (x.h || 1)) }));
     const rowW = (row: typeof sized) => row.reduce((a, b) => a + b.w, 0) + (row.length - 1) * 24;
@@ -2902,11 +3352,20 @@ function Canvas({
     const aimed = all.find((n) => n.type === "section" && n.id === picks.find((p) => p.target)?.target && !pages.find((pg) => pg.id === n.page)?.locked);
     // `into`: the section this browse already filled, so more picks join them (even on a locked page)
     const again = into ? all.find((n) => n.id === into && n.type === "section") : undefined;
-    let section = again ?? aimed ?? (locked ? undefined : pointedAt?.type === "section" ? pointedAt : sectionOfNode(pointedAt));
+    // dropped on the board: into the smallest section (or wall) under the pointer, never into a film's cut
+    const under = at
+      ? live.current.nodes
+          .filter((n) => n.type === "section" && at.x >= n.x && at.x <= n.x + n.w && at.y >= n.y && at.y <= n.y + n.h && !filmOfSection(n, all))
+          .sort((a, b) => a.w * a.h - b.w * b.h)[0]
+      : undefined;
+    let section = at ? under : (again ?? aimed ?? (locked ? undefined : pointedAt?.type === "section" ? pointedAt : sectionOfNode(pointedAt)));
     const made: Node[] = [];
     let x0: number;
     let y0: number;
-    if (section) {
+    if (at) {
+      x0 = Math.round(at.x - (rows[0]?.[0]?.w ?? H) / 2);
+      y0 = Math.round(at.y - H / 2);
+    } else if (section) {
       const inside = all.filter((n) => n.in === section!.id);
       x0 = section.x + 40;
       y0 = inside.length ? Math.max(...inside.map((n) => n.y + n.h)) + 70 : section.y + 60;
@@ -2926,28 +3385,39 @@ function Canvas({
         made.push({
           id: uid("cosmos"),
           type: shot.kind === "video" ? "video" : "image",
-          page: section!.page ?? pageId,
-          in: section!.id,
-          x,
-          y: y0 + ri * (H + 70),
-          w,
-          h: H,
+          page: section?.page ?? pageId,
+          in: section?.id,
+          ...(quick?.has(shot.id) ? { ...quick.get(shot.id)!, h: H } : { x, y: y0 + ri * (H + 70), w, h: H }),
           src: shot.src,
           url: shot.url,
-          caption: [pick?.why, `Cosmos${shot.owner ? ` · saved by ${shot.owner}` : ""}`].filter(Boolean).join("\n"),
+          caption: [pick?.why, shot.id.startsWith("pin:") ? "Pinterest" : `Cosmos${shot.owner ? ` · saved by ${shot.owner}` : ""}`].filter(Boolean).join("\n"),
           ...(name && !taken.has(name) ? { name } : {}),
         });
         if (name) taken.add(name);
         x += w + 24;
       }
     });
-    const grow = made[0]?.type === "section" ? [] : [section.id];
+    const grow = !section || made[0]?.type === "section" || section.wall ? [] : [section.id];
     await commit((st) => ({ ...st, nodes: fitSections([...st.nodes, ...made], grow) }));
+    if (quick) dropGhosts(true);
     setSelected(new Set(made.filter((n) => n.type !== "section").map((n) => n.id)));
-    lastCosmos.current = section.id;
+    if (section && !at) lastCosmos.current = section.id;
     setReceipt(`${got.length} ${got.length === 1 ? "shot" : "shots"} from Cosmos on the board`);
     return got.length;
   };
+
+  /** Shots dragged out of a Cosmos panel (the drawer or the details panel) and let go over the board land right there. */
+  const cosmosDrop = useRef<(d: { ids: string[]; x: number; y: number; tiles?: { id: string; w: number; h: number; thumb: string }[] }) => void>(() => {});
+  cosmosDrop.current = ({ ids, x, y, tiles }) => {
+    if (!ids.length) return;
+    if (locked) return setReceipt("This page is locked: nothing can be added here.");
+    void bringCosmos(ids.map((id) => ({ id, ...(tiles?.find((t) => t.id === id) ?? {}) })), undefined, undefined, undefined, toWorld(x, y));
+  };
+  useEffect(() => {
+    const on = (e: Event) => cosmosDrop.current((e as CustomEvent<{ ids: string[]; x: number; y: number; tiles?: { id: string; w: number; h: number; thumb: string }[] }>).detail);
+    window.addEventListener("shutta:cosmos-drop", on);
+    return () => window.removeEventListener("shutta:cosmos-drop", on);
+  }, []);
 
   /** Shots like this one from Cosmos, onto the board next to it (into its section, or a new one where you look). */
   /** More like this: browse Cosmos from one shot, by hand. From a Cosmos shot by its id, from any other by its facts. */
@@ -2957,24 +3427,8 @@ function Canvas({
   /** This browse's own section (empty until its first shots land). */
   const browseInto = useRef("");
   /** Where a Cosmos search for shots like n starts: its Cosmos id, else what it shows in words (its notes). */
-  const seedOf = (n: Node): CosmosSeed => {
-    const id = n.url?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
-    const f = n.shot ?? {};
-    const pick = (xs: unknown[]) =>
-      xs
-        .filter((x): x is string => typeof x === "string" && !!x.trim() && !/^(none|no|n\/a|-)$/i.test(x.trim()) && !/^shot \d+/i.test(x.trim()))
-        .join(" ")
-        .replace(/[.,;:"“”]+/g, " ")
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 14)
-        .join(" ");
-    let words = pick([f.camera, f.light, f.text, n.shot ? "" : n.caption?.split("\n")[0], n.shot ? "" : n.title]);
-    // no notes yet: what the shot is about (what it does, its words), then its film's name
-    if (!words && n.shot) words = pick([f.role, f.beat, f.needs]) || pick([nodes.find((s) => s.id === n.in)?.title?.replace(/\|.*$/, "")]);
-    const label = n.name || n.title || n.caption?.split("\n")[0]?.slice(0, 40) || (n.shot ? "this shot" : "this picture");
-    return { id, q: words, kind: n.type === "video" || n.shot ? "video" : "all", label };
-  };
+  // Its Cosmos id (its own, its film's, or a picture it was made from) and always a few words (src/cosmosSeed.ts).
+  const seedOf = (n: Node): CosmosSeed => seedFor(n, live.current.every);
   const moreLike = (n: Node) => {
     browseInto.current = "";
     setCosmos({ seed: seedOf(n), from: n });
@@ -3073,7 +3527,7 @@ function Canvas({
     );
   };
 
-  const ask = async (text: string, about?: Node, evenLocked = false) => {
+  const ask = async (text: string, about?: Node, evenLocked = false, files?: string[]) => {
     if (writing) return;
     // Links to films in the message go onto the board at once (Claude cannot open links; the board downloads them).
     // They land on the page the message names ("on teaser vids"), or the page you are on.
@@ -3094,16 +3548,35 @@ function Canvas({
     }
     const pointedAt = about ?? target;
     // One picture or shot asked about: show where Claude's picture will land while it thinks
-    const one = !about && nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") ? nodeSel[0] : undefined;
+    // (only when the words ask for a picture: a question about it makes nothing). It has the shot's own size and
+    // shape, its wire from the shot, and the spot make() will use: the picture replaces it in place.
+    const one = !about && nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") && costsCredits(text, false) ? nodeSel[0] : undefined;
     if (one && !locked) {
-      const h = Math.round(Math.max(260, Math.min(one.h, 520)));
-      const w = Math.round((h * one.w) / Math.max(1, one.h));
-      const film = one.in ? live.current.every.find((x) => x.id === one.in && filmOfSection(x, live.current.every)) : undefined;
-      const at = freeSpot(live.current.nodes.filter((x) => !x.in || x.type === "section"), film ? { x: film.x + film.w + 60, y: one.y, w, h } : { x: one.x + one.w + 60, y: one.y, w, h });
-      setThinking({ page: one.page ?? pageId, x: Math.round(at.x), y: Math.round(at.y), w, h });
+      const all = live.current.every;
+      const w = Math.round(one.w);
+      const h = Math.round(one.h);
+      const sec = sectionOfNode(one);
+      const film = sec && filmOfSection(sec, all) ? sec : undefined;
+      let spot: Box;
+      let grownBox: Box | undefined;
+      const inSection = sec && !film ? sec : undefined;
+      if (film) spot = freeSpot(live.current.nodes.filter((x) => !x.in || x.type === "section"), { x: film.x + film.w + 60, y: one.y, w, h });
+      else if (inSection) {
+        const subtree = withChildren(new Set([inSection.id]), all);
+        const ancestors = new Set<string>();
+        for (let p = inSection.in ? all.find((x) => x.id === inSection.in) : undefined; p; p = p.in ? all.find((x) => x.id === p!.in) : undefined) ancestors.add(p.id);
+        const inside = all.filter((n) => n.in === inSection.id);
+        const others = all.filter((n) => n.page === inSection.page && !subtree.has(n.id) && !ancestors.has(n.id) && (n.type === "section" ? true : !n.in));
+        const placed = spotInSection(inSection, w, h, inside, others, one);
+        spot = placed.spot;
+        grownBox = placed.grown;
+      } else spot = freeSpot(live.current.nodes.filter((x) => x.page === one.page && (!x.in || x.type === "section")), { x: one.x + one.w + 60, y: one.y, w, h });
+      setThinking({ page: one.page ?? pageId, x: Math.round(spot.x), y: Math.round(spot.y), w, h, from: one.id, ...(inSection ? { section: inSection.id, grown: grownBox } : {}) });
     }
     const context = contextFor({ board, boardName, page: pageId, pageName: current.name, pages, target: pointedAt, selected: about ? [about] : nodeSel, nodes, wires, named, look, autoRun, beats, ...(nextCard.model ? { model: nextCard.model, params: nextCard.params, count: nextCard.count } : {}) });
-    setChat((c) => [...c, { role: "user", text }]);
+    setChat((c) => [...c, { role: "user", text, ...(files?.length ? { files } : {}) }]);
+    const sentAt = Date.now();
+    let firstWords = 0;
     setRightTab("claude");
     setChatOpen(true);
     setWriting(true);
@@ -3116,7 +3589,9 @@ function Canvas({
     let error = "";
     try {
       const note = started.size ? `\n\nThe board is already bringing these films in (downloading, finding the cuts, one frame per shot) onto page "${pages.find((p) => p.id === filmPage)?.name ?? filmPage}": ${[...started].join(", ")}. Do not put them in breakdown. Say in one sentence that they are coming in and that you will fill in the shot facts once the frames are there.` : "";
-      const r = await fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ text, context: context + note, model: claudeModel, effort: claudeEffort }), signal: stop.signal });
+      // Files dropped in the chat box: uploaded into the project's media (not onto the board); Claude reads them by path.
+      const attachedFiles = files?.length ? `\n\nThe user sent these files with the message (paths relative to your working folder; they are not on the board): ${files.join(", ")}. Read each one before you answer (text, Markdown, PDF and pictures open with Read; say so if one does not open). Do not put them on the board unless the user asks.` : "";
+      const r = await fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ text, context: context + note + attachedFiles, model: claudeModel, effort: claudeEffort }), signal: stop.signal });
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -3131,6 +3606,7 @@ function Canvas({
           if (!line.trim()) continue;
           const ev = JSON.parse(line) as { type: string; text?: string; name?: string; detail?: string; error?: string };
           if (ev.type === "text") {
+            if (!firstWords && ev.text) firstWords = Date.now();
             full += ev.text ?? "";
             const shown = full.replace(/```film-board[\s\S]*$/, "").trim();
             setLiveReply({ text: shown, tools: [...tools] });
@@ -3151,9 +3627,20 @@ function Canvas({
     asking.current = null;
     setWriting(false);
     setLiveReply(null);
-    setThinking(null);
-    const { make: makes, again: agains, edits, breakdown: links, sound: sounds, cosmos: fromCosmos, studio: cuts, title: cosmosTitle, text: shown } = readProposals(full);
+    // A question block (```film-board-ask) is for the chat to show; it never changes the board.
+    const { make: makes, again: agains, edits, breakdown: links, sound: sounds, cosmos: fromCosmos, studio: cuts, title: cosmosTitle, text: shown } = readProposals(full.replace(/```film-board-ask[\s\S]*?(```|$)/g, ""));
     let changed = 0;
+    // This reply's own board steps: what the undo stack gained while its changes were applied. Saves already queued
+    // are let through first so they are not counted as Claude's. Pictures being made are left out (their jobs run on).
+    const claudeSteps: Step[] = [];
+    const watch = async <T,>(run: () => Promise<T>) => {
+      await queue.current;
+      const mark = undo.current[undo.current.length - 1];
+      const out = await run();
+      const at = mark ? undo.current.lastIndexOf(mark) : -1;
+      if (!mark || at >= 0) claudeSteps.push(...undo.current.slice(at + 1));
+      return out;
+    };
     // Claude's changes to Studio cuts: an open Studio loads each one as an undoable step, listed under Changes
     if (!error)
       for (const c of cuts)
@@ -3165,7 +3652,7 @@ function Canvas({
     let pictures: Node[] = [];
     // A locked page can be asked about; nothing on it is changed or made.
     // Board changes protect locked pages themselves (applyEdits), so they go through from any page.
-    if (!error) changed = await applyEdits(edits, pointedAt);
+    if (!error) changed = await watch(() => applyEdits(edits, pointedAt));
     if (!error && (!locked || evenLocked)) {
       // Several pictures at once: say what they will cost, roughly, before anything runs.
       let go = true;
@@ -3191,13 +3678,71 @@ function Canvas({
           )
         : [];
       for (const sp of sounds) void makeSound(sp, pointedAt);
-      if (fromCosmos.length) changed += await bringCosmos(fromCosmos, pointedAt, cosmosTitle);
+      if (fromCosmos.length) changed += await watch(() => bringCosmos(fromCosmos, pointedAt, cosmosTitle));
       for (const a of agains) {
         const n = live.current.every.find((x) => x.id === a.id);
         if (n?.made) void again(n, a.prompt);
       }
     }
-    setChat((c) => [...c, { role: "claude", text: full, tools, made: pictures.map((n) => n.id), error: error || undefined }]);
+    // the placeholder goes once the picture stands in its place (or nothing was made)
+    setThinking(null);
+    const reply: ChatMessage = { role: "claude", text: full, tools, made: pictures.map((n) => n.id), error: error || undefined, ...(firstWords ? { thought: Math.round((firstWords - sentAt) / 1000) } : {}) };
+    if (claudeSteps.length) {
+      // The reply's steps as one: for each thing, how it was before the reply and how the reply left it.
+      const same = (p: unknown, q: unknown) => JSON.stringify(p ?? null) === JSON.stringify(q ?? null);
+      const fold = <T,>(lists: [string, T | null, T | null][][]) => {
+        const m = new Map<string, [string, T | null, T | null]>();
+        for (const list of lists) for (const [id, b, a] of list) m.set(id, [id, m.has(id) ? m.get(id)![1] : b, a]);
+        return [...m.values()].filter(([, b, a]) => !same(b, a));
+      };
+      const nodeChanges = fold(claudeSteps.map((s) => s.nodes));
+      const wireChanges = fold(claudeSteps.map((s) => s.wires));
+      const orders = claudeSteps.filter((s) => s.order).map((s) => s.order!);
+      const metas = claudeSteps.filter((s) => s.meta).map((s) => s.meta!);
+      const order = orders.length ? ([orders[0][0], orders[orders.length - 1][1]] as const) : undefined;
+      const meta = metas.length ? ([metas[0][0], metas[metas.length - 1][1]] as const) : undefined;
+      const rank = new Map(live.current.every.map((n, i) => [n.id, i]));
+      const left = nodeChanges.filter(([, , a]) => a).map(([id]) => id);
+      reply.changed = left.sort((p, q) => (rank.get(p) ?? 1e9) - (rank.get(q) ?? 1e9));
+      reply.fresh = nodeChanges.filter(([, b, a]) => !b && a).map(([id]) => id);
+      reply.count = changed || nodeChanges.length + wireChanges.length;
+      // Undo this reply only: what it made goes, what it removed comes back, and what it changed goes back unless it
+      // was changed again since (then the later change is kept and counted). Works whatever came after it; recorded as
+      // a new step, so ⌘Z brings Claude's change back.
+      if (nodeChanges.length || wireChanges.length || order || meta)
+        reply.undo = async () => {
+          let kept = 0;
+          const every = live.current.every;
+          await commit((s) => {
+            kept = 0;
+            const back = <T extends { id: string }>(list: T[], changes: [string, T | null, T | null][]) => {
+              const out = [...list];
+              for (const [id, b, a] of changes) {
+                const i = out.findIndex((x) => x.id === id);
+                if (!b) {
+                  if (i >= 0) out.splice(i, 1);
+                } else if (!a) {
+                  if (i < 0) out.push(b);
+                } else if (i >= 0 && same(out[i], a)) out[i] = b;
+                else kept++;
+              }
+              return out;
+            };
+            let nodesNow = back(s.nodes, nodeChanges);
+            if (order && same(s.nodes.map((n) => n.id), order[1])) {
+              const r = new Map(order[0].map((id, i) => [id, i]));
+              nodesNow = [...nodesNow].sort((p, q) => (r.get(p.id) ?? 1e9) - (r.get(q.id) ?? 1e9));
+            }
+            const metaBack = meta && same([s.pages, s.name, s.length, s.beats], [meta[1].pages, meta[1].name, meta[1].length, meta[1].beats]) ? { pages: meta[0].pages, name: meta[0].name, length: meta[0].length, beats: meta[0].beats } : {};
+            return { ...s, ...metaBack, nodes: nodesNow, wires: back(s.wires, wireChanges) };
+          });
+          followCuts(every);
+          setChat((c) => c.map((x) => (x === reply ? { ...x, undo: undefined, undone: { kept } } : x)));
+          setReceipt(kept ? `Undone. ${kept} ${kept === 1 ? "change was" : "changes were"} kept: you changed ${kept === 1 ? "it" : "them"} since.` : "Undone.");
+          return kept;
+        };
+    }
+    setChat((c) => [...c, reply]);
     if (error === "login") {
       setReceipt("Claude is not connected yet.");
       setRightTab("claude");
@@ -3240,6 +3785,25 @@ function Canvas({
       }
     }
     const caption = `${p.name} · from ${p.film.split("/").pop()!.replace(/\.[^.]+$/, "")}`;
+    // While it is cut and brought in, it shows where it was dropped: its first frame at once (a sound: a quiet bar).
+    const sounding = p.kind === "stem" || p.kind === "hit" || (p.kind === "clip" && !!p.stem) || /\.(m4a|mp3|wav)$/i.test(p.src);
+    const gid = uid("drop");
+    let look: string | undefined;
+    if (at) {
+      const gw = sounding ? 320 : 240;
+      const gh = sounding ? 76 : 135;
+      setGhosts((g) => [...g, { id: gid, page: live.current.page, x: Math.round(at.x - gw / 2), y: Math.round(at.y - gh / 2), w: gw, h: gh }]);
+      if (!sounding && p.kind !== "cut") {
+        const url = /\.(jpe?g|png|webp)$/i.test(p.src) ? small(p.src, 320) : small(p.film, 320, Math.round((p.in + Math.min(0.1, p.dur / 2)) * 100) / 100);
+        const im = new Image();
+        im.onload = () => {
+          look = url;
+          const h = Math.round((gw * im.naturalHeight) / Math.max(1, im.naturalWidth));
+          setGhosts((g) => g.map((x) => (x.id === gid ? { ...x, look: url, h, y: Math.round(at.y - h / 2) } : x)));
+        };
+        im.src = url;
+      }
+    }
     const sizeOf = (url: string) =>
       new Promise<{ w: number; h: number }>((ok) => {
         const v = /\.(mp4|mov|webm)$/i.test(url) ? document.createElement("video") : new Image();
@@ -3258,9 +3822,12 @@ function Canvas({
     const place = async (type: "image" | "video", file: string) => {
       const sz = await sizeOf(file);
       const w = 240;
-      add([{ type, x: pos.x, y: pos.y, w, h: Math.round((w * sz.h) / sz.w), src: file, caption }]);
+      const h = Math.round((w * sz.h) / sz.w);
+      if (look) setInstant(file, look);
+      // dropped: centred where it was let go, where its stand-in has been
+      add([{ type, x: at ? Math.round(at.x - w / 2) : pos.x, y: at ? Math.round(at.y - h / 2) : pos.y, w, h, src: file, caption }]);
     };
-    const audioNode = (file: string) => add([{ type: "audio", x: pos.x, y: pos.y, w: 320, h: 76, src: file, caption }]);
+    const audioNode = (file: string) => add([{ type: "audio", x: at ? Math.round(at.x - 160) : pos.x, y: at ? Math.round(at.y - 38) : pos.y, w: 320, h: 76, src: file, caption }]);
     const cut = async (edit: unknown) => (await exportCut(board, p.name, edit as Parameters<typeof exportCut>[2], (f) => setBusyNote(`Putting ${p.name} on the board · ${Math.round(f * 100)}%`))).src;
     setBusyNote(`Putting ${p.name} on the board`);
     try {
@@ -3297,6 +3864,7 @@ function Canvas({
       setError(String((err as Error).message ?? err));
       setBusyNote("");
     }
+    ghostsGone([gid]);
     setTimeout(() => setBusyNote(""), 2500);
   };
 
@@ -3439,9 +4007,10 @@ function Canvas({
     });
   }, [board, loaded]); // eslint-disable-line
   pickTake.current = (id: string) => {
-    const block = blockOf(id) ?? sectionOfNode(everyId.get(id));
+    // only an old block (a section with a beat) has a pick; blocks are retired, so no section becomes one
+    const block = blockOf(id);
     if (!block || locked) return;
-    void patchNodes(new Set([block.id]), (b) => ({ pick: b.pick === id ? undefined : id, ...(b.beat ? {} : { beat: beats[0] }) }));
+    void patchNodes(new Set([block.id]), (b) => ({ pick: b.pick === id ? undefined : id }));
   };
 
   // Items get one handler object for their whole life, so they only redraw when their own props change.
@@ -3456,6 +4025,13 @@ function Canvas({
         setSelected(new Set([n.id]));
         if (openStudio.current(n)) return;
         if (!latest.current.locked) setEditing(n.id);
+      },
+      fit: (n, h, live) => {
+        if (live) {
+          if (n.in) setNodes((list) => flowFilms(list.map((x) => (x.id === n.id ? { ...x, h } : x)), new Set([n.in!])));
+          return;
+        }
+        void latest.current.commit((s) => ({ ...s, nodes: s.nodes.map((x) => (x.id === n.id && x.h !== h ? { ...x, h } : x)) }), "none");
       },
       save: (n, patch) => {
         const { commit: save, patchNodes: patchAll } = latest.current;
@@ -3502,6 +4078,9 @@ function Canvas({
   // Section names: one size on screen at every zoom, like Figma's frame names.
   const sectionPx = 12;
   const sections = shown.filter((n) => n.type === "section").sort((a, b) => b.w * b.h - a.w * a.h);
+  // how many cards each section holds (shown on its name when you hover it)
+  const held = new Map<string, number>();
+  for (const n of shown) if (n.in && n.type !== "section") held.set(n.in, (held.get(n.in) ?? 0) + 1);
   // Only the cards near the screen are drawn (like Figma): what is on screen and half a screen around it, plus the
   // selected and the one being edited. A big page then costs what is in view, not every card on it. Sections stay
   // (few, and they hold the page's shape).
@@ -3518,6 +4097,7 @@ function Canvas({
   // Working together: who else has this board open, and telling them my page and selection.
   const people = usePeople(board, me);
   const [shareOpen, setShareOpen] = useState(false);
+  const closeShare = useCallback(() => setShareOpen(false), []);
   const [joinOpen, setJoinOpen] = useState(false);
   const selKey = [...selected].join(",");
   useEffect(() => {
@@ -3546,7 +4126,8 @@ function Canvas({
   // A new selection always shows its details, even if the panel was hidden for the one before.
   useEffect(() => {
     setPanel(true);
-    if (one) setRightTab("details");
+    // with Claude open, selecting attaches to the chat and the chat stays; Details is one tab away
+    if (one && !(rightTab === "claude" && chatOpen)) setRightTab("details");
     // A breakdown shot: the film on the board and its timeline jump to where the shot starts.
     const n = one ? everyId.get(one) : undefined;
     const film = n ? filmOfCard(n) : undefined;
@@ -3560,7 +4141,7 @@ function Canvas({
   const showClaude = rightTab === "claude" && chatOpen;
   // The right panel: the details of one selected thing (it opens again for the next thing you select), or Claude.
   // Several selected: the selection bar has what they need, so the details stay shut.
-  const rightOpen = ui && (showClaude || (nodeSel.length < 2 && ((panel && nodeSel.length === 1) || pinned)));
+  const rightOpen = ui && (showClaude || ((panel && nodeSel.length >= 1) || pinned));
   /** Close the right panel, whatever it shows. */
   const closePanel = () => {
     setChatOpen(false);
@@ -3584,7 +4165,7 @@ function Canvas({
         Details
       </button>
       <button className={showClaude ? "on" : ""} onClick={() => (setRightTab("claude"), setChatOpen(true), setReceipt(""))}>
-        Claude
+        Claude{writing && !showClaude ? <span className="cp-dot tab-dot" /> : null}
       </button>
       <span className="ins-tabs-gap" />
       <button className="icon ins-close" title="Close the panel  ⌘J" onClick={closePanel}>
@@ -3629,22 +4210,146 @@ function Canvas({
     setStepped(film, null);
   };
   // the side panels are docked to the window's edges: floating things keep 12px off them
-  const leftEdge = ui && nav ? navW + 12 : 12;
-  const rightEdge = rightOpen ? panelW + 12 : 12;
+  // Like Figma: the left panel, the board and the right panel are flush columns with hairlines between them; the top
+  // bar runs over the board and the right panel.
+  // Claude and Details share one width: Claude's box keeps one row of controls down to the narrowest panel
+  const panelPx = panelW;
+  // The details of a card you just clicked float over the canvas, so the canvas does not grow and shrink with every
+  // click; the panel takes its own room only when you keep it open (its button, ⌘J) or for Claude.
+  const docked = rightOpen && (showClaude || pinned);
+  const floats = rightOpen && !docked;
+  const inset = ui ? { left: nav ? navW : 0, top: 0, right: docked ? panelPx : 0, bottom: 0 } : { left: 0, top: 0, right: 0, bottom: 0 };
+  const leftEdge = inset.left + 12;
+  const rightEdge = inset.right + 12;
+  // The tool dock sits in the middle of the canvas, but never over the zoom (left), the Claude button or a floating
+  // panel (right): in a small window it moves into the room between them.
+  // When the column is narrower than the whole dock, the dock gets only the room there is (its less used tools go
+  // behind More), so it never runs under the Claude button, a panel or the Claude box.
+  const dockRoom = (() => {
+    const lo = leftEdge + 205 + 12; // the zoom row is 205 wide
+    const hi = floats ? window.innerWidth - panelPx - 16 - 12 : window.innerWidth - rightEdge - (rightOpen ? 0 : 56);
+    // no room beside the zoom row for even a few tools: the dock sits above the zoom row, with the column's width
+    const stacked = hi - lo < 4 * 40 + 8;
+    return stacked ? { lo: leftEdge, hi, room: Math.max(0, hi - leftEdge), stacked } : { lo, hi, room: Math.max(0, hi - lo), stacked };
+  })();
+  const dockCentre = (() => {
+    const mid = inset.left + (window.innerWidth - inset.left - inset.right) / 2;
+    const w = Math.min(dockW, dockRoom.room);
+    if (dockRoom.stacked) return Math.round(dockRoom.lo + w / 2);
+    return Math.round(Math.max(dockRoom.lo + w / 2, Math.min(dockRoom.hi - w / 2, mid)));
+  })();
+  const canvasSize = { w: window.innerWidth - inset.left - inset.right, h: window.innerHeight - inset.top - inset.bottom };
+  /** Undo or redo one step (⌘Z, ⇧⌘Z, and the buttons by the zoom). */
+  const stepBack = (again: boolean) =>
+    void queue.current.then(() => {
+      const from = again ? redo : undo;
+      const step = from.current.pop();
+      const every = live.current.every;
+      if (step) void commit(applyStep(step, 1), again ? "redo" : "undo").then(() => followCuts(every));
+    });
+  startFind.current = () => {
+    if (!nav) setNav(true);
+    setTimeout(() => searchInput.current?.select(), nav ? 0 : 60);
+  };
+  /** What the left panel's search finds: the cards on this page (Enter steps through them), or on every project. */
+  const foundOnPage = matches ? shown.filter((n) => matches.has(n.id) && n.type !== "section").slice(0, 80) : [];
+  const foundText = (n: Node) => (n.title || n.caption?.split("\n")[0] || n.text?.split("\n")[0] || n.prompt || (n.name ? `@${n.name}` : "") || n.url || n.type).slice(0, 90);
+  const found = (
+    <>
+      <div className="sb-found-head">
+        <span>
+          {search.all
+            ? search.q.trim().length > 1
+              ? `${wide.length}${wide.length >= 40 ? "+" : ""} in every project`
+              : "Type a little more"
+            : matches
+              ? search.at >= 0 && matches.size
+                ? `${Math.min(search.at, matches.size - 1) + 1} of ${matches.size} on this page`
+                : `${matches.size} on this page`
+              : ""}
+        </span>
+        <button
+          className={`sb-scope${search.all ? " on" : ""}`}
+          title={search.all ? "Search this page only" : "Search every project"}
+          onClick={() => {
+            openEverywhere();
+            setSearch((s) => ({ ...s, all: !s.all }));
+            searchInput.current?.focus();
+          }}
+        >
+          All projects
+        </button>
+      </div>
+      <div className="sb-found-list">
+        {search.all
+          ? wide.map(({ board: b, page: pg, node: n, text }) => (
+              <button key={`${b.id}:${n.id}`} className="sb-hit" onClick={() => goElsewhere(b, n)}>
+                <span className="sb-thumb">{(n.type === "image" || n.type === "video") && n.src && !/\.(pdf|svg)$/i.test(n.src) ? <img src={small(n.src, 160, n.type === "video" ? 0.5 : undefined)} alt="" loading="lazy" /> : Icon.note}</span>
+                <span className="sb-hit-text">
+                  <span>{text.slice(0, 90)}</span>
+                  <small>
+                    {b.name} · {pg}
+                  </small>
+                </span>
+              </button>
+            ))
+          : foundOnPage.map((n, i) => (
+              <button
+                key={n.id}
+                className={`sb-hit${selected.has(n.id) ? " on" : ""}`}
+                onClick={() => {
+                  frame([n]);
+                  setSelected(new Set([n.id]));
+                  setSearch((s) => ({ ...s, at: shown.filter((x) => matches?.has(x.id)).findIndex((x) => x.id === n.id) ?? i }));
+                }}
+              >
+                <span className="sb-thumb">{(n.type === "image" || n.type === "video") && n.src && !/\.(pdf|svg)$/i.test(n.src) ? <img src={small(n.src, 160, n.type === "video" ? 0.5 : undefined)} alt="" loading="lazy" /> : n.type === "link" ? Icon.link : n.type === "text" ? Icon.text : Icon.note}</span>
+                <span className="sb-hit-text">
+                  <span>{foundText(n)}</span>
+                </span>
+              </button>
+            ))}
+        {(search.all ? wide.length : foundOnPage.length) ? null : search.q.trim() ? <div className="sb-empty">Nothing found</div> : null}
+      </div>
+    </>
+  );
+  openChat.current = () => {
+    setRightTab("claude");
+    setChatOpen(true);
+    setReceipt("");
+    setTimeout(() => setComposerFocus((f) => f + 1), 30);
+  };
+  // Every dock tool works the same way (like Figma's): it becomes the tool, and the next click or drag places it.
+  const dockAction = (a: DockAction) => {
+    if (a === "file") fileInput.current?.click();
+    else setTool((t) => (t === a ? "move" : a));
+  };
   /** Drag a panel's inner edge to resize it; double-click puts it back. */
   const resize = (side: "nav" | "panel") => (e: RPointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
     const start = e.clientX;
-    const from = side === "nav" ? navW : panelW;
+    const from = side === "nav" ? navW : panelPx;
+    // Claude and Details share one width and one minimum
+    const min = 260;
     document.body.style.cursor = "ew-resize";
+    // the panels follow the pointer at once (no easing), one update a frame
+    document.body.classList.add("resizing");
+    let raf = 0;
+    let x = start;
     const move = (ev: PointerEvent) => {
-      const d = ev.clientX - start;
-      if (side === "nav") setNavW(Math.round(Math.min(440, Math.max(200, from + d))));
-      else setPanelW(Math.round(Math.min(560, Math.max(260, from - d))));
+      x = ev.clientX;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const d = x - start;
+        if (side === "nav") setNavW(Math.round(Math.min(440, Math.max(200, from + d))));
+        else setPanelW(Math.round(Math.min(560, Math.max(min, from - d))));
+      });
     };
     const up = () => {
       document.body.style.cursor = "";
+      document.body.classList.remove("resizing");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
     };
@@ -3653,16 +4358,98 @@ function Canvas({
   };
   const selBox = nodeSel.length ? bounds(nodeSel) : null;
 
+  /** A picture or link dragged in from a browser: downloaded into the project when it is a picture, else a link card. */
+  const dropWeb = async (src: string, page: string, at: { x: number; y: number }) => {
+    setReceipt("Bringing it onto the board…");
+    const r = await fetch(`/api/bring-media?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ items: [{ link: src, url: page || undefined }] }) }).catch(() => null);
+    const [got] = ((await r?.json().catch(() => [])) ?? []) as { src?: string; kind?: "image" | "video"; w?: number; h?: number; url?: string | null }[];
+    setReceipt("");
+    if (!got?.src) return page ? addLink(page, at) : setReceipt("That could not be brought in.");
+    const h = Math.round(Math.min(640, Math.max(160, 200 / live.current.view.k)));
+    const w = Math.round((h * (got.w || 4)) / (got.h || 3));
+    add([{ type: got.kind === "video" ? "video" : "image", x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), w, h, src: got.src, ...(got.url || page ? { url: got.url ?? page } : {}) }]);
+  };
+
+  // The box you ask Claude in: at the bottom of the Claude panel (what is selected is attached).
+  const composerEl = (
+      <Composer
+        askOnly={locked}
+        strip={strip}
+        onAdd={(what) => {
+          if (what === "note" || what === "text" || what === "section") setTool(what);
+          else if (what === "file") fileInput.current?.click();
+          else if (what === "shot") newBlock();
+          else if (what === "strip") setStrip((v) => !v);
+        }}
+        attached={nodeSel}
+        made={madeTarget}
+        draft={nextCard}
+        setup={setup}
+        writing={writing}
+        receipt={receipt}
+        focus={composerFocus}
+        onAsk={(text, files) => void ask(text, undefined, false, files)}
+        board={board}
+        onRun={(words) => {
+          // Your own words, run as written (no Claude): a new picture from what is selected.
+          if (words) return void make([{ prompt: words, refs: nodeSel.filter((n) => n.type === "image" || n.type === "video").map((n) => n.id) }], target);
+          if (madeTarget) void again(madeTarget);
+        }}
+        onDraft={setNextCard}
+        onDetach={(id) => setSelected((sel) => new Set([...sel].filter((x) => x !== id)))}
+        onStop={() => asking.current?.abort()}
+        onChat={() => {
+          setRightTab("claude");
+          setChatOpen(true);
+          if (setup && !setup.agent.ready) {
+            // the chip says "Sign Claude in": it does, in the browser
+            setReceipt("The Claude sign-in page is open in your browser. Approve it there; if it shows a code, paste it in the Claude panel.");
+            void signInClaude()
+              .then((ok) => {
+                setReceipt(ok ? "Claude is connected" : "Claude is not signed in yet");
+                void fetch("/api/setup").then((r) => r.json()).then(setSetup);
+              })
+              .catch((e) => setReceipt(String(e.message ?? e)));
+          } else setReceipt("");
+        }}
+        chatShown={showClaude && rightOpen}
+        onDismiss={() => setReceipt("")}
+        onSetup={() => setKeyOpen(true)}
+      />
+  );
+  // Claude's placeholder is wired to the shot it is made from from the start, as the picture will be
+  const thinkingWire = thinking?.from && thinking.page === pageId && byId.has(thinking.from) ? thinking : null;
+  const wiresEl = (
+    <Wires
+      key="wires"
+      zoom={k}
+      chains={chains}
+      wires={thinkingWire ? [...wires, { id: "claude-thinking", from: thinkingWire.from!, to: "claude-thinking" }] : wires}
+      nodes={thinkingWire ? new Map([...byId, ["claude-thinking", { id: "claude-thinking", type: "image", page: pageId, x: thinkingWire.x, y: thinkingWire.y, w: thinkingWire.w, h: thinkingWire.h } as Node]]) : byId}
+      selected={selected}
+      draft={draft}
+      onSelect={(id, addTo) => setSelected((s) => (addTo ? new Set([...s, id]) : new Set([id])))}
+      onDelete={
+        locked
+          ? undefined
+          : (id) => {
+              setSelected((s) => new Set([...s].filter((x) => x !== `wire:${id}`)));
+              void commit((s) => ({ ...s, wires: s.wires.filter((w) => w.id !== id) }));
+            }
+      }
+    />
+  );
   return (
     <AssetsContext.Provider value={assets}>
     <div
       ref={area}
-      className={`canvas tool-${tool}${locked ? " locked" : ""}${covered ? " covered" : ""}`}
+      className={`canvas tool-${tool}${locked ? " locked" : ""}${covered ? " covered" : ""}${floats ? " panel-floats" : ""}`}
       style={
         {
           ...dotGrid(view),
+          ...inset,
           "--nav-w": `${navW}px`,
-          "--panel-w": `${panelW}px`,
+          "--panel-w": `${panelPx}px`,
         } as React.CSSProperties
       }
       onPointerDown={onBackgroundDown}
@@ -3674,7 +4461,7 @@ function Canvas({
       onPointerLeave={() => sendPresence(me, { board, page: pageId, cursor: false })}
       onMouseDown={(e) => {
         // Clicking a button never takes the keyboard focus, so Enter and Space keep working on the canvas.
-        if ((e.target as Element).closest(".bar button, .zoom-chip button, .sidebar button, .inspector button, .strip button")) e.preventDefault();
+        if ((e.target as Element).closest(".bar button, .zoom-chip button, .sidebar button, .inspector button, .strip button, .top-where button, .top-tools button")) e.preventDefault();
       }}
       onDoubleClick={(e) => {
         let hitId = (e.target as Element).closest("[data-id]")?.getAttribute("data-id");
@@ -3682,11 +4469,14 @@ function Canvas({
           // a section's empty inside lets clicks through: the smallest film section under the pointer
           const p = toWorld(e.clientX, e.clientY);
           hitId = shown
-            .filter((n) => n.type === "section" && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && filmOfSection(n, nodes))
+            .filter((n) => n.type === "section" && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && (filmOfSection(n, nodes) || oneFilmIn(n)))
             .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id;
+          // a section that holds one film (a vlog and its note): its empty inside opens that film too
+          const only = hitId ? oneFilmIn(nodes.find((n) => n.id === hitId)!) : undefined;
+          if (only && !filmOfSection(nodes.find((n) => n.id === hitId)!, nodes)) hitId = only.id;
         }
         const sv = hitId ? studioVideoOf(nodes.find((n) => n.id === hitId)) : null;
-        if (sv && !(e.target as Element).closest("textarea, input, .player")) return void setStudio(sv);
+        if (sv && !(e.target as Element).closest("textarea, input, .player")) return void openFilm(sv);
         if (locked) return;
         if (e.target !== e.currentTarget && !(e.target as Element).classList.contains("world")) return;
         const at = toWorld(e.clientX, e.clientY);
@@ -3698,9 +4488,17 @@ function Canvas({
         if (id && !selected.has(id)) setSelected(new Set([id]));
         setMenu({ x: e.clientX, y: e.clientY });
       }}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        e.preventDefault();
+        // a file from Finder, a Studio piece, a picture from a browser: the section it would land in lights up
+        if (!locked) markDropTargetAt(e.clientX, e.clientY);
+      }}
+      onDragLeave={(e) => {
+        if (!e.relatedTarget || !(e.currentTarget as Element).contains(e.relatedTarget as globalThis.Node)) clearDropTarget();
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        clearDropTarget();
         if (locked) return;
         if (e.dataTransfer.types.includes(PIECE_MIME)) {
           try {
@@ -3708,7 +4506,15 @@ function Canvas({
           } catch {}
           return;
         }
-        void addFiles([...e.dataTransfer.files], toWorld(e.clientX, e.clientY));
+        const at = toWorld(e.clientX, e.clientY);
+        if (e.dataTransfer.files.length) return void addFiles([...e.dataTransfer.files], at);
+        // from a browser: a picture (or a Cosmos shot) comes in as a picture, any other link as a link card, text as a note
+        const html = e.dataTransfer.getData("text/html");
+        const plain = e.dataTransfer.getData("text/plain").trim();
+        const img = html.match(/<img[^>]+src=["'](https?:[^"']+)/i)?.[1]?.replace(/&amp;/g, "&");
+        const link = e.dataTransfer.getData("text/uri-list").split(/\r?\n/).map((l) => l.trim()).find((l) => /^https?:\/\//.test(l)) ?? (/^https?:\/\/\S+$/.test(plain) ? plain : "");
+        if (img || link) return void dropWeb(img ?? link, link, at);
+        if (plain) add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text: plain }]);
       }}
     >
       <div
@@ -3720,36 +4526,44 @@ function Canvas({
             "--body": smooth(k, 0.12, 0.22),
             "--label": `${sectionPx / k}px`,
             "--inv": 1 / k,
+            "--ww": wireWeight(k),
           } as React.CSSProperties
         }
       >
-        {[...sections, ...items].map((n) => (
+        {/* wires run above the sections and under the cards */}
+        {[...sections, ...items].flatMap((n, i) => {
+          const el = (
           <Item
             key={n.id}
             node={n}
             near={k > 0.3}
             tiny={n.type === "section" && (n.w * k < 48 || (!!n.in && k < 0.15))}
+            count={n.type === "section" ? (held.get(n.id) ?? 0) : undefined}
             selected={selected.has(n.id)}
             handle={one === n.id && editing !== n.id && !locked}
             editing={editing === n.id}
             dim={(!!matches && !matches.has(n.id) && n.type !== "section") || outOfCut.has(n.id)}
             flash={flash.has(n.id)}
             picked={picks.has(n.id)}
+            walled={!!n.in && !!byId.get(n.in)?.wall}
+            zones={Math.min(n.w, n.h) * k < 40 || k < 0.12 ? "" : "trbl".replace(new RegExp(`[${wiredSides.get(n.id) ?? "_"}]`, "g"), "")}
             inputs={n.type === "generate" ? (cardInfo.get(n.id)?.inputs ?? 0) : 0}
             takes={n.type === "generate" ? (cardInfo.get(n.id)?.takes ?? 0) : 0}
             unknown={n.type === "generate" ? (cardInfo.get(n.id)?.unknown ?? "") : ""}
             on={handlers}
           />
-        ))}
-        <Wires
-          zoom={k}
-          wires={wires}
-          nodes={byId}
-          selected={selected}
-          draft={draft}
-          onSelect={(id, addTo) => setSelected((s) => (addTo ? new Set([...s, id]) : new Set([id])))}
-        />
+          );
+          return i === sections.length ? [wiresEl, el] : [el];
+        })}
+        {items.length ? null : wiresEl}
         <Cursors people={people} page={pageId} byId={byId} />
+        {ghosts
+          .filter((g) => g.page === pageId)
+          .map((g) => (
+            <div key={g.id} className="node drop-ghost" style={{ left: g.x, top: g.y, width: g.w, height: g.h }}>
+              {g.look ? <img src={g.look} alt="" draggable={false} /> : <span className="media-wait" />}
+            </div>
+          ))}
         {incoming
           .filter((x) => x.page === pageId)
           .map((x) => (
@@ -3760,13 +4574,19 @@ function Canvas({
             <span>Claude is on it</span>
           </div>
         ) : null}
-        {guides.x !== undefined ? <div className="guide v" style={{ left: guides.x, width: 1 / k }} /> : null}
-        {guides.y !== undefined ? <div className="guide h" style={{ top: guides.y, height: 1 / k }} /> : null}
+        {cosmosGhosts
+          .filter((g) => g.page === pageId)
+          .map((g) => (
+            <img key={g.key} className={`node cz-landing${g.gone ? " gone" : ""}`} src={g.thumb} alt="" draggable={false} style={{ left: g.x, top: g.y, width: g.w, height: g.h }} />
+          ))}
+        {/* snap guides: only between the moved thing and what it lines up with, a little past both ends */}
+        {guides.x !== undefined ? <div className="guide v" style={{ left: guides.x, top: (guides.y0 ?? 0) - 12 / k, height: (guides.y1 ?? 0) - (guides.y0 ?? 0) + 24 / k }} /> : null}
+        {guides.y !== undefined ? <div className="guide h" style={{ top: guides.y, left: (guides.x0 ?? 0) - 12 / k, width: (guides.x1 ?? 0) - (guides.x0 ?? 0) + 24 / k }} /> : null}
       </div>
 
       {ui && loaded && !shown.length ? (
         <div className="empty-page">
-          {locked ? "This page is empty." : "Drop or paste anything · N note · F section"}
+          {locked ? "This page is empty." : "Drop or paste anything here"}
         </div>
       ) : null}
 
@@ -3791,14 +4611,27 @@ function Canvas({
           made={nodeSel.length === 1 && !!nodeSel[0].made}
           media={nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video")}
           picked={nodeSel.length === 1 && picks.has(nodeSel[0].id)}
-          canPick={nodeSel.length === 1 && !!(blockOf(nodeSel[0].id) ?? sectionOfNode(nodeSel[0]))}
+          canPick={nodeSel.length === 1 && !!blockOf(nodeSel[0].id)}
           onPick={() => nodeSel[0] && pickTake.current(nodeSel[0].id)}
           section={nodeSel.length === 1 && nodeSel[0].type === "section" ? nodeSel[0].id : undefined}
           onArrangeSection={(id) => arrangeOne(id)}
-          flow={nodeSel.length === 1 && nodeSel[0].type === "section" && filmOfSection(nodeSel[0], nodes) ? nodeSel[0].flow !== false : undefined}
+          flow={nodeSel.length === 1 && nodeSel[0].type === "section" ? (filmOfSection(nodeSel[0], nodes) ? nodeSel[0].flow !== false : !!nodeSel[0].wall) : undefined}
           onFlow={() => {
             const sec = nodeSel[0];
             if (!sec) return;
+            if (!filmOfSection(sec, nodes)) {
+              // any other section: a wall stacks its cards in one column (or stops doing so)
+              const on = !sec.wall;
+              // a new wall is as wide as its widest card plus the padding: the cards keep their own size
+              // (stacked here, from what it held before it narrowed, so no card falls out of it)
+              void commit((st) => {
+                const held = withSections(st.nodes);
+                const next = held.map((n) => (n.id === sec.id ? { ...n, wall: on || undefined, ...(on ? { w: wallWidth(n, held) } : {}) } : n));
+                return { ...st, nodes: on ? flowFilms(next, new Set([sec.id])) : next };
+              });
+              setReceipt(on ? "A wall now: its cards stack in one column" : "Not a wall: place the cards where you like");
+              return;
+            }
             const on = sec.flow === false;
             void commit((st) => {
               const list = st.nodes.map((n) => (n.id === sec.id ? { ...n, flow: on ? undefined : false } : n));
@@ -3831,9 +4664,10 @@ function Canvas({
               onRenameBoard={renameBoard}
               pages={pages}
               pageId={pageId}
-              pageName={current.name}
               locked={locked}
               sections={shown.filter((n) => n.type === "section")}
+              films={new Set(shown.filter((n) => n.type === "section" && filmOfSection(n, nodes)).map((n) => n.id))}
+              sectionThumbs={sectionThumbs}
               counts={counts}
               selected={selected}
               picked={new Set(blocks.filter((b) => b.pick && everyId.get(b.pick)).map((b) => b.id))}
@@ -3852,76 +4686,124 @@ function Canvas({
               onDeletePage={deletePage}
               trash={guest ? [] : trash}
               onRestorePage={restorePage}
-              onSearch={() => {
-                setSearch((s) => ({ ...s, open: true }));
-                setTimeout(() => searchInput.current?.select(), 0);
+              query={search.q}
+              onQuery={(q) => setSearch((s) => ({ ...s, q, at: -1, open: !!q.trim() }))}
+              onQueryKey={(e) => {
+                if (e.key !== "Enter" || !matches?.size) return;
+                e.preventDefault();
+                const list = shown.filter((n) => matches.has(n.id));
+                const n = list.length;
+                // Enter goes to the next match, shift-Enter to the one before.
+                const at = search.at < 0 ? (e.shiftKey ? n - 1 : 0) : (search.at + (e.shiftKey ? n - 1 : 1)) % n;
+                frame([list[at]]);
+                setSelected(new Set([list[at].id]));
+                setSearch((s) => ({ ...s, at }));
               }}
-              onClose={() => setNav(false)}
-              reviewCount={reviewClips.length}
-              onReview={() => setReview(true)}
+              onEndSearch={() => setSearch({ open: false, q: "", at: -1 })}
+              searchRef={searchInput}
+              found={found}
+              onHide={() => setNav(false)}
+              cards={shown.filter((n) => n.type !== "section" && n.in)}
+              cardThumb={(n) =>
+                n.src && (n.type === "image" || n.type === "video") && !/\.(pdf|svg)$/i.test(n.src) ? small(n.src, 64, n.type === "video" ? 0.5 : undefined) : n.type === "doc" && n.src && /\.pdf$/i.test(n.src) ? small(n.src, 64) : undefined
+              }
+              onCard={goNode}
+              onCardOrder={orderCards}
+              onCardOut={cardOut}
             />
-          ) : (
-            <div className="bar top-left" onPointerDown={(e) => e.stopPropagation()}>
-              <button className="icon" title="Show panel  ⌘." onClick={() => setNav(true)}>
-                {Icon.sidebar}
-              </button>
-              <span className="where">
-                {boardName} / {current.name}
+          ) : null}
+          {/* No bar across the top: the board runs to the window's top edge. Where you are floats top left of the
+              board, the tools top right as small pills; a thin strip where the bar was keeps the window draggable. */}
+          <div className="drag-strip" style={{ left: nav ? navW : 0, right: rightOpen ? panelPx : 0 }} />
+          <div
+            className="topbar top-where"
+            // never under the pills on the right (about 200 px with their gaps)
+            style={{ left: (nav ? navW : 0) + 10, maxWidth: Math.max(120, window.innerWidth - (nav ? navW : 0) - (rightOpen ? panelPx : 0) - 230) }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {nav ? null : (
+              <span className="top-pill">
+                <button className="icon nav-toggle" title="Show panel  ⌘." aria-label="Show the left panel" onClick={() => setNav(true)}>
+                  {Icon.sidebar}
+                </button>
+                <button className="icon" title="Find  ⌘F" aria-label="Find" onClick={() => startFind.current()}>
+                  {Icon.search}
+                </button>
               </span>
-            </div>
-          )}
-
-          {search.open ? (
-            <div className="bar search" onPointerDown={(e) => e.stopPropagation()}>
-              <input
-                ref={searchInput}
-                autoFocus
-                placeholder="Find text, prompts, annotations · is:starred is:annotated is:skipped"
-                value={search.q}
-                onChange={(e) => setSearch((s) => ({ ...s, q: e.target.value, at: -1 }))}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Escape") setSearch((s) => ({ ...s, open: false }));
-                  if (e.key === "Enter" && matches?.size) {
-                    const list = shown.filter((n) => matches.has(n.id));
-                    const n = list.length;
-                    // Enter goes to the next match, shift-Enter to the one before.
-                    const at = search.at < 0 ? (e.shiftKey ? n - 1 : 0) : (search.at + (e.shiftKey ? n - 1 : 1)) % n;
-                    frame([list[at]]);
-                    setSelected(new Set([list[at].id]));
-                    setSearch((s) => ({ ...s, at }));
-                  }
-                }}
-              />
-              <button
-                className={`search-all${search.all ? " on" : ""}`}
-                title="Search every project"
-                onClick={() => {
-                  openEverywhere();
-                  setSearch((s) => ({ ...s, all: !s.all }));
-                  searchInput.current?.focus();
+            )}
+            <span className="crumbs top-pill">
+              {/* the project's name is in the left panel; only with the panel hidden does it show here (once) */}
+              {nav ? null : (
+                <>
+                  <button
+                    className="crumb"
+                    title="Projects"
+                    onClick={() => {
+                      // the project switcher lives in the left panel: open it there
+                      setNav(true);
+                      setTimeout(() => window.dispatchEvent(new Event("shutta:projects")), 60);
+                    }}
+                  >
+                    {boardName}
+                  </button>
+                  <span className="crumb-sep">/</span>
+                </>
+              )}
+              <span
+                className="crumb on"
+                title="Double-click to rename"
+                onDoubleClick={() => {
+                  const go = () => window.dispatchEvent(new Event("shutta:rename-page"));
+                  if (nav) go();
+                  else (setNav(true), setTimeout(go, 60));
                 }}
               >
-                All projects
+                {current.name}
+              </span>
+              {locked ? <span className="crumb-lock" title="This page is locked">{Icon.lock}</span> : null}
+            </span>
+            {/* the Studio, stepped aside for the board, shows its open films here (src/studio/Studio.tsx portals into it) */}
+            <span className="topbar-films" />
+          </div>
+          <div className="top-tools" style={{ right: (rightOpen ? panelPx : 0) + 10 }} onPointerDown={(e) => e.stopPropagation()}>
+            <span className="tool-pair top-pill">
+              <button className={`icon${tool !== "hand" ? " on" : ""}`} title="Select  V" aria-label="Select" onClick={() => setTool("move")}>
+                {Icon.move}
               </button>
-              <span className="count">{search.all ? (search.q.trim().length > 1 ? `${wide.length}${wide.length >= 40 ? "+" : ""} found` : "") : matches ? (search.at >= 0 && matches.size ? `${Math.min(search.at, matches.size - 1) + 1} of ${matches.size}` : `${matches.size} found`) : ""}</span>
-              {search.all && wide.length ? (
-                <div className="search-results">
-                  {wide.map(({ board: b, page: pg, node: n, text }) => (
-                    <button key={`${b.id}:${n.id}`} onClick={() => goElsewhere(b, n)}>
-                      {n.type === "image" && n.src ? <img src={fileSrc(n.src)} alt="" loading="lazy" /> : <span className="sr-type">{n.type}</span>}
-                      <span className="sr-text">{text.slice(0, 120)}</span>
-                      <span className="sr-where">
-                        {b.name} · {pg}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+              <button className={`icon${tool === "hand" ? " on" : ""}`} title="Hand  H" aria-label="Hand" onClick={() => setTool("hand")}>
+                {Icon.hand}
+              </button>
+            </span>
+            <div className="together top-pill" onPointerDown={(e) => e.stopPropagation()}>
+              <People people={people} me={me} onGo={goToPerson} />
+              {!guest && writing ? (
+                <button
+                  className={`follow-btn${follow ? " on" : ""}`}
+                  title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
+                  onClick={() => {
+                    localStorage.setItem("follow-claude", follow ? "off" : "on");
+                    setFollow(!follow);
+                  }}
+                >
+                  {follow ? "Following Claude" : "Follow Claude"}
+                </button>
               ) : null}
+              {!guest ? (
+                <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project" aria-label="Share">
+                  {Icon.share}
+                </button>
+              ) : null}
+              {shareOpen && !guest ? <SharePop board={board} boardName={boardName} people={people} onClose={closeShare} /> : null}
             </div>
-          ) : null}
+            <span className="top-pill">
+              <ThemeButton />
+              <button className={`icon panel-toggle${rightOpen ? " on" : ""}`} title="Right panel  ⌘J" aria-label="Right panel" onPointerDown={(e) => e.stopPropagation()} onClick={togglePanel}>
+                {Icon.sidebarRight}
+              </button>
+            </span>
+          </div>
 
-          {strip ? (
+          {strip && blocks.length ? (
             <Strip
               issues={issues}
               blocks={blocks}
@@ -3933,7 +4815,7 @@ function Canvas({
               selected={selected}
               locked={locked}
               left={leftEdge}
-              right={rightEdge}
+              right={floats ? panelPx + 28 : rightEdge}
               bottom={16 + (dockH ? dockH + 10 : 0)}
               beats={beats}
               onGo={goNode}
@@ -3954,11 +4836,16 @@ function Canvas({
             />
           ) : null}
 
-          <div className="zoom-chip" style={{ right: rightEdge }} onPointerDown={(e) => e.stopPropagation()}>
-            <button className={zoomMenu ? "on" : ""} title="Zoom and view" onClick={() => setZoomMenu((z) => !z)}>
-              {Math.round(k * 100)}%
-            </button>
-            {zoomMenu ? (
+          <MapAndZoom
+            view={view}
+            left={leftEdge}
+            menuOpen={zoomMenu}
+            onMenu={() => setZoomMenu((z) => !z)}
+            onZoom={zoomTo}
+            onFit={() => frame(shown)}
+            onUndo={() => stepBack(false)}
+            onRedo={() => stepBack(true)}
+            menu={
               <div className="menu up" onClick={() => setZoomMenu(false)}>
                 <button onClick={() => zoomTo(k * 1.5)}>
                   Zoom in<kbd>⌘+</kbd>
@@ -3976,51 +4863,10 @@ function Canvas({
                 <button onClick={() => setHelp((h) => !h)}>
                   Shortcuts<kbd>?</kbd>
                 </button>
-                <span className="menu-sep" />
-                {(
-                  [
-                    ["system", "Theme: follow the Mac"],
-                    ["light", "Theme: light"],
-                    ["dark", "Theme: dark"],
-                  ] as const
-                ).map(([pref, name]) => (
-                  <button key={pref} className={getThemePref() === pref ? "check" : undefined} onClick={() => setThemePref(pref)}>
-                    <span className="ck">{getThemePref() === pref ? "\u2713" : ""}</span>
-                    {name}
-                  </button>
-                ))}
               </div>
-            ) : null}
-          </div>
+            }
+          />
 
-          {ui ? (
-            <div className="together" style={{ right: rightEdge + (!rightOpen ? 46 : 0) }} onPointerDown={(e) => e.stopPropagation()}>
-              <People people={people} me={me} onGo={goToPerson} />
-              {!guest && writing ? (
-                <button
-                  className={`follow-btn${follow ? " on" : ""}`}
-                  title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
-                  onClick={() => {
-                    localStorage.setItem("follow-claude", follow ? "off" : "on");
-                    setFollow(!follow);
-                  }}
-                >
-                  {follow ? "Following Claude" : "Follow Claude"}
-                </button>
-              ) : null}
-              {!guest ? (
-                <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project">
-                  {Icon.share}
-                </button>
-              ) : null}
-              {shareOpen && !guest ? <SharePop board={board} boardName={boardName} people={people} onClose={() => setShareOpen(false)} /> : null}
-            </div>
-          ) : null}
-          {!rightOpen && ui ? (
-            <button className="bar icon panel-toggle" title="Details" aria-label="Details" onPointerDown={(e) => e.stopPropagation()} onClick={togglePanel}>
-              {Icon.sidebarRight}
-            </button>
-          ) : null}
           {rightOpen && showClaude ? (
             <Chat
               extra={
@@ -4061,11 +4907,15 @@ function Canvas({
                 </>
               }
               tabs={panelTabs}
+              composer={composerEl}
               messages={chat}
               live={liveReply}
               writing={writing}
               ready={setup?.agent ?? null}
               onGo={(id) => goNode(id)}
+              onAnswer={(text) => void ask(text)}
+              onFocusBox={() => setComposerFocus((f) => f + 1)}
+              selection={nodeSel}
               past={pastChats}
               onClear={() => {
                 setChat([]);
@@ -4120,7 +4970,18 @@ function Canvas({
               })()}
               onFinder={() => one && everyId.get(one)?.src && void fetch(`/api/reveal?path=${encodeURIComponent(everyId.get(one)!.src!)}`, { method: "POST" })}
               focusComment={focusComment}
-              onPatch={(id, patch) => void patchNodes(new Set([id]), () => patch)}
+              onPatch={(id, patch) => {
+                // Stack in Details makes a wall the same way the selection bar does: as wide as its widest card
+                if (patch.wall) {
+                  void commit((st) => {
+                    const held = withSections(st.nodes);
+                    const next = held.map((n) => (n.id === id ? { ...n, ...patch, w: wallWidth(n, held) } : n));
+                    return { ...st, nodes: flowFilms(next, new Set([id])) };
+                  });
+                  return;
+                }
+                void patchNodes(new Set([id]), () => patch);
+              }}
               onComment={(id, change) => void patchNodes(new Set([id]), (n) => ({ comments: change(n.comments ?? []) }))}
               onPatchAll={(patch) => void patchNodes(new Set(nodeSel.map((n) => n.id)), patch)}
               onGenerate={(id) => void runCard(id)}
@@ -4148,73 +5009,34 @@ function Canvas({
 
           <div
             className="dock"
-            style={{ left: `calc(50% + ${(leftEdge - rightEdge) / 2}px)`, width: `min(920px, calc(100vw - ${leftEdge + rightEdge + 24 + 150}px))` }}
+            style={{ left: dockCentre, ...(dockRoom.stacked ? { bottom: 62 } : {}) }}
             ref={(el) => {
               if (!el || (el as HTMLDivElement & { watched?: boolean }).watched) return;
               (el as HTMLDivElement & { watched?: boolean }).watched = true;
-              new ResizeObserver(() => setDockH(el.offsetHeight)).observe(el);
+              new ResizeObserver(() => (setDockH(el.offsetHeight), setDockW(el.offsetWidth))).observe(el);
             }}
           >
+            <ToolDock tool={tool} locked={locked} room={dockRoom.room} onAction={dockAction} />
             <input
               ref={fileInput}
               type="file"
               multiple
-              accept="image/*,video/*"
+              accept="image/*,video/*,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
               style={{ display: "none" }}
               onChange={(e) => {
                 void addFiles([...(e.target.files ?? [])], centre());
                 e.target.value = "";
               }}
             />
-            {true ? (
-              <Composer
-                askOnly={locked}
-                strip={strip}
-                onAdd={(what) => {
-                  if (what === "note" || what === "text" || what === "section") setTool(what);
-                  else if (what === "file") fileInput.current?.click();
-                  else if (what === "shot") newBlock();
-                  else if (what === "strip") setStrip((v) => !v);
-                }}
-                attached={nodeSel}
-                made={madeTarget}
-                draft={nextCard}
-                setup={setup}
-                writing={writing}
-                receipt={receipt}
-                focus={composerFocus}
-                onAsk={(text) => void ask(text)}
-                onRun={(words) => {
-                  // Your own words, run as written (no Claude): a new picture from what is selected.
-                  if (words) return void make([{ prompt: words, refs: nodeSel.filter((n) => n.type === "image" || n.type === "video").map((n) => n.id) }], target);
-                  if (madeTarget) void again(madeTarget);
-                }}
-                onDraft={setNextCard}
-                onDetach={(id) => setSelected((sel) => new Set([...sel].filter((x) => x !== id)))}
-                onStop={() => asking.current?.abort()}
-                onChat={() => {
-                  setRightTab("claude");
-                  setChatOpen(true);
-                  if (setup && !setup.agent.ready) {
-                    // the chip says "Sign Claude in": it does, in the browser
-                    setReceipt("The Claude sign-in page is open in your browser. Approve it there; if it shows a code, paste it in the Claude panel.");
-                    void signInClaude()
-                      .then((ok) => {
-                        setReceipt(ok ? "Claude is connected" : "Claude is not signed in yet");
-                        void fetch("/api/setup").then((r) => r.json()).then(setSetup);
-                      })
-                      .catch((e) => setReceipt(String(e.message ?? e)));
-                  } else setReceipt("");
-                }}
-                chatShown={showClaude && rightOpen}
-                onDismiss={() => setReceipt("")}
-                onSetup={() => setKeyOpen(true)}
-              />
-            ) : null}
           </div>
+          {!rightOpen ? (
+            <button className="ai-btn" style={{ right: rightEdge }} title="Ask Claude  /" aria-label="Ask Claude" onPointerDown={(e) => e.stopPropagation()} onClick={() => openChat.current()}>
+              {writing ? <span className="cp-dot" /> : Icon.sparkle}
+            </button>
+          ) : null}
 
-          {nav ? <div className="resizer" style={{ left: navW - 4 }} onPointerDown={resize("nav")} onDoubleClick={() => setNavW(240)} title="Drag to resize" /> : null}
-          {rightOpen ? <div className="resizer" style={{ right: panelW - 4 }} onPointerDown={resize("panel")} onDoubleClick={() => setPanelW(300)} title="Drag to resize" /> : null}
+          {nav ? <div className="resizer nav" style={{ left: navW - 4 }} onPointerDown={resize("nav")} onDoubleClick={() => setNavW(240)} title="Drag to resize" /> : null}
+          {rightOpen ? <div className="resizer panel" style={{ right: panelPx - 4 }} onPointerDown={resize("panel")} onDoubleClick={() => setPanelW(300)} title="Drag to resize" /> : null}
           {help ? <Help /> : null}
           {joinOpen ? <JoinDialog onJoin={onJoin} onClose={() => setJoinOpen(false)} /> : null}
         </>
@@ -4248,15 +5070,27 @@ function Canvas({
           }}
         />
       ) : null}
-      {review ? (
+      {review && studio && reviewMedia ? (
         <Review
           board={board}
-          page={pageId}
-          title={current.name}
-          clips={reviewClips}
+          page={reviewMedia.page ?? pageId}
+          title={review.name}
+          clips={reviewMedia.clips}
+          groups={reviewMedia.groups}
+          wide={!!review.wide}
+          onWide={() => setReview((r) => r && { ...r, wide: !r.wide })}
+          onOpenStudio={(n) => {
+            const v = studioVideoOf(n);
+            if (!v) return false;
+            setReview(null);
+            setStudio(v);
+            return true;
+          }}
           onPatch={(id, patch) => void patchNodes(new Set([id]), patch)}
+          onDelete={(id) => void commit((s) => ({ ...s, nodes: s.nodes.filter((n) => n.id !== id), wires: s.wires.filter((w) => w.from !== id && w.to !== id) }))}
+          onRestore={(n) => void commit((s) => (s.nodes.some((x) => x.id === n.id) ? s : { ...s, nodes: [...s.nodes, n] }))}
           onStartFilm={startFilmFrom}
-          onClose={() => setReview(false)}
+          onClose={() => setReview(null)}
         />
       ) : null}
       {studio ? (
@@ -4269,7 +5103,9 @@ function Canvas({
             setStudioMode(m);
             localStorage.setItem("studio-mode", m);
           }}
-          onClose={() => (setStudio(null), setStudioAway(false))}
+          onClose={() => (setStudio(null), setStudioAway(false), setReview(null))}
+          onReview={setReview}
+          reviewing={!!review}
           onAway={setStudioAway}
           onMoreLike={(film, at) => {
             // the board's card for that shot of that film, else the film itself
@@ -4346,7 +5182,7 @@ function Canvas({
                     ...(nodeSel.length >= 2 && nodeSel.every((n) => n.type === "section" && nodes.some((k) => k.in === n.id && k.shot && /-shot-\d+$/.test(k.id)))
                       ? ([["Compare these films", "", writing ? null : () => compareFilms(nodeSel.map((n) => n.id))]] as MenuRow[])
                       : []),
-                    ...(one?.type === "link" && one.url ? ([["Break this film down into shots", "", () => void breakDown(one.url!)]] as MenuRow[]) : []),
+                    ...(one?.type === "link" && one.url ? ([["Break this film down into shots", "", () => void breakDown(one.url!, undefined, undefined, true)]] as MenuRow[]) : []),
                   ];
                   const look: MenuRow[] = [
                     ...(nodeSel.some((n) => n.type === "image" && n.src) && !nodeSel.every((n) => n.in && n.in === lookOf(nodes)?.section.id)
@@ -4374,7 +5210,7 @@ function Canvas({
                         ]
                       : [];
                   const film: MenuRow[] = [
-                    ...(one && studioVideoOf(one) ? ([["Open in the Studio", "", () => setStudio(studioVideoOf(one)), { icon: Icon.film }]] as MenuRow[]) : []),
+                    ...(one && studioVideoOf(one) ? ([["Open in the Studio", "", () => openFilm(studioVideoOf(one)!), { icon: Icon.film }]] as MenuRow[]) : []),
                     ...(filmShots(nodeSel).length >= 2 ? ([["Start a film from these", `${filmShots(nodeSel).length} shots`, () => startFilm(nodeSel), { icon: Icon.film }]] as MenuRow[]) : []),
                   ];
                   const domain = [
@@ -4389,8 +5225,8 @@ function Canvas({
                     ["Duplicate", "⌘D", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", metaKey: true })), { icon: Icon.duplicate }],
                     ["Wrap in section", "⌘G", locked ? false : wrapInSection, { icon: Icon.wrap }],
                     "-",
-                    ["Bring to front", "⌥⌘]", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketRight", key: "]", metaKey: true, altKey: true }))],
-                    ["Send to back", "⌥⌘[", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketLeft", key: "[", metaKey: true, altKey: true }))],
+                    ["Bring to front", "⌥⌘]", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketRight", key: "]", metaKey: true, altKey: true })), { icon: Icon.front }],
+                    ["Send to back", "⌥⌘[", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketLeft", key: "[", metaKey: true, altKey: true })), { icon: Icon.back }],
                     "-",
                     [nodeSel.every((n) => n.liked) ? "Unstar" : "Star", "L", () => void patchNodes(new Set(nodeSel.map((n) => n.id)), () => ({ liked: !nodeSel.every((n) => n.liked) })), { icon: Icon.star(false) }],
                     [
@@ -4404,7 +5240,7 @@ function Canvas({
                     ],
                     ["Show in Finder", "", one?.src ? () => void fetch(`/api/reveal?path=${encodeURIComponent(one.src!)}`, { method: "POST" }) : null, { icon: Icon.folder }],
                     ["Copy prompt", "", nodeSel.some((n) => n.prompt || n.made) ? () => void copyText(nodeSel.map((n) => n.made?.prompt ?? n.prompt).filter(Boolean).join("\n\n")) : null],
-                    ["Zoom to selection", "⇧2", () => frame(nodeSel)],
+                    ["Zoom to selection", "⇧2", () => frame(nodeSel), { icon: Icon.zoomTo }],
                     ...(domain.length ? (["-", ...domain] as MenuRow[]) : []),
                     "-",
                     ["Delete", "⌫", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" })), { icon: Icon.trash }],
@@ -4412,7 +5248,6 @@ function Canvas({
                 })()
               : (() => {
                   const miss = missingFacts(live.current.every);
-                  const clips = live.current.nodes.filter((n) => n.type === "video" && n.src && !n.whole).length;
                   return [
                     [
                       "Paste here",
@@ -4453,10 +5288,9 @@ function Canvas({
                       { icon: Icon.section },
                     ],
                     ["Add image or video", "⇧⌘K", locked ? false : () => fileInput.current?.click(), { icon: Icon.image }],
-                    ...(clips ? (["-", [`Review the clips (${clips})`, "", () => setReview(true), { icon: Icon.film }]] as MenuRow[]) : []),
                     "-",
-                    ["Fit all", "⇧1", () => frame(shown)],
-                    [nav ? "Hide pages panel" : "Show pages panel", "⌘.", () => setNav((v) => !v)],
+                    ["Fit all", "⇧1", () => frame(shown), { icon: Icon.fit }],
+                    [nav ? "Hide pages panel" : "Show pages panel", "⌘.", () => setNav((v) => !v), { icon: Icon.sidebar }],
                     ...(miss.length
                       ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))]] as MenuRow[])
                       : []),
@@ -4497,6 +5331,17 @@ function dotGrid(v: View) {
 /** A film on its way onto the board: where it will land, while it downloads and its cuts are found. */
 type Incoming = { id: string; page: string; x: number; y: number; w: number; h: number; link: string; started: number; error?: string };
 const SKELETON = { w: 1640, h: 1040 };
+/**
+ * What a save does to the board after a change: sections take in what sits in them, walls and film sections stack and
+ * line up their cards, and what a wall grows over moves down. A wall only takes in what was put into it, not what it
+ * was moved or grew over. Run on screen the moment something is dropped too, so it glides into its place at once.
+ */
+function settle(before: Node[], next: Node[]): Node[] {
+  const pre = keepOutOfWalls(before, withSections(next));
+  return keepOutOfWalls(pre, roomUnderWalls(pre, withSections(flowFilms(pre))));
+}
+/** The tools that put something on the board (a click places it, a drag draws its box). */
+const PLACING = new Set<Tool>(["note", "text", "wall", "swatch", "section"]);
 
 function Skeleton({ item }: { item: Incoming }) {
   const [now, setNow] = useState(Date.now());
@@ -4580,7 +5425,10 @@ function SelectionBar({
   onDelete: () => void;
 }) {
   const left = view.x + (box.x + box.w / 2) * view.k;
-  const top = Math.max(60, view.y + box.y * view.k - (lift ? 76 : 54));
+  // above the selection; with no room above it (the canvas panel's top edge), below it, so it never covers what you picked
+  const above = view.y + box.y * view.k - (lift ? 76 : 54);
+  const below = view.y + (box.y + box.h) * view.k + 12;
+  const top = above >= 12 ? above : below < window.innerHeight - 200 ? Math.max(12, below) : 12;
   const [tidyOpen, setTidyOpen] = useState(false);
   // Only what you do most with this selection; everything else is in the right panel or the right-click menu.
   return (
@@ -4589,7 +5437,7 @@ function SelectionBar({
         !locked ? (
           <>
             {flow !== undefined ? (
-              <button className={flow ? "icon on" : "icon"} title="Auto layout" onClick={onFlow}>
+              <button className={flow ? "icon on" : "icon"} title={flow ? "Auto layout is on: click to place by hand" : "Auto layout: stack the cards"} onClick={onFlow}>
                 {Icon.flow}
               </button>
             ) : null}
@@ -4834,7 +5682,8 @@ function Help() {
     ["Pan", "Two fingers · WASD (shift to go fast) · space-drag · H"],
     ["Zoom", "Pinch or ⌘ scroll · ⌘+ ⌘− · ⇧0 100% · ⇧1 fit all · ⇧2 selection"],
     ["Select", "Drag on empty space · shift-click · ⌘A · Esc"],
-    ["Make", "T or N or double-click: text · F section · X connect · G generate · ⇧⌘K image · drop or paste anything"],
+    ["Make", "N note (type / for to-dos, lists and more) · T text · F section · ⇧F wall · I colour · X connect · ⇧⌘K files · double-click a note · drop or paste anything"],
+    ["Place", "Click places it at its own size · drag draws its box (text: click grows with the words, drag sets the width) · Esc lets go of the tool"],
     ["Move", "Drag · shift locks the axis · alt-drag duplicates · ⌘ while dragging stops snapping · arrows (shift 10)"],
     ["Edit", "Double-click or Enter · ⌘D duplicate · ⌘C ⌘X ⌘V · ⌫ delete · ⌘Z ⇧⌘Z"],
     ["Arrange", "⌥A ⌥D ⌥W ⌥S align · ⌥H ⌥V centre · ⌃⌥T tidy · ⌘G wrap in section · ⌘] ⌘[ order"],
@@ -4842,7 +5691,7 @@ function Help() {
     ["View", "⌘F find · ⌘. pages panel · ⌘\\ hide the interface · right-click for more"],
     ["Prompt", "/ the bar · Enter asks Claude · ⌘Enter runs the prompt · hold ⌥Space to talk · ⌘J the Claude chat"],
     ["Takes", "Space plays or pauses · ← → step frames · P picks for the film · L star · R skip"],
-    ["Panel", "Drag pages and sections to reorder · drop a section on another to nest it · double-click renames · right-click for more"],
+    ["Panel", "Drag pages and sections to reorder · drop a section on another to nest it · click a section to open it · drag its cards to reorder, or out onto the board (⌥ copies) · double-click renames · right-click for more"],
   ];
   return (
     <div className="help" onPointerDown={(e) => e.stopPropagation()}>

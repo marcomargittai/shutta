@@ -1,6 +1,6 @@
 # Board as film, 11 Dec 2026
 
-Marco's direction: the board feels like Figma. A film's section is the film; its frames are its shots, and they move. Board and timeline are one thing, and both feel live.
+Direction: the board feels like Figma. A film's section is the film; its frames are its shots, and they move. Board and timeline are one thing, and both feel live.
 
 ## The model
 

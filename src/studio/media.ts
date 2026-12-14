@@ -33,6 +33,7 @@ function normalize(b: any): Breakdown {
   };
   return { ...b, manifest: out };
 }
+const isFilm = (p: string) => /\.(mp4|mov|m4v|webm)$/i.test(p);
 const store = new Map<string, Breakdown>();
 const subs = new Set<() => void>();
 const polling = new Map<string, number>();
@@ -50,12 +51,14 @@ export const breakdown = (film: string): Breakdown => store.get(film) ?? { state
 
 /** Start (or reuse) a film's breakdown and follow it until it is done. Safe to call often. */
 export function ensureBreakdown(film: string) {
-  if (polling.has(film) || store.get(film)?.state === "done") return;
+  // only films have breakdowns: a caption still or a logo picture never asks (The Call asked 47 times for nothing)
+  if (!isFilm(film) || polling.has(film) || store.get(film)?.state === "done") return;
   polling.set(film, 0);
   let wait = 600;
   const tick = async (first: boolean) => {
     try {
-      const r = await fetch(`/api/breakdown?film=${encodeURIComponent(film)}`, { method: first ? "POST" : "GET" });
+      // the Studio's own media goes before anything else the page asks for
+      const r = await fetch(`/api/breakdown?film=${encodeURIComponent(film)}`, { method: first ? "POST" : "GET", priority: first ? "high" : "auto" });
       const b = normalize((await r.json()) as Breakdown & { error?: string });
       if (!r.ok && !b.state) throw new Error(b.error || `The breakdown failed (${r.status})`);
       const prev = store.get(film);
@@ -78,6 +81,16 @@ export function ensureBreakdown(film: string) {
   };
   void tick(true);
 }
+/** The words heard in a film, corrected by hand: shown at once, then written to its manifest. */
+export async function saveLines(film: string, lines: { start: number; end: number; text: string }[]) {
+  const b = store.get(film);
+  if (b?.manifest) {
+    store.set(film, { ...b, manifest: { ...b.manifest, lines } as Manifest });
+    notify();
+  }
+  const r = await fetch("/api/studio/words", { method: "POST", headers: { "content-type": "application/json", "x-film-board": "1" }, body: JSON.stringify({ film, lines }) });
+  if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || "The words were not saved");
+}
 export function retryBreakdown(film: string) {
   store.delete(film);
   window.clearTimeout(polling.get(film));
@@ -93,7 +106,7 @@ export function peaksOf(film: string): Peaks | null | undefined {
   const m = breakdown(film).manifest;
   if (!m?.peaks) return undefined;
   if (!peaksCache.has(film)) {
-    const p = fetch(fileUrl(m.peaks) + `?v=${m.stems?.length ?? 0}`)
+    const p = fetch(fileUrl(m.peaks) + `?v=${m.stems?.length ?? 0}`, { priority: "high" })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
     peaksCache.set(film, p);
@@ -158,10 +171,11 @@ export function bufferNow(file: string) {
   }
   return b;
 }
-export function loadBuffer(file: string): Promise<AudioBuffer | null> {
+/** `warm`: decoded ahead of time (the cut just opened), so it waits behind the pictures and waveforms. */
+export function loadBuffer(file: string, warm = false): Promise<AudioBuffer | null> {
   let p = bufs.get(file);
   if (!p) {
-    p = fetch(fileUrl(file))
+    p = fetch(fileUrl(file), { priority: warm ? "low" : "high" })
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((a) => audio().decodeAudioData(a))
       .catch(() => {
@@ -207,13 +221,15 @@ export function spriteCell(m: Manifest | undefined, t: number) {
 /** A sprite's address; sprites made the new way carry a mark, so a copy cached from an older sheet is never shown. */
 export const spriteUrl = (sp: NonNullable<Manifest["sprite"]>) => fastUrl(sp.src) + (sp.t0 != null ? "?v=2" : "");
 const sprites = new Map<string, HTMLImageElement>();
-export function spriteOf(m?: Manifest): HTMLImageElement | null {
+/** `prio`: the timeline's clips ask high; Media's tiles ask low, so they never hold up what the timeline shows. */
+export function spriteOf(m?: Manifest, prio: "high" | "low" = "high"): HTMLImageElement | null {
   if (!m?.sprite) return null;
   let im = sprites.get(m.sprite.src);
   if (!im) {
     im = new Image();
     im.decoding = "async";
     im.crossOrigin = "anonymous";
+    im.fetchPriority = prio;
     im.src = spriteUrl(m.sprite);
     im.onload = notify;
     // not there yet (504 while iCloud brings it back): forget it after a moment, so the next draw asks again

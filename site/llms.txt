@@ -1,0 +1,21 @@
+# Shutta
+
+> Shutta is a free, open source Mac app (Apple Silicon, AGPL-3.0) for people who make films and ads. Paste a link to any film or ad (YouTube, Vimeo, Instagram, TikTok, X) or drop a file: Shutta breaks it into its shots, each with a prompt (camera, light, cut), and splits the sound into voice, music and effects. Make new pictures, clips and sound from those shots with Higgsfield and ElevenLabs, then cut the film in the Studio. Claude edits the cut by code, on the user's Mac. Projects live in ~/Documents/Shutta.
+
+## Install (for coding agents)
+
+- [INSTALL-AGENT.md](https://github.com/marcomargittai/shutta/blob/main/INSTALL-AGENT.md): step by step install for Claude Code, Cursor, Codex and similar agents. Follow it to build and install Shutta on the user's Mac.
+- The prompt people paste into their agent: "Install Shutta on this Mac by following https://github.com/marcomargittai/shutta/blob/main/INSTALL-AGENT.md"
+
+## Code and docs
+
+- [GitHub repository](https://github.com/marcomargittai/shutta)
+- [README](https://github.com/marcomargittai/shutta/blob/main/README.md): what it is, requirements, how to run it from source
+
+## Site
+
+- [Home](https://shutta.app/index.html): what Shutta does, in four steps
+- [Install](https://shutta.app/download.html): the install prompt (there is no separate app download; Shutta is built on the Mac by an agent)
+- [Open source and support](https://shutta.app/support.html)
+- [Privacy](https://shutta.app/privacy.html)
+- [Terms](https://shutta.app/terms.html)

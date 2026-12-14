@@ -6,12 +6,13 @@
 import { execFile } from "node:child_process";
 import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { toolEnv } from "./tools.mjs";
 import { status as takeStatus } from "./generate.mjs";
 
 /** Width and height of a finished image or clip (ffprobe), or null. */
 function size(file) {
   return new Promise((resolve) => {
-    execFile("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", file], { timeout: 15000 }, (err, out) => {
+    execFile("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", file], { env: toolEnv(), timeout: 15000 }, (err, out) => {
       if (err) return resolve(null);
       try {
         const s = JSON.parse(out).streams?.[0];

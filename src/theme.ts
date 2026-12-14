@@ -46,6 +46,18 @@ if (typeof window !== "undefined")
     listeners.forEach((f) => f(getThemePref()));
   });
 
+/** The stored choice, kept up to date (another window, the menu, the toggle). */
+export function useThemePref(): ThemePref {
+  const [pref, setPref] = useState<ThemePref>(getThemePref);
+  useEffect(() => {
+    listeners.add(setPref);
+    return () => void listeners.delete(setPref);
+  }, []);
+  return pref;
+}
+
+export const THEME_NAMES: Record<ThemePref, string> = { system: "Follow the Mac", light: "Light", dark: "Dark" };
+
 const NEXT: Record<ThemePref, ThemePref> = { system: "light", light: "dark", dark: "system" };
 const LABEL: Record<ThemePref, string> = { system: "Theme: follows the Mac", light: "Theme: light", dark: "Theme: dark" };
 const svg = { width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.4 } as const;

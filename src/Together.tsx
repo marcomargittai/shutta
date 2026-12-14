@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "./copy";
 import { onPresence, type Person } from "./live";
+import { Pop } from "./Pop";
 import type { Node } from "./types";
 
 /**
@@ -130,16 +131,14 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  // opens under the share button; closes on a click outside it or Esc (Pop), the button itself toggles it
+  const [at] = useState(() => document.querySelector(".share-btn")?.getBoundingClientRect() ?? new DOMRect(window.innerWidth - 360, 8, 0, 32));
   useEffect(() => {
     void fetch(`/api/share?board=${encodeURIComponent(board)}`)
       .then((r) => r.json())
       .then(setStatus)
       .catch(() => {});
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Element) && !(e.target as Element).closest(".share-btn") && onClose();
-    window.addEventListener("pointerdown", away);
-    return () => window.removeEventListener("pointerdown", away);
-  }, [board, onClose]);
+  }, [board]);
   const link = status?.invites.find((i) => i.board === board)?.link ?? null;
   const invite = async () => {
     setBusy(true);
@@ -163,7 +162,7 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
   };
   const here = [...people.values()];
   return (
-    <div className="share-pop" ref={box} onPointerDown={(e) => e.stopPropagation()}>
+    <Pop at={at} align="end" onClose={onClose} keep=".share-btn" className="share-pop">
       <div className="share-title">Share {boardName}</div>
       <p className="share-sub">Anyone with the link can open this project and work on it with you, live, in Shutta or a browser. It works while Shutta is open on this Mac; what they make uses your ElevenLabs credits and your Claude.</p>
       {link ? (
@@ -211,7 +210,7 @@ export function SharePop({ board, boardName, people, onClose }: { board: string;
             ))}
         </div>
       ) : null}
-    </div>
+    </Pop>
   );
 }
 

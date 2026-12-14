@@ -1,0 +1,85 @@
+/* The colour picker (src/ColorPicker.tsx): a popover over everything, fixed in the window, never in the layout. */
+.cpk {
+  position: fixed; z-index: 1000; width: 240px; padding: 10px; display: flex; flex-direction: column; gap: 10px;
+  background: var(--surface); border-radius: 12px; box-shadow: 0 0 0 1px var(--line), var(--shadow-2);
+  font: 12px/1.3 var(--font-sans); color: var(--ink-body); user-select: none; -webkit-user-select: none;
+  animation: cpk-in 0.12s var(--ease);
+}
+@keyframes cpk-in { from { opacity: 0; transform: scale(0.98); } }
+.cpk :focus-visible { outline: 1.5px solid var(--ink-muted); outline-offset: 1px; }
+
+/* the checkerboard under anything see-through */
+.cpk-chip, .cpk-alpha {
+  background-color: #fff;
+  background-image: linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%), linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%);
+  background-size: 8px 8px; background-position: 0 0, 4px 4px;
+}
+
+/* saturation (left to right) and brightness (top to bottom) */
+.cpk-sv { position: relative; height: 150px; border-radius: 8px; cursor: crosshair; touch-action: none; }
+.cpk-sv::before, .cpk-sv::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.cpk-sv::before { background: linear-gradient(to right, #fff, rgba(255, 255, 255, 0)); }
+.cpk-sv::after { background: linear-gradient(to top, #000, rgba(0, 0, 0, 0)); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+.cpk-sv-thumb {
+  position: absolute; z-index: 1; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, 0.25), 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.cpk-sv:focus-visible { outline-offset: 2px; }
+
+.cpk-bars { display: flex; align-items: center; gap: 8px; }
+.cpk-sliders { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.cpk-bar { position: relative; height: 12px; border-radius: 6px; cursor: pointer; touch-action: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); }
+.cpk-hue { background: linear-gradient(to right, #f00 0%, #ff0 16.66%, #0f0 33.33%, #0ff 50%, #00f 66.66%, #f0f 83.33%, #f00 100%); }
+.cpk-alpha-fill { position: absolute; inset: 0; border-radius: inherit; }
+.cpk-bar-thumb {
+  position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, 0.25), 0 1px 4px rgba(0, 0, 0, 0.3); overflow: hidden;
+}
+.cpk-alpha .cpk-bar-thumb { background-color: #fff; background-image: linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%), linear-gradient(45deg, #d6d6d6 25%, transparent 25%, transparent 75%, #d6d6d6 75%); background-size: 6px 6px; background-position: 0 0, 3px 3px; }
+.cpk-alpha .cpk-bar-thumb > span { position: absolute; inset: 0; }
+.cpk-bar:focus-visible { outline-offset: 3px; }
+
+.cpk-icon {
+  flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border-radius: 7px; border: none;
+  background: transparent; color: var(--ink-muted); cursor: pointer;
+}
+.cpk-icon:hover { color: var(--ink); background: var(--tint-2); }
+
+/* a colour as a small square: the colour over the checkerboard, a hairline around it */
+.cpk-chip { position: relative; flex: none; display: inline-block; width: 16px; height: 16px; border-radius: 4px; overflow: hidden; }
+.cpk-chip > span { position: absolute; inset: 0; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); border-radius: inherit; }
+.cpk-chip.none { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cpk-chip.none::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 1px; background: var(--ink-faint); transform: rotate(-45deg); }
+.cpk-now { width: 28px; height: 28px; border-radius: 7px; }
+
+.cpk-values { display: flex; align-items: center; gap: 4px; }
+.cpk-mode {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 8px; border-radius: 7px;
+  border: none; background: transparent; font: 500 11.5px var(--font-sans); color: var(--ink-muted); cursor: pointer;
+}
+.cpk-mode:hover { color: var(--ink); background: var(--tint-2); }
+.cpk-val { flex: 1 1 0; min-width: 0; display: flex; align-items: center; height: 28px; border-radius: 7px; background: var(--surface-2); box-shadow: inset 0 0 0 1px transparent; }
+.cpk-val:hover { box-shadow: inset 0 0 0 1px var(--line); }
+.cpk-val:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.cpk-val input {
+  width: 100%; min-width: 0; height: 100%; padding: 0 6px; border: none; background: transparent; box-shadow: none; outline: none;
+  font: 11.5px var(--font-mono); letter-spacing: var(--track-mono); color: var(--ink); text-align: center; text-transform: uppercase;
+}
+.cpk-hex { flex: 2.2 1 0; }
+.cpk-hex input { text-align: left; padding-left: 8px; }
+.cpk-pct { flex: 0 0 52px; }
+.cpk-pct span { padding-right: 6px; font: 11px var(--font-mono); color: var(--ink-faint); }
+
+.cpk-swatches { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.cpk-swatches + .cpk-swatches { border-top: none; padding-top: 0; }
+.cpk-swatches-k { font-size: 11px; color: var(--ink-faint); }
+.cpk-swatches-list { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.cpk-swatches-list button { padding: 0; border: none; background: none; width: 100%; aspect-ratio: 1; border-radius: 5px; cursor: pointer; display: grid; }
+.cpk-swatches-list .cpk-chip { width: 100%; height: 100%; border-radius: 5px; }
+.cpk-swatches-list button:hover .cpk-chip { transform: scale(1.1); }
+.cpk-swatches-list .cpk-chip { transition: transform 0.1s var(--ease); }
+.cpk-swatches-list button.on { box-shadow: 0 0 0 1.5px var(--surface), 0 0 0 2.5px var(--ink); }
+
+/* the swatch card's ring that opens the picker (src/Item.tsx Swatch) */
+button.swatch-pick, button.swatch-pick:hover:not(:disabled) { padding: 0; background: conic-gradient(from 0deg, #e5e5e5, #8a8a8a, #2a2a2a, #8a8a8a, #e5e5e5); }
+button.swatch-pick.open { opacity: 1; transform: scale(1.08); }

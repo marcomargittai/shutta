@@ -24,10 +24,21 @@ const subscribe = (f: () => void) => {
   return () => subs.delete(f);
 };
 
+/**
+ * A picture already in hand for a file that was just put on the board (the dropped file itself, a frame of the film a
+ * Studio piece comes from): shown under the card at once, until its own small copy loads. Kept for this session.
+ */
+const instant = new Map<string, string>();
+export function setInstant(src: string, url: string) {
+  instant.set(src, url);
+  for (const f of subs) f();
+}
+
 /** The blurred preview of a file on the board, as a picture address, or undefined while there is none. */
 export function usePreview(src: string | undefined): string | undefined {
-  const b = useSyncExternalStore(subscribe, () => (src ? map[src] : undefined));
-  return b ? picture(b) : undefined;
+  const b = useSyncExternalStore(subscribe, () => (src ? (instant.get(src) ?? map[src]) : undefined));
+  if (!b || !src) return undefined;
+  return instant.get(src) === b ? b : picture(b);
 }
 
 function picture(b64: string): string | undefined {

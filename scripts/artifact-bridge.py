@@ -43,7 +43,7 @@ def call(method, path, body=None, timeout=10):
 
 def status(_a):
     try:
-        call("GET", "/api/studio/edits?board=tunnelvision", timeout=3)
+        call("GET", "/api/boards", timeout=3)
         return {"running": True, "app": APP, "data": DATA, "version": VERSION}
     except ValueError as e:
         return {"running": False, "app": APP, "error": str(e), "version": VERSION}
