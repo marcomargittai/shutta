@@ -2,7 +2,7 @@
 
 // ---- The links. Change them here, in one place. ----
 // The install prompt the one button copies, for the user's coding agent (Claude Code, Cursor or Codex).
-const INSTALL_PROMPT = "Install Shutta on this Mac by following https://github.com/marcomargittai/shutta/blob/main/INSTALL-AGENT.md";
+const INSTALL_PROMPT = "Install Shutta on my Mac. Read https://raw.githubusercontent.com/marcomargittai/shutta/main/INSTALL-AGENT.md and follow it step by step. If you cannot run terminal commands here, tell me to paste this into Claude Code instead (the Code tab in the Claude desktop app).";
 // The code.
 const GITHUB_URL = "https://github.com/marcomargittai/shutta";
 // Donations: a Stripe payment link where people choose the amount (cards, Apple Pay). Every [data-donate] reads it.
@@ -27,9 +27,9 @@ document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = Strin
 // ---- The one call to action: "Copy prompt for Claude", with a chevron to pick Claude, Cursor or Codex. ----
 // The pick is remembered (localStorage) and shared by every such button on the page.
 const AGENTS = {
-  claude: { name: "Claude", logo: "assets/logos/claude-mark.svg" },
-  cursor: { name: "Cursor", logo: "assets/logos/cursor.svg" },
-  codex: { name: "Codex", logo: "assets/logos/openai.svg" },
+  claude: { name: "Claude", logo: "assets/logos/claude-mark.svg", where: "Paste it into Claude Code" },
+  cursor: { name: "Cursor", logo: "assets/logos/cursor.svg", where: "Paste it into Cursor's agent" },
+  codex: { name: "Codex", logo: "assets/logos/openai.svg", where: "Paste it into Codex" },
 };
 let agent = "claude";
 try { if (AGENTS[localStorage.getItem("shutta-agent")]) agent = localStorage.getItem("shutta-agent"); } catch {}
@@ -72,9 +72,9 @@ for (const c of ctas) {
   main.addEventListener("click", async () => {
     const ok = await copyText(INSTALL_PROMPT);
     c.classList.toggle("done", ok);
-    label.textContent = ok ? "Copied" : "Copy failed, try again";
+    label.textContent = ok ? (c.hasAttribute("data-short") ? "Copied" : `Copied. ${AGENTS[agent].where}`) : "Copy failed, try again";
     clearTimeout(timer);
-    timer = setTimeout(() => { c.classList.remove("done"); paintAgent(); }, 2000);
+    timer = setTimeout(() => { c.classList.remove("done"); paintAgent(); }, 4000);
   });
   more.addEventListener("click", (e) => {
     e.stopPropagation();
