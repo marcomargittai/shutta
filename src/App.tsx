@@ -54,7 +54,7 @@ import { exportFiles, Strip } from "./Strip";
 import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
 import { ClaudePicker, Composer, costsCredits, type Draft, type Setup } from "./Composer";
-import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
+import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, loadAccepted, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
 import { Viewer } from "./Viewer";
 import { useDismiss } from "./dismiss";
 import { copyText } from "./copy";
@@ -305,6 +305,11 @@ export function App() {
   // Who I am (my name and colour for the others), and whether this window is a guest on someone else's Mac.
   const [me, setMe] = useState<Me | null>(() => getMe());
   const [guest, setGuest] = useState<boolean | null>(null);
+  // drop the models ElevenLabs no longer takes from every picker (src/make.ts loadAccepted), then draw again
+  const [, setModelsKnown] = useState(false);
+  useEffect(() => {
+    if (guest === false) void loadAccepted().then(() => setModelsKnown(true));
+  }, [guest]);
   useEffect(() => {
     void fetch("/api/whoami")
       .then((r) => r.json())
@@ -4081,7 +4086,7 @@ function Canvas({
         setSelected(new Set([n.made ? n.id : (n.from ?? n.id)]));
         void latest.current.ask(
           n.made
-            ? `A version of this picture failed: "${n.versions?.[n.shown ?? 0]?.error ?? "no reason given"}". Make it again with a prompt that works, keeping the idea, and say what you changed.`
+            ? `A version of this picture failed: "${n.versions?.[n.shown ?? 0]?.error ?? "no reason given"}". Make it again with a prompt that works, keeping the idea, and say what you changed.${/no longer offers|does not match any of the expected tags/.test(n.versions?.[n.shown ?? 0]?.error ?? "") ? " Its model is gone from ElevenLabs: use the closest model in your list instead." : ""}`
             : `This take failed: "${n.error ?? "no reason given"}". Rewrite the card's prompt so it works, keeping the idea, and say what you changed.`,
         );
       },

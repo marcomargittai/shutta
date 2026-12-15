@@ -7,10 +7,12 @@ import type { Node } from "./types";
  *      shot of, else a picture it was made from (its refs, the shot its movement came from), one step further at most;
  *   2. and always a few words as well (3 to 5): from its shot facts, its made prompt's key nouns, its caption or name,
  *      else its section's title. Used when there is no id, and when the look-alike search comes back empty.
+ *   3. with no words at all, what the picture itself shows (`look`: Apple Vision on this Mac, /api/look). Never a
+ *      stand-in like "film still": Cosmos answers that with whatever is popular, which has nothing to do with the shot.
  * Cosmos has no search by an uploaded picture, so a picture with no Cosmos id is found by its words. Look-alikes start
  * on All: filtered to films on the server, a still's look-alikes often leave nothing.
  */
-export type Seed = { id?: string; q: string; kind: "video" | "image" | "all"; label: string };
+export type Seed = { id?: string; q: string; kind: "video" | "image" | "all"; label: string; /** no words to go on: the picture itself, read on this Mac (/api/look) */ look?: { src: string; t?: number } };
 
 const cosmosId = (u?: string) => u?.match(/cosmos\.so\/e\/(\d+)/)?.[1];
 
@@ -76,8 +78,9 @@ export function seedFor(n: Node, every: Node[]): Seed {
     for (const w of keywords(t, 4 - words.length)) if (!words.includes(w)) words.push(w);
     if (words.length >= 3) break;
   }
-  if (!words.length) words = n.type === "video" || n.shot ? ["film", "still"] : ["photography"];
   const name = n.name || n.title || "";
   const label = name && name.length <= 24 ? name : n.shot ? "this shot" : "this picture";
-  return { id, q: words.slice(0, 5).join(" "), kind: !id && (n.type === "video" || n.shot) ? "video" : "all", label };
+  const src = n.versions?.[n.shown ?? 0]?.src ?? n.src;
+  const look = !words.length && src ? { src, ...(n.type === "video" ? { t: Number(n.shot?.start) || 0.1 } : {}) } : undefined;
+  return { id, q: words.slice(0, 5).join(" "), kind: !id && (n.type === "video" || n.shot) ? "video" : "all", label, ...(look ? { look } : {}) };
 }

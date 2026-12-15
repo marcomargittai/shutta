@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { clearDropTarget, markDropTargetAt } from "./dropTarget";
 
 /** Where a Cosmos search starts: a Cosmos shot (its element id), or words (a shot's facts, or typed). */
-export type CosmosSeed = { id?: string; q: string; kind: Kind; label: string };
+export type CosmosSeed = { id?: string; q: string; kind: Kind; label: string; /** no words: read the picture first (/api/look) */ look?: { src: string; t?: number } };
 type Kind = "video" | "image" | "all";
 /** A search is a few words, never a prompt: anything longer is cut to its first five words. */
 const short = (q: string) => q.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
@@ -62,6 +62,30 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
     setKind(seed.kind);
     setPicked([]);
   }, [seed.id, seed.q, seed.kind]); // eslint-disable-line
+
+  // a shot with nothing written about it: what the picture shows (Apple Vision on this Mac) becomes the search
+  const [looking, setLooking] = useState(false);
+  const lookKey = seed.look ? `${seed.look.src}@${seed.look.t ?? ""}` : "";
+  useEffect(() => {
+    if (!seed.look || seed.id || seed.q.trim()) return;
+    let gone = false;
+    setLooking(true);
+    const sp = new URLSearchParams({ src: seed.look.src, ...(seed.look.t != null ? { t: String(seed.look.t) } : {}) });
+    void fetch(`/api/look?${sp}`)
+      .then((r) => (r.ok ? r.json() : { words: [] }))
+      .then((d: { words?: string[] }) => {
+        if (gone) return;
+        const words = short((d.words ?? []).join(" "));
+        if (!words) return;
+        setTrail([{ q: words, words }]);
+        setQ(words);
+      })
+      .catch(() => {})
+      .finally(() => !gone && setLooking(false));
+    return () => {
+      gone = true;
+    };
+  }, [lookKey, seed.id, seed.q]); // eslint-disable-line
 
   /** One page from Cosmos (by id, or by words). Throws when Cosmos does not answer. */
   const ask = async (by: { id?: string; q?: string }, cursor?: string) => {
@@ -300,7 +324,8 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
             </button>
           </p>
         ) : null}
-        {!busy && !err && !items.length ? <p className="cz-note">{pins ? (pinQ ? "No pins found. Try other words." : "No pins here yet.") : here.id || here.q.trim() || here.words ? "Nothing found. Try other words." : "Search Cosmos in a few words."}</p> : null}
+        {looking && !items.length ? <p className="cz-note">Looking at the picture…</p> : null}
+        {!looking && !busy && !err && !items.length ? <p className="cz-note">{pins ? (pinQ ? "No pins found. Try other words." : "No pins here yet.") : here.id || here.q.trim() || here.words ? "Nothing found. Try other words." : "Search Cosmos in a few words."}</p> : null}
         <div className="cz-cols">
           {cols.map((col, i) => (
             <div key={i} className="cz-col">

@@ -61,12 +61,13 @@ import { agentStatus, clearChat, readChat, resumeChat, runTurn, summary } from "
 import { bringPins, connectorsApi } from "./connectors.mjs";
 import { idsFor, refOfId, setIdsHome } from "./ids.mjs";
 import { isolateJob, isolateStatus, removeToken, setIsolateHome, setToken, startIsolate } from "./isolate.mjs";
-import { balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
+import { accepted as acceptedModels, balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
 import { createHash } from "node:crypto";
 import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
 import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
 import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
 import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
+import { lookAt } from "./look.mjs";
 import { previewAll, previewBoard } from "./previews.mjs";
 import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
 import { addFeedback, flushOutbox } from "./feedback.mjs";
@@ -917,6 +918,19 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       if (!sp.get("id") && !sp.get("q")) return reply(400, { error: "id or q" });
       return reply(200, await cosmosFind({ id: sp.get("id"), q: sp.get("q"), kind: sp.get("kind"), cursor: sp.get("cursor") }));
     }
+    // What a picture or a film's frame shows, in a few words (electron/look.mjs, Apple Vision on this Mac): the words
+    // "More like this" searches Cosmos with when a shot has none of its own.
+    if (url.pathname === "/api/look" && !guest) {
+      const src = String(url.searchParams.get("src") ?? "");
+      const full = src.startsWith("/") ? inside(path.join(data, "public"), src.slice(1)) : inside(data, src);
+      if (!full) return reply(400, { error: "src" });
+      const t = Number(url.searchParams.get("t"));
+      try {
+        return reply(200, { words: await lookAt(full, Number.isFinite(t) && url.searchParams.has("t") ? t : undefined) });
+      } catch (err) {
+        return reply(200, { words: [], error: String(err.message ?? err) });
+      }
+    }
     if (url.pathname === "/api/cosmos-bring" && req.method === "POST" && !guest) {
       const { ids } = JSON.parse((await body(req)).toString("utf8"));
       const b = url.searchParams.get("board") ?? "drops";
@@ -1141,6 +1155,8 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         return reply(400, { error: String(err.message ?? err) });
       }
     }
+    // The ElevenLabs models it takes right now ({ image, video } ids, or null when unknown): the pickers hide the rest.
+    if (url.pathname === "/api/generate/models" && !guest) return reply(200, { models: await acceptedModels().catch(() => null) });
     if (url.pathname === "/api/generate" && req.method === "POST") {
       try {
         return reply(200, { jobs: await startTakes(data, JSON.parse((await body(req)).toString("utf8"))) });

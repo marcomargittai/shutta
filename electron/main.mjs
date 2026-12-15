@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { sendFile, setAudioEnv, startServer } from "./server.mjs";
 import { createShare } from "./share.mjs";
 import { createCosmos } from "./cosmos.mjs";
+import { accepted, acceptedKnown } from "./generate.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dev = !app.isPackaged;
@@ -114,18 +115,19 @@ async function agentOptions() {
     readFile(path.join(root, "electron/agent-prompt.md"), "utf8"),
     readFile(path.join(root, "src/models.json"), "utf8").catch(() => "{}"),
   ]);
-  const catalog = Object.entries(JSON.parse(models))
+  // only the models ElevenLabs takes right now (electron/generate.mjs accepted), once that is known
+  const catalogNow = () => Object.entries(JSON.parse(models))
     .map(([kind, list]) =>
       `${kind.toUpperCase()} MODELS\n` +
       list
-        .filter((m) => !m.utility)
+        .filter((m) => !m.utility && (m.by === "higgsfield" || !acceptedKnown()?.[kind] || acceptedKnown()[kind].includes(m.id)))
         .map((m) => `- ${m.id} (${m.name}): ${m.best ?? ""}. refs: ${(m.refs ?? []).join(", ") || "none"}. ${(m.params ?? []).map((p) => `${p.name}=${p.options ? p.options.join("|") : p.type}${p.default !== undefined ? ` (default ${p.default})` : ""}`).join("; ")}`)
         .join("\n"),
     )
     .join("\n\n");
-  const system = `${prompt}\n\n${catalog}`;
+  void accepted().catch(() => {});
   const cosmos = await cosmosTools();
-  return () => ({ system, allowedTools: ["Read", "Glob", "Grep", ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
+  return () => ({ system: `${prompt}\n\n${catalogNow()}`, allowedTools: ["Read", "Glob", "Grep", ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
 }
 
 async function serve() {
