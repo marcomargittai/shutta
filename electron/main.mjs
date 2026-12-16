@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { sendFile, setAudioEnv, startServer } from "./server.mjs";
 import { createShare } from "./share.mjs";
 import { createCosmos } from "./cosmos.mjs";
+import { accepted, acceptedKnown } from "./generate.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dev = !app.isPackaged;
@@ -109,28 +110,36 @@ async function cosmosTools() {
   return { config, tools: COSMOS_READ.map((t) => `mcp__cosmos__cosmos_${t}`) };
 }
 
+/**
+ * What the board's Claude may use, close to Claude Code itself but without changing files on its own (the window
+ * applies what it proposes, so every change can be undone): read and search the data folder, look things up on the
+ * web, measure media with ffprobe and ffmpeg (frames, loudness, cuts; ffmpeg may only write into the scratch folder it
+ * is told), and read this app's own API on this Mac (edits, ids, manifests). Anything else still asks the user.
+ */
+const AGENT_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash(ffprobe:*)", "Bash(ffmpeg:*)", "Bash(curl -s http://127.0.0.1:*)", "Bash(curl -s http://localhost:*)", "Bash(ls:*)", "Bash(find:*)"];
 async function agentOptions() {
   const [prompt, models] = await Promise.all([
     readFile(path.join(root, "electron/agent-prompt.md"), "utf8"),
     readFile(path.join(root, "src/models.json"), "utf8").catch(() => "{}"),
   ]);
-  const catalog = Object.entries(JSON.parse(models))
+  // only the models ElevenLabs takes right now (electron/generate.mjs accepted), once that is known
+  const catalogNow = () => Object.entries(JSON.parse(models))
     .map(([kind, list]) =>
       `${kind.toUpperCase()} MODELS\n` +
       list
-        .filter((m) => !m.utility)
+        .filter((m) => !m.utility && (m.by === "higgsfield" || !acceptedKnown()?.[kind] || acceptedKnown()[kind].includes(m.id)))
         .map((m) => `- ${m.id} (${m.name}): ${m.best ?? ""}. refs: ${(m.refs ?? []).join(", ") || "none"}. ${(m.params ?? []).map((p) => `${p.name}=${p.options ? p.options.join("|") : p.type}${p.default !== undefined ? ` (default ${p.default})` : ""}`).join("; ")}`)
         .join("\n"),
     )
     .join("\n\n");
-  const system = `${prompt}\n\n${catalog}`;
+  void accepted().catch(() => {});
   const cosmos = await cosmosTools();
-  return () => ({ system, allowedTools: ["Read", "Glob", "Grep", ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
+  return () => ({ system: `${prompt}\n\n${catalogNow()}`, allowedTools: [...AGENT_TOOLS, ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
 }
 
 async function serve() {
   const makeUi = dev ? devUi : builtUi;
-  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openFile: (full) => void shell.openPath(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com|shutta\.marcomargittai\.com|([a-z0-9-]+\.)?lemonsqueezy\.com)\//.test(u) && (shell.openExternal(u), true), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
+  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openFile: (full) => void shell.openPath(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com|shutta\.marcomargittai\.com|github\.com\/marcomargittai\/shutta|([a-z0-9-]+\.)?lemonsqueezy\.com)\//.test(u) && (shell.openExternal(u), true), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
   try {
     return await startServer({ ...options, port, share, join: openRemote });
   } catch (error) {

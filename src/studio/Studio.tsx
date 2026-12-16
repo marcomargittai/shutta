@@ -77,8 +77,8 @@ const I = memo(function I({ n }: { n: string }) {
     plus: '<path d="M12 5v14M5 12h14"/>',
     full: '<rect x="3" y="4" width="18" height="16" rx="2"/>',
     pop: '<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="2 2.4"/><rect x="7" y="8" width="10" height="8" rx="1.5"/>',
-    left: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-    right: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    left: '<rect x="2.5" y="4.5" width="19" height="15" rx="4.5"/><rect x="6.2" y="8.3" width="2.6" height="7.4" rx="1.3"/>',
+    right: '<rect x="2.5" y="4.5" width="19" height="15" rx="4.5"/><rect x="15.2" y="8.3" width="2.6" height="7.4" rx="1.3"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
     layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
     ear: '<path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
@@ -103,6 +103,8 @@ const I = memo(function I({ n }: { n: string }) {
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
     stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>',
+    claude: '<path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 3.5v-3.5a2 2 0 0 1-2-2z" stroke-linejoin="round"/><path d="M9 10.5h6"/>',
+    run: '<path d="M8 5.5v13l10-6.5z" stroke-linejoin="round"/><path d="M4 8v8"/>',
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] ?? "" }} />;
 });
@@ -2096,6 +2098,7 @@ export function Studio({
   web,
   onReview,
   reviewing,
+  chat,
 }: {
   board: string;
   videos: StudioVideo[];
@@ -2120,6 +2123,8 @@ export function Studio({
    * Claude). Those are left out of menus and the bar; `notice` is a plain line in the bar (where comments are kept).
    */
   web?: { notice?: string };
+  /** The board's Claude beside the Studio: whether it is open, the toggle, and how wide it is (the Studio gives way). */
+  chat?: { on: boolean; toggle: () => void; width: number; /** the cut open now, so what you ask beside the Studio is about it */ cut: (c: { id: string; film: string; path: string }) => void };
 }) {
   const [tabs, setTabs] = useState<Tab[]>(() => [{ ...open, edit: null, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
   const [cur, setCur] = useState(open.id);
@@ -2183,6 +2188,15 @@ export function Studio({
   const awayAuto = useRef(false);
   const [lib, setLib] = useState(() => innerWidth > 860);
   const [insp, setInsp] = useState(() => innerWidth > 860);
+  // a panel opened or closed slides (studio.css .slide), for as long as the slide takes
+  const [slide, setSlide] = useState(false);
+  const panelsOnce = useRef(true);
+  useEffect(() => {
+    if (panelsOnce.current) return void (panelsOnce.current = false);
+    setSlide(true);
+    const t = setTimeout(() => setSlide(false), 360);
+    return () => clearTimeout(t);
+  }, [lib, insp]);
   // narrow windows: the library and inspector become drawers, closed until asked for
   useEffect(() => {
     const mq = matchMedia("(max-width: 860px)");
@@ -2273,6 +2287,9 @@ export function Studio({
 
   // the saved edit of a tab, or the breakdown's own cut
   const editPath = (t: StudioVideo) => `studio/${board}/${safeId(t.id)}.json`;
+  useEffect(() => {
+    chat?.cut({ id: tab.id, film: tab.film, path: editPath(tab) });
+  }, [tab.id]); // eslint-disable-line
   useEffect(() => {
     const t = tab;
     if (t.edit) return;
@@ -3347,7 +3364,8 @@ export function Studio({
 
   return (
     <div
-      className={`studio-layer ${mode}${away ? " away" : ""}`}
+      className={`studio-layer ${mode}${away ? " away" : ""}${chat?.on ? " with-chat" : ""}`}
+      style={chat?.on && !away ? ({ "--chat": `${chat.width}px` } as React.CSSProperties) : undefined}
       onDragOver={(ev) => dragging && mode === "full" && ev.preventDefault()}
       onDrop={(ev) => {
         // drops inside the Studio never reach the board behind it
@@ -3459,7 +3477,7 @@ export function Studio({
         />
       ) : null}
       <div
-        className={`studio ${mode}${lib ? "" : " no-lib"}${insp ? "" : " no-insp"}`}
+        className={`studio ${mode}${lib ? "" : " no-lib"}${insp ? "" : " no-insp"}${slide ? " slide" : ""}`}
         aria-hidden={away}
         style={{ ...popStyle, "--lib": `${lib ? sizes.lib : 0}px`, "--insp": `${insp ? sizes.insp : 0}px`, "--tl": `${Math.round(sizes.tl * 100)}%` } as React.CSSProperties}
         role="dialog"
@@ -3527,6 +3545,11 @@ export function Studio({
           {web?.notice ? <span className="stx-web-notice">{web.notice}</span> : null}
           {/* the board has its own theme switch; the Studio on its own (web) keeps one here */}
           {web ? themeToggle : null}
+          {chat ? (
+            <button className={`st-ib tog${chat.on ? " on" : ""}`} onClick={chat.toggle} title="Claude  /" aria-label="Claude" aria-pressed={chat.on}>
+              <I n="claude" />
+            </button>
+          ) : null}
           <button className={`st-ib tog${lib ? " on" : ""}`} onClick={() => setLib((v) => !v)} title="Media  [" aria-label="Media" aria-pressed={lib}>
             <I n="left" />
           </button>
@@ -3804,17 +3827,24 @@ export function Studio({
             <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate for AI  C"} aria-label={noting ? "Cancel the annotation" : "Annotate for AI"} aria-pressed={noting}>
               <I n="note" />
             </button>
+            {/* open annotations: one click hands them all to Claude to carry out (shown only when there are some) */}
+            {onAsk && !noting && (e?.edit.notes ?? []).some((n) => !n.done) ? (
+              <button className="st-ib stx-runnotes" onClick={askAllNotes} title="Carry out the open annotations with Claude" aria-label="Carry out the open annotations">
+                <I n="run" />
+                <span className="mono">{(e?.edit.notes ?? []).filter((n) => !n.done).length}</span>
+              </button>
+            ) : null}
             {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
             <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
               <span className="p">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M6 3.5v17L20.5 12z" fill="currentColor" />
+                  <path d="M9.6 7.6v8.8L17 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
                 </svg>
               </span>
               <span className="z">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="6" y="4" width="4" height="16" fill="currentColor" />
-                  <rect x="14" y="4" width="4" height="16" fill="currentColor" />
+                  <rect x="8" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
+                  <rect x="13" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
                 </svg>
               </span>
             </button>
@@ -3899,7 +3929,7 @@ export function Studio({
           </div>
           <div className="st-cv" onContextMenu={timelineMenu} onDragOver={onTlDragOver} onDragLeave={() => e?.clearGhost()} onDrop={onTlDrop}>
             <canvas ref={canvas} tabIndex={0} aria-label="Timeline" />
-            {!tab.edit || (!tab.edit.touched && !m?.done?.includes("shots") && !["done", "error"].includes(breakdown(tab.film).state)) ? <TimelineWait film={tab.film} view={e?.view ?? "main"} /> : null}
+            {!tab.edit || (!tab.edit.touched && !m?.done?.includes("shots") && !["done", "error"].includes(breakdown(tab.film).state)) ? <TimelineWait film={tab.film} view={e?.view ?? "lanes"} /> : null}
           </div>
         </div>
         {toastMsg ? (

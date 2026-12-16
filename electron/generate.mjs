@@ -116,8 +116,44 @@ async function madeHere(data, id) {
   throw new Error("A reference take is not on this Mac yet.");
 }
 
+/**
+ * The models ElevenLabs takes right now, per kind ({ image: [ids], video: [ids] }), or null when it cannot tell.
+ * ElevenLabs has no list of them, but it refuses a model it does not know with the ones it does
+ * (`detail[0].ctx.expected_tags`): asking with a name no model has costs nothing and starts nothing. Its list
+ * changes (Kling and Flux left in December 2026), so it is asked again every few hours and after a refusal.
+ */
+let acceptedNow = null;
+let acceptedAt = 0;
+let acceptedAsking = null;
+export const acceptedKnown = () => acceptedNow;
+export function accepted() {
+  if (FAKE) return Promise.resolve(null);
+  if (acceptedNow && Date.now() - acceptedAt < 6 * 3600 * 1000) return Promise.resolve(acceptedNow);
+  acceptedAsking ??= (async () => {
+    const key = await getKey();
+    if (!key) return acceptedNow;
+    const out = {};
+    for (const kind of ["image", "video"]) {
+      const r = await fetch(`${API}/flows/${kind}`, { method: "POST", headers: { "xi-api-key": key, "content-type": "application/json" }, body: JSON.stringify({ model_id: "shutta-which-models", prompt: "-" }), signal: AbortSignal.timeout(15000) }).catch(() => null);
+      const d = await r?.json().catch(() => null);
+      const tags = Array.isArray(d?.detail) ? d.detail.find((x) => x?.type === "union_tag_invalid")?.ctx?.expected_tags : null;
+      if (typeof tags !== "string") return acceptedNow;
+      out[kind] = [...tags.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    }
+    acceptedNow = out;
+    acceptedAt = Date.now();
+    return out;
+  })().finally(() => (acceptedAsking = null));
+  return acceptedAsking;
+}
+
 /** Plain words for what went wrong. */
 function explain(status, body) {
+  const gone = Array.isArray(body?.detail) ? body.detail.find((x) => x?.type === "union_tag_invalid") : null;
+  if (gone) {
+    acceptedAt = 0; // ask again which models it takes
+    return `ElevenLabs no longer offers the model ${gone.ctx?.tag ?? ""}. Pick another model.`;
+  }
   const detail = body?.detail?.message ?? body?.detail?.status ?? body?.detail ?? body?.message ?? "";
   if (status === 401) return "ElevenLabs did not accept the API key. Set it again in Settings.";
   if (status === 402) return "Image and video generation needs an ElevenLabs Pro plan or above.";
@@ -217,6 +253,9 @@ export async function start(data, job) {
   if (FAKE) return Array.from({ length: Math.max(1, Math.min(4, Number(job.count) || 1)) }, () => ({ id: `fake${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, kind: job.kind === "video" ? "video" : "image" }));
   const key = await getKey();
   if (!key) throw Object.assign(new Error("Add your ElevenLabs API key first."), { code: "key" });
+  const takes = await accepted().catch(() => null);
+  const kindOf = job.kind === "video" ? "video" : "image";
+  if (takes?.[kindOf] && !takes[kindOf].includes(job.model_id)) throw new Error(`ElevenLabs no longer offers the model ${job.model_id}. Pick another model.`);
   const body = { model_id: job.model_id, prompt: job.prompt, ...(job.params ?? {}) };
   for (const ref of job.refs ?? []) {
     const r = await reference(data, ref);

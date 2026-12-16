@@ -258,14 +258,14 @@ export const Icon = {
   ),
   sidebar: (
     <svg {...s}>
-      <rect x="3" y="4" width="14" height="12" rx="2" />
-      <path d="M8 4v12" />
+      <rect x="2.5" y="4" width="15" height="12" rx="3.5" />
+      <rect x="5.5" y="7" width="2" height="6" rx="1" />
     </svg>
   ),
   sidebarRight: (
     <svg {...s}>
-      <rect x="3" y="4" width="14" height="12" rx="2" />
-      <path d="M12 4v12" />
+      <rect x="2.5" y="4" width="15" height="12" rx="3.5" />
+      <rect x="12.5" y="7" width="2" height="6" rx="1" />
     </svg>
   ),
   chevron: (

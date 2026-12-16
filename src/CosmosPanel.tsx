@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { clearDropTarget, markDropTargetAt } from "./dropTarget";
 
 /** Where a Cosmos search starts: a Cosmos shot (its element id), or words (a shot's facts, or typed). */
-export type CosmosSeed = { id?: string; q: string; kind: Kind; label: string };
+export type CosmosSeed = { id?: string; q: string; kind: Kind; label: string; /** no words: read the picture first (/api/look) */ look?: { src: string; t?: number } };
 type Kind = "video" | "image" | "all";
 /** A search is a few words, never a prompt: anything longer is cut to its first five words. */
 const short = (q: string) => q.trim().split(/\s+/).filter(Boolean).slice(0, 5).join(" ");
@@ -62,6 +62,30 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
     setKind(seed.kind);
     setPicked([]);
   }, [seed.id, seed.q, seed.kind]); // eslint-disable-line
+
+  // a shot with nothing written about it: what the picture shows (Apple Vision on this Mac) becomes the search
+  const [looking, setLooking] = useState(false);
+  const lookKey = seed.look ? `${seed.look.src}@${seed.look.t ?? ""}` : "";
+  useEffect(() => {
+    if (!seed.look || seed.id || seed.q.trim()) return;
+    let gone = false;
+    setLooking(true);
+    const sp = new URLSearchParams({ src: seed.look.src, ...(seed.look.t != null ? { t: String(seed.look.t) } : {}) });
+    void fetch(`/api/look?${sp}`)
+      .then((r) => (r.ok ? r.json() : { words: [] }))
+      .then((d: { words?: string[] }) => {
+        if (gone) return;
+        const words = short((d.words ?? []).join(" "));
+        if (!words) return;
+        setTrail([{ q: words, words }]);
+        setQ(words);
+      })
+      .catch(() => {})
+      .finally(() => !gone && setLooking(false));
+    return () => {
+      gone = true;
+    };
+  }, [lookKey, seed.id, seed.q]); // eslint-disable-line
 
   /** One page from Cosmos (by id, or by words). Throws when Cosmos does not answer. */
   const ask = async (by: { id?: string; q?: string }, cursor?: string) => {
@@ -250,13 +274,16 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
           </button>
         )}
       </header>
-      {!pins && trail.length > 1 ? (
+      {/* the shots you went through, as pictures to step back to; word searches are not steps (the field shows them) */}
+      {!pins && trail.some((s, i) => i > 0 && s.thumb) ? (
         <nav className="cz-trail" aria-label="Where you came from">
-          {trail.map((s, i) => (
-            <button key={i} className={i === trail.length - 1 ? "on" : ""} onClick={() => (setTrail(trail.slice(0, i + 1)), setQ(trail[i].q))} title={i ? "Shots like this one" : "Where you started"}>
-              {s.thumb ? <img src={s.thumb} alt="" /> : <span className="mono">Start</span>}
-            </button>
-          ))}
+          {trail.map((s, i) =>
+            s.thumb || i === 0 ? (
+              <button key={i} className={i === trail.length - 1 ? "on" : ""} onClick={() => (setTrail(trail.slice(0, i + 1)), setQ(trail[i].q))} title={s.thumb ? "Back to shots like this one" : "Back to where you started"} aria-label={s.thumb ? "Back to shots like this one" : "Back to where you started"}>
+                {s.thumb ? <img src={s.thumb} alt="" /> : <span aria-hidden="true">←</span>}
+              </button>
+            ) : null,
+          )}
         </nav>
       ) : null}
       <form
@@ -264,7 +291,8 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
         onSubmit={(e) => {
           e.preventDefault();
           if (pins) setPinQ(q.trim());
-          else if (q.trim()) setTrail((tr) => [...tr, { q: q.trim() }]);
+          // typed words replace a typed search; only a shot you went to ("More like this") is a step to come back to
+          else if (q.trim()) setTrail((tr) => [...(tr[tr.length - 1]?.thumb || tr.length === 1 ? tr : tr.slice(0, -1)), { q: q.trim() }]);
         }}
       >
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={pins ? "Search your pins" : here.id ? "Or search Cosmos by words" : "Search Cosmos"} aria-label={pins ? "Search your pins" : "Search Cosmos"} />
@@ -300,7 +328,8 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
             </button>
           </p>
         ) : null}
-        {!busy && !err && !items.length ? <p className="cz-note">{pins ? (pinQ ? "No pins found. Try other words." : "No pins here yet.") : here.id || here.q.trim() || here.words ? "Nothing found. Try other words." : "Search Cosmos in a few words."}</p> : null}
+        {looking && !items.length ? <p className="cz-note">Looking at the picture…</p> : null}
+        {!looking && !busy && !err && !items.length ? <p className="cz-note">{pins ? (pinQ ? "No pins found. Try other words." : "No pins here yet.") : here.id || here.q.trim() || here.words ? "Nothing found. Try other words." : "Search Cosmos in a few words."}</p> : null}
         <div className="cz-cols">
           {cols.map((col, i) => (
             <div key={i} className="cz-col">

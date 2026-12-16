@@ -12,7 +12,26 @@ export type Param = { name: string; type: "select" | "number" | "boolean" | "tex
 export type Model = { id: string; name: string; best?: string; refs?: string[]; params?: Param[]; utility?: boolean };
 export const MODELS = catalog as unknown as { image: Model[]; video: Model[] };
 
-export const DEFAULT_MODEL = { image: "bytedance-seedream-5.5", video: "bytedance-seedance-v2.5" } as const;
+/** The model a new picture or clip starts on: the first of these ElevenLabs still takes (see `loadAccepted`). */
+const PREFERRED = { image: ["bytedance-seedream-5.5", "bytedance-seedream-5-pro", "gpt-image-2"], video: ["bytedance-seedance-v2.5", "bytedance-seedance-v2", "veo-3.1-generate-001"] };
+export const DEFAULT_MODEL = { image: PREFERRED.image[0], video: PREFERRED.video[0] };
+
+/**
+ * ElevenLabs drops models now and then (Kling and Flux left in December 2026). Once the app knows which ones it
+ * takes (/api/generate/models, electron/generate.mjs `accepted`), the others leave MODELS, so the pickers, modelOf and
+ * Claude's choices only offer what works; a card on a dropped model falls back to the default. Higgsfield's stay.
+ */
+export async function loadAccepted() {
+  const d = (await fetch("/api/generate/models").then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { models?: Record<"image" | "video", string[]> | null } | null;
+  const ok = d?.models;
+  if (!ok) return;
+  for (const kind of ["image", "video"] as const) {
+    if (!ok[kind]?.length) continue;
+    const keep = MODELS[kind].filter((m) => (m as Model & { by?: string }).by === "higgsfield" || ok[kind].includes(m.id));
+    MODELS[kind].splice(0, MODELS[kind].length, ...keep);
+    DEFAULT_MODEL[kind] = PREFERRED[kind].find((id) => keep.some((m) => m.id === id)) ?? keep[0]?.id ?? DEFAULT_MODEL[kind];
+  }
+}
 
 export function modelOf(id?: string): (Model & { kind: "image" | "video" }) | undefined {
   for (const kind of ["image", "video"] as const) {

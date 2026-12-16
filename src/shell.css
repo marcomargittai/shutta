@@ -5,9 +5,10 @@
  */
 
 :root[data-theme="dark"] {
-  --ground: #101010;
-  --canvas: #171717;
-  --card: #202020;
+  /* the board a near-black, the panels a step lighter around it (like ElevenLabs' app) */
+  --ground: #0e0e0e;
+  --canvas: #111111;
+  --card: #1c1c1c;
   --card-line: rgba(255, 255, 255, 0.06);
   --wall: #1c1c1c;
   --dock: rgba(30, 30, 30, 0.92);
@@ -20,7 +21,7 @@
 :root[data-theme="light"] { --ground: #e9e9e9; }
 /* the panels and the top bar: one plain colour, a step off the board's */
 :root, :root[data-theme="light"] { --chrome: var(--surface); }
-:root[data-theme="dark"] { --chrome: #1c1c1c; }
+:root[data-theme="dark"] { --chrome: #1a1a1a; }
 
 body { background: var(--ground); }
 
