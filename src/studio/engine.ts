@@ -15,6 +15,8 @@ const filmLabel = (f: string) => (filmNames.get(f) ? ` from ${filmNames.get(f)}`
 export const RULER = 26;
 export const EVENTS = 22;
 const EDGE = 6;
+/** How tall the "drop here for a layer" strip is while a main-line shot is dragged. */
+const LAYER_HINT = 22;
 /** The widest a trim handle reaches into a clip, in pixels. */
 const HANDLE = 10;
 
@@ -243,11 +245,12 @@ export class Engine {
     return null;
   }
   /** Open (or move, or close with null) the new-lane gap; it eases there over a few frames. */
-  openGap(at: number | null, kind: "video" | "audio" = "audio") {
+  openGap(at: number | null, kind: "video" | "audio" = "audio", h?: number) {
+    const to = h ?? this.laneH(kind);
     if (at == null) {
       if (this.gap) this.gap.to = 0;
-    } else if (!this.gap || this.gap.at !== at || this.gap.kind !== kind) this.gap = { at, h: 0, to: this.laneH(kind), kind };
-    else this.gap.to = this.laneH(kind);
+    } else if (!this.gap || this.gap.at !== at || this.gap.kind !== kind) this.gap = { at, h: 0, to, kind };
+    else this.gap.to = to;
     this.dirty();
   }
   /** Empty lanes close by themselves (the main line stays). */
@@ -1353,7 +1356,8 @@ export class Engine {
         const rowH = this.th(this.edit.tracks[mi]);
         // Up into the strip above the main line (its top part, or just above it) over another shot: onto a layer.
         // Anywhere else on the row: the shots reorder live around the held ones, no in-between states.
-        const upper = y >= top0 - 36 && y < top0 + rowH * 0.3;
+        // the hint strip that opens above the main line while a shot is dragged, or the top of the row
+        const upper = (this.gap?.at === mi && this.gap.kind === "video" && this.inGap(y)) || (y >= top0 - 6 && y < top0 + rowH * 0.3);
         const inRow = y >= top0 && y < this.trackY(mi) + rowH;
         const under = upper && x >= HW ? this.edit.clips.find((c) => c.track === this.main && !op.ids.includes(c.id) && x >= this.X(c.start) && x < this.X(end(c))) : undefined;
         if (under) {
@@ -1369,10 +1373,12 @@ export class Engine {
           const others = this.edit.clips.filter((c) => c.track === this.main && !op.ids.includes(c.id)).sort((p, q) => p.start - q.start);
           const D = pics.reduce((n, c) => n + c.dur, 0);
           const before = (o: Clip) => pics.filter((c) => op.orig.get(c.id)!.start < o.start).reduce((n, c) => n + c.dur, 0);
+          // by the held clip itself, never the pointer: it swaps with a neighbour once its own middle passes that
+          // neighbour's middle, the same distance either way (the neighbours as they stand, before any swap)
           const a = Math.min(...pics.map((c) => op.orig.get(c.id)!.start)) + dt;
           const mid = a + D / 2;
           let slot = 0;
-          for (const o of others) if (o.start - before(o) + o.dur / 2 < mid) slot++;
+          for (const o of others) if (o.start + o.dur / 2 < mid) slot++;
           op.seam = slot < others.length ? others[slot].start : others.length ? end(others[others.length - 1]) : null;
           others.forEach((o, k) => {
             const to = -before(o) + (k >= slot ? D : 0);
@@ -1391,7 +1397,9 @@ export class Engine {
       }
       // off the main line: the others go back to their places
       if (op.seam == null) for (const sh of this.shove.values()) sh.to = 0;
-      if (op.layer) this.openGap(op.layer.track ? null : mi, "video");
+      if (op.layer) this.openGap(mi, "video", op.layer.track ? LAYER_HINT : undefined);
+      // dragging a main-line shot: a thin strip opens above the line, saying a layer goes there
+      else if (op.moved && pics.length && mi >= 0 && op.newAt == null && pics.every((c) => op.orig.get(c.id)!.track === this.main)) this.openGap(mi, "video", LAYER_HINT);
       else this.openGap(op.newAt ?? null, kind ?? "audio");
       if (wasLayer && !op.layer) this.dropGhost = null;
       if (op.layer) {
@@ -1448,6 +1456,8 @@ export class Engine {
     // dropped clips going into their place) glides there instead of jumping
     const was = op?.type === "move" && op.moved ? new Map(this.edit.clips.map((c) => [c.id, c.start + (this.shove.get(c.id)?.cur ?? 0)])) : null;
     this.shove.clear();
+    // the layer hint strip eases shut (a drop onto a new lane or layer takes the opening's place itself)
+    if (op?.type === "move" && this.gap && op.newAt == null && !(op.moved && op.layer && !op.layer.track)) this.gap.to = 0;
     this.snapLine = null;
     if (op?.type === "move" && op.newAt != null) {
       // let go over the opening: the clips go onto a new lane right there
@@ -1479,7 +1489,9 @@ export class Engine {
       for (const c of own) if (c.kind !== "audio") c.track = tr.id;
       // B-roll is picture only: the shot's own sound that only came along (not picked with it) leaves the cut, so two
       // parts of the song never play at once. Picked together with the shot, its sound comes along to a free lane.
-      const quiet = new Set([...op.follow].filter((id) => this.clip(id)?.kind === "audio"));
+      // With Linked sound on, the shot's own sound comes along onto lanes of its own (stacked, never over the sound
+      // already there); with it off, B-roll is picture only.
+      const quiet = new Set(this.link ? [] : [...op.follow].filter((id) => this.clip(id)?.kind === "audio"));
       if (quiet.size) this.edit.clips = this.edit.clips.filter((k) => !quiet.has(k.id));
       const follow = [...op.follow].filter((id) => this.clip(id));
       const picked = op.ids.filter((id) => !op.follow.has(id) && this.clip(id)?.kind === "audio");
@@ -2066,6 +2078,26 @@ export class Engine {
       g.fillRect(Math.round(a), this.top, 1.5, H - this.top);
       g.fillRect(Math.round(b) - 1, this.top, 1.5, H - this.top);
     }
+    // the layer hint strip (a main-line shot being dragged): a dashed band that says where a layer goes
+    if (this.gap && this.gap.kind === "video" && this.gap.to === LAYER_HINT && this.gap.h > 4 && !this.dropGhost?.newTrack) {
+      const y = this.gapY() + 3,
+        h = this.gap.h - 6;
+      g.save();
+      g.globalAlpha = Math.min(1, this.gap.h / LAYER_HINT);
+      g.strokeStyle = c.lineStrong;
+      g.setLineDash([4, 4]);
+      g.lineWidth = 1;
+      rr(g, HW + 6.5, y + 0.5, W - HW - 13, Math.max(2, h - 1), Math.min(7, h / 2));
+      g.stroke();
+      g.setLineDash([]);
+      if (h > 10) {
+        g.fillStyle = c.muted;
+        g.font = "500 10.5px Inter, system-ui, sans-serif";
+        g.textBaseline = "middle";
+        g.fillText("Drop here for a new layer", HW + 16, y + h / 2 + 0.5);
+      }
+      g.restore();
+    }
     // drop preview: solid, named, never thinner than 24 px
     const gh = this.dropGhost;
     if (gh) {
@@ -2482,24 +2514,23 @@ export class Engine {
     for (const side of ["l", "r"] as const) {
       const lit = act === side || hv === side;
       if (!lit && !sel) continue;
-      const bw = Math.min(lit ? 6 : 4, w / 3);
-      const bx = side === "l" ? x0 : x1 - bw;
+      // a soft pill just inside the edge, centred on the clip's height (lighter at rest, bright when lit)
+      const bw = Math.min(lit ? 5 : 4, Math.max(2, w / 6));
+      const bh = Math.max(8, Math.min(h - 8, Math.max(12, h * 0.42)));
+      const inset = Math.min(4, Math.max(1, w / 8));
+      const bx = side === "l" ? x0 + inset : x1 - inset - bw;
       g.fillStyle = c.ink;
-      g.globalAlpha = lit ? 1 : 0.75;
+      g.globalAlpha = lit ? 0.95 : 0.55;
       g.beginPath();
-      g.roundRect(bx, y, bw, h, side === "l" ? [thin ? 4 : 7, 0, 0, thin ? 4 : 7] : [0, thin ? 4 : 7, thin ? 4 : 7, 0]);
+      g.roundRect(bx, y + (h - bh) / 2, bw, bh, bw / 2);
       g.fill();
-      if (h >= 18 && bw >= 4) {
-        g.fillStyle = c.onInk;
-        g.fillRect(Math.round(bx + bw / 2 - 0.5), Math.round(y + h / 2 - 5), 1, 10);
-      }
       g.globalAlpha = 1;
     }
     if (act) {
       const t = `${cl.dur < 10 ? cl.dur.toFixed(1) : Math.round(cl.dur)} s`;
       g.font = "600 10px Inter, system-ui, sans-serif";
       const tw = g.measureText(t).width + 10;
-      const tx = clamp(act === "l" ? x0 + 8 : x1 - tw - 8, HW + 2, this.W - tw - 2);
+      const tx = clamp(act === "l" ? x0 + 14 : x1 - tw - 14, HW + 2, this.W - tw - 2);
       const tyy = y + h / 2 - 8;
       g.fillStyle = c.ink;
       rr(g, tx, tyy, tw, 16, 8);
