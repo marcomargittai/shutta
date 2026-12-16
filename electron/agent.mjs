@@ -139,7 +139,9 @@ export async function runTurn(opts) {
   // connected services. The prompt goes through stdin, so nothing in it can be read as a command-line flag.
   const tools = allowedTools?.length ? allowedTools : ["Read", "Glob", "Grep"];
   const args = ["-p", "--input-format", "text", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
-  args.push("--tools", tools.join(","), "--allowedTools", ...tools, "--strict-mcp-config", "--setting-sources", "project");
+  // `--tools` takes tool names; `--allowedTools` may narrow one by pattern ("Bash(ffprobe:*)")
+  const names = [...new Set(tools.map((t) => t.replace(/\(.*$/, "")))];
+  args.push("--tools", names.join(","), "--allowedTools", ...tools, "--strict-mcp-config", "--setting-sources", "project");
   if (chat.session) args.push("--resume", chat.session);
   if (system) args.push("--append-system-prompt", system);
   if (mcpConfig) args.push("--mcp-config", mcpConfig);

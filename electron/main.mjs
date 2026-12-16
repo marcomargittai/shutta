@@ -110,6 +110,13 @@ async function cosmosTools() {
   return { config, tools: COSMOS_READ.map((t) => `mcp__cosmos__cosmos_${t}`) };
 }
 
+/**
+ * What the board's Claude may use, close to Claude Code itself but without changing files on its own (the window
+ * applies what it proposes, so every change can be undone): read and search the data folder, look things up on the
+ * web, measure media with ffprobe and ffmpeg (frames, loudness, cuts; ffmpeg may only write into the scratch folder it
+ * is told), and read this app's own API on this Mac (edits, ids, manifests). Anything else still asks the user.
+ */
+const AGENT_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch", "Bash(ffprobe:*)", "Bash(ffmpeg:*)", "Bash(curl -s http://127.0.0.1:*)", "Bash(curl -s http://localhost:*)", "Bash(ls:*)", "Bash(find:*)"];
 async function agentOptions() {
   const [prompt, models] = await Promise.all([
     readFile(path.join(root, "electron/agent-prompt.md"), "utf8"),
@@ -127,7 +134,7 @@ async function agentOptions() {
     .join("\n\n");
   void accepted().catch(() => {});
   const cosmos = await cosmosTools();
-  return () => ({ system: `${prompt}\n\n${catalogNow()}`, allowedTools: ["Read", "Glob", "Grep", ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
+  return () => ({ system: `${prompt}\n\n${catalogNow()}`, allowedTools: [...AGENT_TOOLS, ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
 }
 
 async function serve() {
