@@ -278,6 +278,28 @@ export function filmOfSection(sec: Node, all: Node[]) {
   return whole && kids.some((n) => n.type === "image" && n.shot) ? whole : undefined;
 }
 
+/**
+ * The cut a section stands for in the Studio. A film's section: its whole film's own cut (`id` the whole video's id).
+ * Any other section holding pictures or clips (shots copied from several films, stills, footage) is a film of its own,
+ * cut `cut-<section id>`, made from its cards in reading order; `film` is the first film it uses (else its first picture).
+ * A section holding just one plain clip (and no pictures) is that clip's own timeline instead; a wall is never a cut.
+ */
+export function cutOfSection(sec: Node, all: Node[]): { id: string; film: string; whole?: Node } | undefined {
+  if (sec.type !== "section") return undefined;
+  const whole = filmOfSection(sec, all);
+  if (whole) return { id: whole.id, film: whole.src!, whole };
+  if (sec.wall) return undefined;
+  const local = (p?: string) => !!p && !p.startsWith("/");
+  const frames = all.filter((n) => n.in === sec.id && local(n.src) && (n.type === "image" || (n.type === "video" && !n.whole)));
+  if (!frames.length || (frames.length === 1 && frames[0].type === "video")) return undefined;
+  // a section of pictures alone stays a free mood board: it takes a clip or a shot card to make it a film
+  if (!frames.some((n) => n.type === "video" || (n.shot && !n.shot.still))) return undefined;
+  const ordered = framesInOrder(sec, all).filter((n) => frames.includes(n));
+  const filmOf = (n: Node) => (n.type === "video" ? n.src : n.shot && !n.shot.still ? (typeof n.shot.film === "string" ? n.shot.film : n.src!.replace(/\/[^/]+$/, ".mp4")) : undefined);
+  const film = ordered.map(filmOf).find((f) => !!f) ?? ordered[0].src!;
+  return { id: `cut-${sec.id}`, film };
+}
+
 /** Not drawn on the board: a film section's whole-film player and every sound line (their data stays). */
 export const hiddenOnBoard = (n: Node, all: Node[]) =>
   n.type === "sound" || (n.type === "video" && !!n.whole && !!n.in && !!all.find((s) => s.id === n.in && filmOfSection(s, all)));
@@ -342,8 +364,7 @@ export function flowFilms(all: Node[], only?: Set<string>): Node[] {
       continue;
     }
     if (sec.type !== "section" || sec.flow === false || (only && !only.has(sec.id))) continue;
-    const whole = filmOfSection(sec, all);
-    if (!whole) continue;
+    if (!cutOfSection(sec, all)) continue;
     const kids = all.filter((n) => n.in === sec.id);
     const frames = framesInOrder(sec, all);
     const head = kids.filter((n) => !frames.includes(n) && !hiddenOnBoard(n, all)).sort((a, b) => a.y - b.y || a.x - b.x);
@@ -492,7 +513,7 @@ export function filmChains(all: Node[], skip?: Set<string>): string[] {
   const out: string[] = [];
   const f = (v: number) => Math.round(v * 10) / 10;
   for (const sec of all) {
-    if (sec.type !== "section" || sec.wall || sec.flow === false || !filmOfSection(sec, all)) continue;
+    if (sec.type !== "section" || sec.wall || sec.flow === false || !cutOfSection(sec, all)) continue;
     const frames = framesInOrder(sec, all).filter((n) => !skip?.has(n.id));
     // rows as the layout made them: a card that starts left of the one before begins a new row
     const rowOf: number[] = [];

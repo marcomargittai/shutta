@@ -10,9 +10,29 @@ import type { Node } from "./types";
 type Clip = { id: string; track: string; kind: string; film: string; in: number; dur: number; start: number };
 type Cut = { film: string; main?: string; clips: Clip[]; history?: { by?: string; label?: string }[] };
 
-/** The film a shot card is cut from: its picture sits in a folder named after the film. */
+/** The film a shot card is cut from: its picture sits in a folder named after the film (a clip card: its own file). */
 export const filmOfCard = (n: Node) =>
-  n.type === "image" && n.shot && n.src ? (typeof n.shot.film === "string" ? n.shot.film : n.shot.still ? n.src : n.src.replace(/\/[^/]+$/, ".mp4")) : undefined;
+  n.type === "video" && !n.whole && n.shot && n.src
+    ? typeof n.shot.film === "string" ? n.shot.film : n.src
+    : n.type === "image" && n.shot && n.src ? (typeof n.shot.film === "string" ? n.shot.film : n.shot.still ? n.src : n.src.replace(/\/[^/]+$/, ".mp4")) : undefined;
+
+/**
+ * A card of a section's own cut as a shot, in memory only (never saved to the board): a picture without shot facts is
+ * a 2 s still, a plain clip is all of itself. Shot cards stay as they are.
+ */
+export const asShot = (n: Node): Node =>
+  n.shot ? n : n.type === "image" ? { ...n, shot: { still: 1, seconds: 2 } } : n.type === "video" && !n.whole && n.src ? { ...n, shot: { film: n.src, start: 0, seconds: Number(n.duration) || 86400 } } : n;
+
+/** The pieces a card adds to a cut: a still, a part of its film, or a clip (its good parts when marked). */
+const addsOf = (n: Node): object[] => {
+  const name = n.caption?.split(" ·")[0] || n.name || (n.type === "video" ? "Clip" : n.shot?.still ? "Still" : "Shot");
+  if (n.shot?.still) return [{ op: "add", kind: "still", film: n.src, dur: Number(n.shot.seconds) || 2, name, how: "append" }];
+  if (n.type === "video") {
+    const parts = n.keep?.length ? n.keep.map((k) => ({ in: k.in, dur: k.out - k.in })) : [{ in: 0, ...(Number(n.duration) > 0 ? { dur: Number(n.duration) } : {}) }];
+    return parts.map((p) => ({ op: "add", film: filmOfCard(n), ...p, name, how: "append" }));
+  }
+  return [{ op: "add", film: filmOfCard(n), in: Number(n.shot!.start), dur: Number(n.shot!.seconds), name, how: "append" }];
+};
 const range = (n: Node) => {
   const a = Number(n.shot?.start);
   return { a, b: a + Math.max(0.05, Number(n.shot?.seconds ?? 0)) };
@@ -60,27 +80,23 @@ const mainClips = (e: Cut) => e.clips.filter((c) => c.track === (e.main ?? "pic"
  * The board changed a film's section: make its cut follow. `cards` are the section's shot cards in board order,
  * `out` the cards just taken out of it. Shots added from other films go in where they sit; the order follows.
  */
-export async function cutFollowsBoard(board: string, whole: Node, cards: Node[], out: Node[] = []) {
-  const id = whole.id,
-    film = whole.src!;
-  let e = await readCut(board, id, film);
+export async function cutFollowsBoard(board: string, cut: { id: string; film: string; whole?: Node }, cards: Node[], out: Node[] = []) {
+  const { id, film } = cut;
+  // a section's own cut follows only once it exists (it is made when the section is first opened in the Studio)
+  let e = await readCut(board, id, cut.whole ? film : "");
   if (!e) return;
   let ms = mainClips(e);
   if (ms.length < 2 && !cards.length) return;
   const gone = ms.filter((c) => out.some((n) => clipOfCard(c, n)) && !cards.some((n) => clipOfCard(c, n))).map((c) => c.id);
   // a card with no clip yet (a shot from another film dropped in): it goes into the cut, at the end for now
-  const adds = cards.filter((n) => !ms.some((c) => clipOfCard(c, n)) && filmOfCard(n) && Number(n.shot?.seconds) > 0);
+  const adds = cards.filter((n) => !ms.some((c) => clipOfCard(c, n)) && filmOfCard(n) && (Number(n.shot?.seconds) > 0 || n.type === "video"));
   await ops(board, id, film, gone.length ? [{ op: "remove", ids: gone }] : [], out.length === 1 ? `Took ${out[0].caption?.split(" ·")[0] ?? "a shot"} out on the board` : `Took ${out.length} shots out on the board`);
   if (adds.length) {
     await ops(
       board,
       id,
       film,
-      adds.map((n) =>
-        n.shot?.still
-          ? { op: "add", kind: "still", film: n.src, dur: Number(n.shot.seconds), name: n.caption?.split(" ·")[0] || "Still", how: "append" }
-          : { op: "add", film: filmOfCard(n), in: Number(n.shot!.start), dur: Number(n.shot!.seconds), name: n.caption?.split(" ·")[0] || "Shot", how: "append" },
-      ),
+      adds.flatMap(addsOf),
       adds.length === 1 ? "Added a shot on the board" : `Added ${adds.length} shots on the board`,
     );
   }

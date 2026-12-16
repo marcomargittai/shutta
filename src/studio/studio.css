@@ -85,8 +85,8 @@ body.st-dragging .st-tab.board:hover { background: var(--ink); color: var(--on-i
 .st-history li > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-history li.claude > span:first-child { color: var(--ink); }
 .studio .mono { font: 10.5px/1.3 "TV Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .02em; color: var(--ink-muted); }
-.studio h3 { font: 600 13px/1.2 "TV Sans", Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 4px; }
-.studio h4 { font: 600 11px/1.2 "TV Sans", Inter, sans-serif; text-transform: uppercase; letter-spacing: .05em; margin: 14px 0 8px; display: flex; gap: 8px; align-items: baseline; color: var(--ink); }
+.studio h3 { font: 600 13.5px/1.2 Inter, system-ui, sans-serif; letter-spacing: 0; margin: 0 0 4px; }
+.studio h4 { font: 500 12px/1.2 Inter, system-ui, sans-serif; letter-spacing: 0; color: var(--ink-muted) !important; margin: 14px 0 8px; display: flex; gap: 8px; align-items: baseline; color: var(--ink); }
 .studio button { font: inherit; color: inherit; }
 .studio input, .studio select { font: inherit; color: var(--ink); background: var(--surface-2); border: 1px solid transparent; border-radius: var(--r-s, 6px); padding: 5px 8px; }
 .studio input:focus, .studio select:focus { outline: none; border-color: var(--line-strong); }
@@ -101,7 +101,7 @@ body.st-dragging .st-tab.board:hover { background: var(--ink); color: var(--on-i
 .st-ib:disabled { opacity: .3; cursor: default; }
 .st-ib.danger:hover { color: var(--danger); }
 .st-ib svg { width: 17px; height: 17px; }
-.st-pill { font: 600 11.5px/1 "TV Sans", Inter, sans-serif !important; text-transform: uppercase; letter-spacing: .04em; border: 0; border-radius: 999px; background: var(--ink); color: var(--on-ink) !important; height: 30px; padding: 0 16px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; }
+.st-pill { font: 500 13px/1 Inter, system-ui, sans-serif !important; letter-spacing: 0; border: 0; border-radius: 999px; background: var(--ink); color: var(--on-ink) !important; height: 30px; padding: 0 16px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; }
 .st-pill:hover:not(:disabled) { opacity: .86; }
 .st-pill:disabled { opacity: .4; cursor: default; }
 .st-pill svg { width: 14px; height: 14px; }
@@ -114,7 +114,7 @@ body.st-dragging .st-tab.board:hover { background: var(--ink); color: var(--on-i
 /* top bar */
 .st-bar { grid-area: bar; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-bottom: 1px solid var(--line); min-width: 0; }
 .studio.pop .st-bar { cursor: grab; }
-.st-title { font: 600 12px "TV Sans", Inter, sans-serif; text-transform: uppercase; letter-spacing: .06em; margin: 0 8px 0 2px; }
+.st-title { font: 500 13px Inter, system-ui, sans-serif; margin: 0 8px 0 2px; }
 .st-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .st-tab { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 12px; border-radius: 999px; background: transparent; cursor: pointer; white-space: nowrap; color: var(--ink-muted); max-width: 240px; }
 .st-tab span { overflow: hidden; text-overflow: ellipsis; }
@@ -188,7 +188,7 @@ body.st-dragging .studio.full .st-status { display: none; }
 body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 
 /* viewer */
-.st-view { grid-area: view; display: grid; grid-template-rows: minmax(0, 1fr) 44px; min-height: 0; min-width: 0; }
+.st-view { grid-area: view; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; min-width: 0; position: relative; }
 .st-screen { position: relative; display: grid; place-items: center; overflow: hidden; min-height: 0; }
 .st-stage { position: relative; background: #000; border-radius: var(--r-m, 10px); overflow: hidden; transform-origin: center; will-change: transform; }
 .st-vhost, .st-vhost video, .st-still { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -208,20 +208,21 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 .st-loadbar.sweep i { width: 28%; animation: st-sweep 1.3s ease-in-out infinite; }
 @keyframes st-sweep { from { left: -28%; } to { left: 100%; } }
 .st-zl { position: absolute; right: 12px; top: 10px; }
-.st-transport { display: flex; align-items: center; justify-content: center; gap: 4px; position: relative; }
+/* Play sits in the middle of the timeline's toolbar (annotate and the time beside it), the picture keeps the room */
+.st-transport { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 4px; }
 .studio .st-play { color: var(--surface) !important; }
 /* Play: a filled round button, the glyph cut out of it in the surface colour */
-.st-play { width: 40px; height: 40px; border-radius: 999px; border: 0; background: var(--ink); color: var(--surface) !important; display: grid; place-items: center; cursor: pointer; margin: 0 4px; padding: 0; }
+.st-play { width: 34px; height: 34px; border-radius: 999px; border: 0; background: var(--ink); color: var(--surface) !important; display: grid; place-items: center; cursor: pointer; margin: 0 4px; padding: 0; }
 .st-play:hover { background: var(--ink); opacity: .88; }
 .st-play:active { transform: scale(.96); }
 .st-play:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 2px; }
-.st-play svg { width: 24px; height: 24px; display: block; }
+.st-play svg { width: 22px; height: 22px; display: block; }
 .st-play svg path { shape-rendering: geometricPrecision; }
 .st-play .z, .st-play[data-playing="1"] .p { display: none; }
 .st-play[data-playing="1"] .z { display: grid; }
 .st-play .p, .st-play .z { display: grid; }
 .st-play:not([data-playing="1"]) .z { display: none; }
-.st-tc { position: absolute; right: 14px; font-variant-numeric: tabular-nums; contain: layout paint; min-width: 150px; text-align: right; }
+.st-tc { font-variant-numeric: tabular-nums; contain: layout paint; min-width: 130px; text-align: left; margin-left: 6px; }
 
 /* inspector */
 .st-side { grid-area: side; overflow-y: auto; min-height: 0; background: var(--surface-2); }
@@ -254,8 +255,8 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 .st-howto p.mono { margin: 8px 0 0; }
 
 /* timeline */
-.st-tl { grid-area: tl; display: grid; grid-template-rows: 40px minmax(0, 1fr); min-height: 0; }
-.st-tools { display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.st-tl { grid-area: tl; display: grid; grid-template-rows: 48px minmax(0, 1fr); min-height: 0; }
+.st-tools { position: relative; display: flex; align-items: center; gap: 2px; padding: 0 10px; border-bottom: 1px solid var(--line); }
 .st-hint-inline { margin-right: 8px; font: 400 12px/1.3 Inter, sans-serif; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .st-cv { position: relative; min-height: 0; }
 .st-cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
@@ -333,7 +334,7 @@ body.st-dragging .st-cv::after { content: ""; position: absolute; inset: 0 0 0 1
 .st-slide input { width: 100%; accent-color: var(--ink); }
 .st-slide .mono { font-size: 9.5px; text-align: right; color: var(--ink-3, #888); }
 .st-sec { border-top: 1px solid var(--line); margin-top: 10px; }
-.st-sechead { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 10px 0 6px; font: 600 11px/1 Inter, system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.02em; }
+.st-sechead { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 10px 0 6px; font: 500 12px/1 Inter, system-ui, sans-serif; letter-spacing: 0; }
 .st-secbody { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; }
 .st-secbody .st-pill { align-self: flex-start; margin-top: 4px; }
 .st-speed, .st-textlook { flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
@@ -456,7 +457,7 @@ body.st-dragging .st-up {
 .stx-notecard-text { margin: 0; font-size: 14px; line-height: 1.4; }
 .stx-notecard.done .stx-notecard-text { color: var(--ink-muted); }
 .stx-notecard-reply { margin: 0; font-size: 12.5px; color: var(--ink-muted); }
-.st-transport .stx-annotbtn { position: absolute; left: 14px; margin: 0; color: var(--ink-muted); }
+.st-transport .stx-annotbtn { position: static; margin: 0 4px 0 0; color: var(--ink-muted); }
 .st-transport .stx-annotbtn:hover { color: var(--ink); }
 .st-transport .stx-annotbtn.on { background: var(--ink); color: var(--on-ink) !important; box-shadow: none; }
 
@@ -629,3 +630,9 @@ body.st-dragging .st-up.hot .st-up-zone::after { width: 100%; transition: width 
 /* Dark: the picture and the timeline sit on near-black, the side panels (Media, Details, Claude) a step lighter */
 :root[data-theme="dark"] .studio { background: #111111; }
 :root[data-theme="dark"] .st-lib, :root[data-theme="dark"] .st-side, :root[data-theme="dark"] .studio-chat { background: #1a1a1a; }
+
+/* the selected clip's bar under the picture */
+.st-clipbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); box-shadow: var(--shadow-1); animation: st-fade .12s both; }
+/* flatter controls, ElevenLabs-like: 8 px corners, quiet fills */
+.studio .st-ib { border-radius: 8px; }
+.studio .st-toolpill { border-radius: 10px; }

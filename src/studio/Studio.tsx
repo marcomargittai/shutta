@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { Engine, filmNames, HW, RULER, type Tool } from "./engine";
 import { ClipPlayer, playClip } from "./ClipPlayer";
 import { Isolate, openIsolate } from "./Isolate";
+import type { Node as BoardNode } from "../types";
+import { frameOf, linkedNode, MakeEntry, makeKeys, MakePanel, useMakeFollow, type MakeApi, type MakeSeed, type Role } from "./Make";
 import { onFileChange } from "../live";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, saveLines, setVideoHost, soundFile, spriteCell, spriteOf, spriteReady, spriteUrl } from "./media";
 import { base, clamp, defaultEdit, end, fileUrl, FPS, fromDb, liftLayers, once, pieceIsPic, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
@@ -16,7 +18,7 @@ import type { MediaScope } from "../review/scope";
 import "./studio.css";
 
 /** A video to open; `at` (seconds in the film) opens it on that shot; `make` starts a new film from shots on the board. */
-export type StudioVideo = { id: string; film: string; name: string; at?: number; /** The board page its node is on: Media lists that page's videos only. */ page?: string; /** A piece of footage the cut uses that is not a node on the board itself (no timeline of its own). */ piece?: boolean; /** shot number → its notes from the board (what it shows), for search */ facts?: Record<number, string>; make?: { name: string; shots: { film: string; in: number; dur: number; name: string; thumb?: string }[] } };
+export type StudioVideo = { id: string; film: string; name: string; at?: number; /** The board page its node is on: Media lists that page's videos only. */ page?: string; /** A piece of footage the cut uses that is not a node on the board itself (no timeline of its own). */ piece?: boolean; /** shot number → its notes from the board (what it shows), for search */ facts?: Record<number, string>; make?: { /** a section's own cut: opened under this id (no new "~" cut) */ id?: string; name: string; shots: { /** "frame": a still picture (film is the picture) */ kind?: "shot" | "frame"; film: string; in: number; dur: number; name: string; thumb?: string }[] } };
 export const PIECE_MIME = "application/x-shutta-piece";
 /** The piece being dragged right now (dataTransfer cannot be read while dragging over). */
 export let dragging: Piece | null = null;
@@ -1577,7 +1579,7 @@ function ShortId({ r, toast }: { r: Ref; toast: (t: string) => void }) {
     </button>
   );
 }
-function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; tab: Tab; rev: number; onAdd: (p: Piece) => void; nt: NoteApi; board: string; toast: (t: string) => void }) {
+function Inspector({ eng, tab, rev, onAdd, nt, board, toast, make }: { eng: Engine; tab: Tab; rev: number; onAdd: (p: Piece) => void; nt: NoteApi; board: string; toast: (t: string) => void; /** Make a clip from a picture clip (src/studio/Make.tsx) */ make?: { open: (c: Clip, role: Role) => void; made: (clip: string) => BoardNode | undefined } }) {
   void rev;
   const sel = [...eng.sel].map(eng.clip).filter((c): c is Clip => !!c);
   const b = breakdown(tab.film);
@@ -1615,6 +1617,7 @@ function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; ta
         ) : null}
         {c.kind === "audio" ? <Isolate eng={eng} clip={c} /> : null}
         {c.kind !== "audio" ? <PicPanel eng={eng} c={c} /> : null}
+        {make && (c.kind === "still" || (c.kind === "video" && !c.alpha)) ? <MakeEntry c={c} made={make.made(c.id)} onMake={(role) => make.open(c, role)} /> : null}
         <Fold id="fades" title="Fade in and out" sub={c.fadeIn || c.fadeOut ? "On" : undefined}>
           <Slider label="Fade in" value={c.fadeIn ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeIn = Math.min(v, c.dur - (c.fadeOut ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
           <Slider label="Fade out" value={c.fadeOut ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeOut = Math.min(v, c.dur - (c.fadeIn ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
@@ -2099,6 +2102,7 @@ export function Studio({
   onReview,
   reviewing,
   chat,
+  maker,
 }: {
   board: string;
   videos: StudioVideo[];
@@ -2125,6 +2129,8 @@ export function Studio({
   web?: { notice?: string };
   /** The board's Claude beside the Studio: whether it is open, the toggle, and how wide it is (the Studio gives way). */
   chat?: { on: boolean; toggle: () => void; width: number; /** the cut open now, so what you ask beside the Studio is about it */ cut: (c: { id: string; film: string; path: string }) => void };
+  /** The board, for making clips from stills in the right panel (src/studio/Make.tsx). */
+  maker?: MakeApi;
 }) {
   const [tabs, setTabs] = useState<Tab[]>(() => [{ ...open, edit: null, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
   const [cur, setCur] = useState(open.id);
@@ -2234,6 +2240,16 @@ export function Studio({
     clearTimeout(toastT.current);
     toastT.current = window.setTimeout(() => (setToast(""), setToastAct(null)), act ? 6000 : 2200);
   }, []);
+  // Make a clip (src/studio/Make.tsx): the right panel becomes the Make panel for a picture clip
+  const [makeSeed, setMakeSeed] = useState<MakeSeed | null>(null);
+  const openMake = (c: Clip, role: Role) => {
+    const en = eng.current;
+    if (!en || !maker) return;
+    setMakeSeed({ cut: tab.id, clip: c.id, role, frame: frameOf(en, c, role) });
+    setInsp(true);
+  };
+  useEffect(() => setMakeSeed((m) => (m && m.cut !== tab.id ? null : m)), [tab.id]);
+  useMakeFollow(maker, eng.current, tab.id, toast);
 
   /** Outside the app, what needs the board or this Mac's server is left out. */
   const appOnly = (label: string) => !!web && /board|Cut out|Cosmos/.test(label);
@@ -2304,7 +2320,8 @@ export function Studio({
       const fresh = e?.tracks && e.clips && e.touched ? e : defaultEdit(t.film, breakdown(t.film).manifest);
       // older cuts can have words on a layer under the main line, where they never show: they go above it
       liftLayers(fresh);
-      setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, edit: fresh } : x)));
+      // a cut started from the board meanwhile (a section's own cut) keeps its own edit
+      setTabs((ts) => ts.map((x) => (x.id === t.id && !x.edit ? { ...x, edit: fresh } : x)));
     })();
     return () => {
       alive = false;
@@ -2492,11 +2509,11 @@ export function Studio({
   useEffect(() => {
     if (!open.make) return;
     const v = videoOf(open.id) ?? open;
-    const id = `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
+    const id = open.make.id ?? `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
     const edit: Edit = { ...defaultEdit(open.film, breakdown(open.film).manifest), clips: [], name: open.make.name, touched: true, history: [{ at: Date.now(), by: "you", label: "New film" }] };
     // its own name: a film from many films is not a cut of the first one
-    const tv = { ...cutTab(v, id, open.make.name), name: open.make.name };
-    setTabs((ts) => [...ts, { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
+    const tv = open.make.id ? { id, film: open.film, name: open.make.name } : { ...cutTab(v, id, open.make.name), name: open.make.name };
+    setTabs((ts) => [...ts.filter((t) => t.id !== id), { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
     setCur(id);
     making.current = { id, make: open.make };
     // their films' breakdowns, so each shot brings its sound split the way its film is
@@ -2509,14 +2526,14 @@ export function Studio({
     making.current = null;
     const go = () => {
       e.appendShots(
-        m.make.shots.map((s) => ({ kind: "shot", film: s.film, src: s.film, name: s.name, in: s.in, dur: Math.max(1 / FPS, s.dur), thumb: s.thumb }) as Piece),
+        m.make.shots.map((s) => ({ kind: s.kind ?? "shot", film: s.film, src: s.film, name: s.name, in: s.in, dur: Math.max(1 / FPS, s.dur), thumb: s.thumb }) as Piece),
         `Started from ${m.make.shots.length} shots on the board`,
       );
       toast(`${m.make.name}: ${m.make.shots.length} shots in board order. Drag, trim and ask Claude from here`);
     };
     // wait a moment for the films' breakdowns (their stems), at most two seconds
     const t0 = Date.now();
-    const wait = () => (m.make.shots.every((s) => breakdown(s.film).manifest) || Date.now() - t0 > 2000 ? go() : setTimeout(wait, 150));
+    const wait = () => (m.make.shots.every((s) => s.kind === "frame" || breakdown(s.film).manifest) || Date.now() - t0 > 2000 ? go() : setTimeout(wait, 150));
     wait();
   }); // eslint-disable-line
   // opened from a shot on the board: that shot, selected and in view, once its cut is on screen
@@ -2551,6 +2568,8 @@ export function Studio({
       if (reviewingRef.current) return;
       // an open popup (a menu, the export choices) takes Esc itself
       if (ev.key === "Escape" && document.querySelector("[data-pop]")) return;
+      // the Make panel full screen (or its picker) takes Esc first
+      if (ev.key === "Escape" && makeKeys.esc?.()) return void (ev.preventDefault(), ev.stopPropagation());
       const e = eng.current;
       const tgt = ev.target instanceof Element ? ev.target : null;
       if (e && ev.key === "Escape" && tgt?.closest(".st-side, .st-lib") && tgt.closest("input, textarea, select")) {
@@ -2965,6 +2984,7 @@ export function Studio({
         ["Put on the board", "", () => void putOnBoard(piece), true, "board"],
         ...(c.kind === "video" ? ([["Put this frame on the board", "", () => void stillToBoard(c.film, c.in + en.head - c.start), under, "still"]] as MenuItem[]) : []),
         ...(c.kind === "video" && !c.alpha && !many ? ([["Cut out the subject", "", () => void cutOut(c), true, "pop"]] as MenuItem[]) : []),
+        ...((c.kind === "still" || (c.kind === "video" && !c.alpha)) && !many && maker && !web ? ([["Make a clip from this frame", "", () => openMake(c, "start_frame"), true, "film"]] as MenuItem[]) : []),
         ...((c.kind === "video" || c.kind === "still") && !many && onMoreLike ? ([["More like this, on Cosmos", "", () => onMoreLike(c.film, c.in + 0.05), true, "search"]] as MenuItem[]) : []),
         ["Show in Media", "", () => showInMedia(c), true, "left"],
         [many ? `Copy ${en.sel.size} IDs` : "Copy ID", "⇧⌘C", () => copyIds(en.edit.clips.filter((k) => en.sel.has(k.id))), true, "copy"],
@@ -3823,38 +3843,31 @@ export function Studio({
             />
             {vz.s > 1.01 ? <span className="st-zl mono">{vz.s.toFixed(1)}×</span> : null}
           </div>
-          <div className="st-transport">
-            <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate for AI  C"} aria-label={noting ? "Cancel the annotation" : "Annotate for AI"} aria-pressed={noting}>
-              <I n="note" />
-            </button>
-            {/* open annotations: one click hands them all to Claude to carry out (shown only when there are some) */}
-            {onAsk && !noting && (e?.edit.notes ?? []).some((n) => !n.done) ? (
-              <button className="st-ib stx-runnotes" onClick={askAllNotes} title="Carry out the open annotations with Claude" aria-label="Carry out the open annotations">
-                <I n="run" />
-                <span className="mono">{(e?.edit.notes ?? []).filter((n) => !n.done).length}</span>
+          {/* a selected clip: a small bar under the picture (shown only while something is selected and nothing plays) */}
+          {e && e.sel.size && !e.playing && !noting ? (
+            <div className="st-clipbar" role="toolbar" aria-label="Selected clip">
+              {onAsk ? (
+                <button className="st-ib" onClick={() => setPalette(true)} title="Ask Claude about it  ⌘K" aria-label="Ask Claude about it">
+                  <I n="claude" />
+                </button>
+              ) : null}
+              <button className="st-ib" onClick={() => e.splitAtHead()} title="Split at the playhead  S" aria-label="Split at the playhead">
+                <I n="split" />
               </button>
-            ) : null}
-            {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
-            <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
-              <span className="p">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M9.6 7.6v8.8L17 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
-                </svg>
-              </span>
-              <span className="z">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="8" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
-                  <rect x="13" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
-                </svg>
-              </span>
-            </button>
-            <span className="mono st-tc" ref={tcEl}>
-              0:00.00
-            </span>
-          </div>
+              <button className="st-ib" onClick={() => e.remove()} title="Delete  ⌫" aria-label="Delete">
+                <I n="trash" />
+              </button>
+            </div>
+          ) : null}
         </div>
         <div className="st-div v insp" onPointerDown={drag("insp")} onDoubleClick={() => setSizes((s: typeof sizes) => ({ ...s, insp: 290 }))} role="separator" aria-label="Resize Details" />
-        <aside className="st-side" aria-label="Details">{e && tab.edit ? <Inspector eng={e} tab={tab} rev={rev} onAdd={addAtHead} board={web ? "" : board} toast={toast} nt={{ list: e.edit.notes ?? [], open: openNote, showDone, setShowDone, go: goNote, toggle: toggleNote, start: startComment, askAll: onAsk ? askAllNotes : undefined }} /> : null}</aside>
+        <aside className="st-side" aria-label="Details">
+          {e && tab.edit && makeSeed && maker ? (
+            <MakePanel api={maker} eng={e} board={board} seed={makeSeed} onClose={() => setMakeSeed(null)} toast={toast} drag={(p) => dragProps(p, addAtHead)} />
+          ) : e && tab.edit ? (
+            <Inspector eng={e} tab={tab} rev={rev} onAdd={addAtHead} board={web ? "" : board} toast={toast} make={maker && !web ? { open: openMake, made: (id) => maker.nodes.find((n) => n.id === linkedNode(board, tab.id, id)) } : undefined} nt={{ list: e.edit.notes ?? [], open: openNote, showDone, setShowDone, go: goNote, toggle: toggleNote, start: startComment, askAll: onAsk ? askAllNotes : undefined }} />
+          ) : null}
+        </aside>
 
         <div className="st-div h" onPointerDown={drag("tl")} onDoubleClick={() => setSizes((s: typeof sizes) => ({ ...s, tl: 0.42 }))} role="separator" aria-label="Resize the timeline" />
         <div className="st-tl">
@@ -3921,6 +3934,35 @@ export function Studio({
                 <I n="redo" />
               </button>
             ) : null}
+          <div className="st-transport" role="group" aria-label="Playback">
+              <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate for AI  C"} aria-label={noting ? "Cancel the annotation" : "Annotate for AI"} aria-pressed={noting}>
+                <I n="note" />
+              </button>
+              {/* open annotations: one click hands them all to Claude to carry out (shown only when there are some) */}
+              {onAsk && !noting && (e?.edit.notes ?? []).some((n) => !n.done) ? (
+                <button className="st-ib stx-runnotes" onClick={askAllNotes} title="Carry out the open annotations with Claude" aria-label="Carry out the open annotations">
+                  <I n="run" />
+                  <span className="mono">{(e?.edit.notes ?? []).filter((n) => !n.done).length}</span>
+                </button>
+              ) : null}
+              {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
+              <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
+                <span className="p">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9.6 7.6v8.8L17 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
+                  </svg>
+                </span>
+                <span className="z">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="8" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
+                    <rect x="13" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
+                  </svg>
+                </span>
+              </button>
+              <span className="mono st-tc" ref={tcEl}>
+                0:00.00
+              </span>
+            </div>
             <span className="st-sp" />
             {e && !e.edit.clips.length ? <span className="st-hint-inline">Empty. Drag clips in from Media</span> : null}
             <button className="st-ib" onClick={() => e?.fit()} title="Fit  ⇧Z  (pinch or ⌘-scroll to zoom)" aria-label="Fit">
