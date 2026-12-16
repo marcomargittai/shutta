@@ -530,6 +530,9 @@ function Canvas({
   const [studioMode, setStudioMode] = useState<"full" | "pop">(() => (localStorage.getItem("studio-mode") === "pop" ? "pop" : "full"));
   /** The Studio has stepped aside (Board tab, or a piece taken up to the board). */
   const [studioAway, setStudioAway] = useState(false);
+  // Claude beside the Studio: the board's chat, docked to the Studio's right edge
+  const [studioChat, setStudioChat] = useState(() => localStorage.getItem("studio-chat") === "on");
+  const studioCut = useRef<{ id: string; film: string; path: string } | null>(null);
   /** Media full screen over the Studio: the open film's clips, one by one, keep or skip (src/review/). */
   const [review, setReview] = useState<MediaScope | null>(null);
   // The Studio full size or Review covers the board: it loads nothing meanwhile.
@@ -4409,7 +4412,11 @@ function Canvas({
         writing={writing}
         receipt={receipt}
         focus={composerFocus}
-        onAsk={(text, files) => void ask(text, undefined, false, files)}
+        onAsk={(text, files) => {
+          // asked beside the Studio: about the cut open there, the way ⌘K asks
+          const cut = studio && studioChat && !studioAway ? studioCut.current : null;
+          void ask(cut ? `${text}\n\n(Studio: this is about the cut open in the Studio. Its edit file is ${cut.path} (id ${cut.id}, film ${cut.film}): read it first, then change it with "studio" in your block. Give the change a short plain label.)` : text, undefined, false, files);
+        }}
         board={board}
         onRun={(words) => {
           // Your own words, run as written (no Claude): a new picture from what is selected.
@@ -4437,6 +4444,79 @@ function Canvas({
         onDismiss={() => setReceipt("")}
         onSetup={() => setKeyOpen(true)}
       />
+  );
+
+  // The Claude panel: on the board's right, or beside the Studio (studioChat), the same conversation either way.
+  const chatFor = (onClose: () => void) => (
+    <Chat
+      extra={
+        <>
+          {!guest ? (
+            <button
+              className={`ghost${follow ? " on" : ""}`}
+              title={follow ? "Following Claude: what Claude changes opens here" : "Follow Claude: watch what Claude changes, live"}
+              aria-label="Follow Claude"
+              onClick={() => {
+                localStorage.setItem("follow-claude", follow ? "off" : "on");
+                setFollow(!follow);
+              }}
+            >
+              {Icon.eye}
+            </button>
+          ) : null}
+          <ClaudePicker
+            claudeEffort={claudeEffort}
+            onClaudeEffort={(id) => {
+              setClaudeEffort(id);
+              try {
+                localStorage.setItem("claudeEffort", id);
+              } catch {
+                /* remembered next time only */
+              }
+            }}
+            claudeModel={claudeModel}
+            onClaudeModel={(id) => {
+              setClaudeModel(id);
+              try {
+                localStorage.setItem("claudeModel", id);
+              } catch {
+                /* remembered next time only */
+              }
+            }}
+          />
+        </>
+      }
+      tabs={panelTabs}
+      composer={composerEl}
+      messages={chat}
+      live={liveReply}
+      writing={writing}
+      ready={setup?.agent ?? null}
+      onGo={(id) => goNode(id)}
+      onAnswer={(text) => void ask(text)}
+      onFocusBox={() => setComposerFocus((f) => f + 1)}
+      selection={nodeSel}
+      past={pastChats}
+      onClear={() => {
+        setChat([]);
+        setReceipt("");
+        void fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "DELETE" })
+          .then((r) => r.json())
+          .then((d: { past?: PastChat[] }) => setPastChats(d.past ?? []));
+      }}
+      onResume={(i) => {
+        setReceipt("");
+        void fetch(`/api/agent?board=${encodeURIComponent(board)}&past=${i}`, { method: "PUT" })
+          .then((r) => r.json())
+          .then((d: { messages?: ChatMessage[]; past?: PastChat[] }) => {
+            setChat(d.messages ?? []);
+            setPastChats(d.past ?? []);
+          });
+      }}
+      onClose={onClose}
+      onCheck={() => void fetch("/api/setup").then((r) => r.json()).then(setSetup)}
+      nodeOf={(id) => everyId.get(id)}
+    />
   );
   // Claude's placeholder is wired to the shot it is made from from the start, as the picture will be
   const thinkingWire = thinking?.from && thinking.page === pageId && byId.has(thinking.from) ? thinking : null;
@@ -4889,75 +4969,7 @@ function Canvas({
           />
 
           {rightOpen && showClaude ? (
-            <Chat
-              extra={
-                <>
-                  {!guest ? (
-                    <button
-                      className={`ghost${follow ? " on" : ""}`}
-                      title={follow ? "Following Claude: what Claude changes opens here" : "Follow Claude: watch what Claude changes, live"}
-                      aria-label="Follow Claude"
-                      onClick={() => {
-                        localStorage.setItem("follow-claude", follow ? "off" : "on");
-                        setFollow(!follow);
-                      }}
-                    >
-                      {Icon.eye}
-                    </button>
-                  ) : null}
-                  <ClaudePicker
-                    claudeEffort={claudeEffort}
-                    onClaudeEffort={(id) => {
-                      setClaudeEffort(id);
-                      try {
-                        localStorage.setItem("claudeEffort", id);
-                      } catch {
-                        /* remembered next time only */
-                      }
-                    }}
-                    claudeModel={claudeModel}
-                    onClaudeModel={(id) => {
-                      setClaudeModel(id);
-                      try {
-                        localStorage.setItem("claudeModel", id);
-                      } catch {
-                        /* remembered next time only */
-                      }
-                    }}
-                  />
-                </>
-              }
-              tabs={panelTabs}
-              composer={composerEl}
-              messages={chat}
-              live={liveReply}
-              writing={writing}
-              ready={setup?.agent ?? null}
-              onGo={(id) => goNode(id)}
-              onAnswer={(text) => void ask(text)}
-              onFocusBox={() => setComposerFocus((f) => f + 1)}
-              selection={nodeSel}
-              past={pastChats}
-              onClear={() => {
-                setChat([]);
-                setReceipt("");
-                void fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "DELETE" })
-                  .then((r) => r.json())
-                  .then((d: { past?: PastChat[] }) => setPastChats(d.past ?? []));
-              }}
-              onResume={(i) => {
-                setReceipt("");
-                void fetch(`/api/agent?board=${encodeURIComponent(board)}&past=${i}`, { method: "PUT" })
-                  .then((r) => r.json())
-                  .then((d: { messages?: ChatMessage[]; past?: PastChat[] }) => {
-                    setChat(d.messages ?? []);
-                    setPastChats(d.past ?? []);
-                  });
-              }}
-              onClose={() => toggleChat.current()}
-              onCheck={() => void fetch("/api/setup").then((r) => r.json()).then(setSetup)}
-              nodeOf={(id) => everyId.get(id)}
-            />
+            studio && studioChat ? null : chatFor(() => toggleChat.current())
           ) : rightOpen ? (
             <Inspector
               tabs={panelTabs}
@@ -5143,7 +5155,26 @@ function Canvas({
             )
           }
           themeToggle={<ThemeToggle className="st-ib" />}
+          chat={
+            guest
+              ? undefined
+              : {
+                  on: studioChat,
+                  width: panelW,
+                  cut: (c) => (studioCut.current = c),
+                  toggle: () =>
+                    setStudioChat((v) => {
+                      localStorage.setItem("studio-chat", v ? "off" : "on");
+                      return !v;
+                    }),
+                }
+          }
         />
+      ) : null}
+      {studio && studioChat && !studioAway && !guest ? (
+        <div className="studio-chat" style={{ width: panelW }}>
+          {chatFor(() => (localStorage.setItem("studio-chat", "off"), setStudioChat(false)))}
+        </div>
       ) : null}
       {beatsOpen ? (
         <BeatsDialog

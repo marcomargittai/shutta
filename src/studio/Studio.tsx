@@ -103,6 +103,8 @@ const I = memo(function I({ n }: { n: string }) {
     film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     speed: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>',
     stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>',
+    claude: '<path d="M12 3.5l1.9 5.2 5.6.3-4.4 3.5 1.5 5.4L12 14.8 7.4 17.9l1.5-5.4L4.5 9l5.6-.3z" stroke-linejoin="round"/>',
+    run: '<path d="M8 5.5v13l10-6.5z" stroke-linejoin="round"/><path d="M4 8v8"/>',
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] ?? "" }} />;
 });
@@ -2096,6 +2098,7 @@ export function Studio({
   web,
   onReview,
   reviewing,
+  chat,
 }: {
   board: string;
   videos: StudioVideo[];
@@ -2120,6 +2123,8 @@ export function Studio({
    * Claude). Those are left out of menus and the bar; `notice` is a plain line in the bar (where comments are kept).
    */
   web?: { notice?: string };
+  /** The board's Claude beside the Studio: whether it is open, the toggle, and how wide it is (the Studio gives way). */
+  chat?: { on: boolean; toggle: () => void; width: number; /** the cut open now, so what you ask beside the Studio is about it */ cut: (c: { id: string; film: string; path: string }) => void };
 }) {
   const [tabs, setTabs] = useState<Tab[]>(() => [{ ...open, edit: null, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
   const [cur, setCur] = useState(open.id);
@@ -2282,6 +2287,9 @@ export function Studio({
 
   // the saved edit of a tab, or the breakdown's own cut
   const editPath = (t: StudioVideo) => `studio/${board}/${safeId(t.id)}.json`;
+  useEffect(() => {
+    chat?.cut({ id: tab.id, film: tab.film, path: editPath(tab) });
+  }, [tab.id]); // eslint-disable-line
   useEffect(() => {
     const t = tab;
     if (t.edit) return;
@@ -3356,7 +3364,8 @@ export function Studio({
 
   return (
     <div
-      className={`studio-layer ${mode}${away ? " away" : ""}`}
+      className={`studio-layer ${mode}${away ? " away" : ""}${chat?.on ? " with-chat" : ""}`}
+      style={chat?.on && !away ? ({ "--chat": `${chat.width}px` } as React.CSSProperties) : undefined}
       onDragOver={(ev) => dragging && mode === "full" && ev.preventDefault()}
       onDrop={(ev) => {
         // drops inside the Studio never reach the board behind it
@@ -3536,6 +3545,11 @@ export function Studio({
           {web?.notice ? <span className="stx-web-notice">{web.notice}</span> : null}
           {/* the board has its own theme switch; the Studio on its own (web) keeps one here */}
           {web ? themeToggle : null}
+          {chat ? (
+            <button className={`st-ib tog${chat.on ? " on" : ""}`} onClick={chat.toggle} title="Claude  /" aria-label="Claude" aria-pressed={chat.on}>
+              <I n="claude" />
+            </button>
+          ) : null}
           <button className={`st-ib tog${lib ? " on" : ""}`} onClick={() => setLib((v) => !v)} title="Media  [" aria-label="Media" aria-pressed={lib}>
             <I n="left" />
           </button>
@@ -3813,6 +3827,13 @@ export function Studio({
             <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate for AI  C"} aria-label={noting ? "Cancel the annotation" : "Annotate for AI"} aria-pressed={noting}>
               <I n="note" />
             </button>
+            {/* open annotations: one click hands them all to Claude to carry out (shown only when there are some) */}
+            {onAsk && !noting && (e?.edit.notes ?? []).some((n) => !n.done) ? (
+              <button className="st-ib stx-runnotes" onClick={askAllNotes} title="Carry out the open annotations with Claude" aria-label="Carry out the open annotations">
+                <I n="run" />
+                <span className="mono">{(e?.edit.notes ?? []).filter((n) => !n.done).length}</span>
+              </button>
+            ) : null}
             {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
             <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
               <span className="p">

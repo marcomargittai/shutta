@@ -1,5 +1,10 @@
 /* Studio: a video broken down into a timeline. Tokens come from theme.css (light and dark). */
-.studio-layer { position: fixed; inset: 0; z-index: 900; pointer-events: none; }
+.studio-layer { position: fixed; inset: 0; z-index: 900; pointer-events: none; transition: right .32s cubic-bezier(.2, .8, .2, 1); }
+/* Claude beside the Studio: the Studio gives way on the right, the chat panel slides in there (App.tsx .studio-chat) */
+.studio-layer.with-chat { right: var(--chat); }
+.studio-chat { position: fixed; top: 0; right: 0; bottom: 0; z-index: 901; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); animation: st-chat-in .32s cubic-bezier(.2, .8, .2, 1) both; }
+.studio-chat > * { flex: 1; min-height: 0; }
+@keyframes st-chat-in { from { transform: translateX(100%); } }
 .studio-layer.full { pointer-events: auto; }
 .studio-scrim { position: absolute; inset: 0; background: var(--scrim, rgba(0,0,0,.35)); animation: st-fade .18s var(--ease, ease) both; }
 @keyframes st-fade { from { opacity: 0; } }
@@ -616,3 +621,7 @@ body.st-dragging .st-up.hot .st-up-zone::after { width: 100%; transition: width 
 .stw-grip:hover { color: var(--ink); }
 .stx-id { margin-left: 6px; padding: 1px 6px; border-radius: 999px; font: 500 10.5px/1.5 var(--font-mono, ui-monospace, monospace); color: var(--ink-muted); background: var(--surface-2); vertical-align: 1px; }
 .stx-id:hover { color: var(--ink); background: var(--surface-3); }
+
+/* the open annotations, run by Claude in one go: the icon and how many */
+.stx-runnotes { width: auto !important; padding: 0 8px 0 6px !important; gap: 3px; display: inline-flex; align-items: center; }
+.stx-runnotes .mono { font-size: 10px; color: inherit; }
