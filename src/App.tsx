@@ -4447,7 +4447,7 @@ function Canvas({
   );
 
   // The Claude panel: on the board's right, or beside the Studio (studioChat), the same conversation either way.
-  const chatFor = (onClose: () => void) => (
+  const chatFor = (onClose: () => void, beside = false) => (
     <Chat
       extra={
         <>
@@ -4486,7 +4486,7 @@ function Canvas({
           />
         </>
       }
-      tabs={panelTabs}
+      tabs={beside ? undefined : panelTabs}
       composer={composerEl}
       messages={chat}
       live={liveReply}
@@ -5173,7 +5173,7 @@ function Canvas({
       ) : null}
       {studio && studioChat && !studioAway && !guest ? (
         <div className="studio-chat" style={{ width: panelW }}>
-          {chatFor(() => (localStorage.setItem("studio-chat", "off"), setStudioChat(false)))}
+          {chatFor(() => (localStorage.setItem("studio-chat", "off"), setStudioChat(false)), true)}
         </div>
       ) : null}
       {beatsOpen ? (
