@@ -66,7 +66,7 @@ export class Engine {
   sy = 0;
   tool: Tool = "select";
   /** Main line: picture big, the sound folded into thin bands under it. Lanes: every sound lane full height. */
-  view: "main" | "lanes" = "main";
+  view: "main" | "lanes" = "lanes";
   /** A marked part of the timeline (I and O, or the range tool): loops, deletes, drags out as one piece. */
   range: [number, number] | null = null;
   snap = true;
@@ -2285,8 +2285,27 @@ export class Engine {
     g.fillStyle = c.ink;
     // bolder while the pointer is on it or it is dragged: it can be grabbed anywhere along its height
     const bold = this.hoverHead || this.op?.type === "scrub";
-    g.fillRect(px - (bold ? 1 : 0.5), 0, bold ? 2.5 : 1.5, H);
-    rr(g, px - 5, 2, 11, 12, 3);
+    g.fillRect(px - (bold ? 1.25 : 0.75), 0, bold ? 3 : 2, H);
+    // the handle: a rounded tab that narrows to a soft point on the line
+    const hx = px + 0.25,
+      hw = 7,
+      top = 1,
+      r = 4,
+      side = 10,
+      tip = 17;
+    g.beginPath();
+    g.moveTo(hx - hw + r, top);
+    g.lineTo(hx + hw - r, top);
+    g.quadraticCurveTo(hx + hw, top, hx + hw, top + r);
+    g.lineTo(hx + hw, side);
+    g.quadraticCurveTo(hx + hw, side + 1.6, hx + hw - 1.2, side + 2.6);
+    g.lineTo(hx + 1.6, tip - 0.8);
+    g.quadraticCurveTo(hx, tip + 0.4, hx - 1.6, tip - 0.8);
+    g.lineTo(hx - hw + 1.2, side + 2.6);
+    g.quadraticCurveTo(hx - hw, side + 1.6, hx - hw, side);
+    g.lineTo(hx - hw, top + r);
+    g.quadraticCurveTo(hx - hw, top, hx - hw + r, top);
+    g.closePath();
     g.fill();
     g.restore();
   }

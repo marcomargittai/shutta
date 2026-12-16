@@ -25,9 +25,13 @@
 /* a closed panel leaves only its divider at the edge: drag it back out to open the panel again */
 .studio.no-lib .st-lib { visibility: hidden; }
 .studio.no-insp .st-side { visibility: hidden; }
-.studio.no-lib { grid-template-columns: 0 7px minmax(0, 1fr) 7px var(--insp); }
-.studio.no-insp { grid-template-columns: var(--lib) 7px minmax(0, 1fr) 7px 0; }
-.studio.no-lib.no-insp { grid-template-columns: 0 7px minmax(0, 1fr) 7px 0; }
+/* opening and closing a panel slides it (only then: a drag on a divider follows the pointer at once). The widths are
+   typed custom properties so the grid's columns can glide; a closing panel stays visible until it has slid away. */
+@property --lib { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --insp { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.studio.slide { transition: --lib .32s cubic-bezier(.2, .8, .2, 1), --insp .32s cubic-bezier(.2, .8, .2, 1); }
+.studio.slide .st-lib, .studio.slide .st-side { overflow: hidden; transition: opacity .2s .08s; }
+.studio.slide.no-lib .st-lib, .studio.slide.no-insp .st-side { opacity: 0; transition: visibility 0s .32s, opacity .18s; }
 
 /* the Board tab: the Studio steps aside, its tabs stay as a dock over the board */
 .studio-layer.away, .studio-layer.full.away { pointer-events: none; }
@@ -200,11 +204,13 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 @keyframes st-sweep { from { left: -28%; } to { left: 100%; } }
 .st-zl { position: absolute; right: 12px; top: 10px; }
 .st-transport { display: flex; align-items: center; justify-content: center; gap: 4px; position: relative; }
-.studio .st-play { color: var(--ink) !important; }
-.st-play { width: 40px; height: 40px; border-radius: 999px; border: 0; background: transparent; color: var(--ink); display: grid; place-items: center; cursor: pointer; margin: 0 4px; padding: 0; }
-.st-play:hover { background: var(--surface-2); }
+.studio .st-play { color: var(--surface) !important; }
+/* Play: a filled round button, the glyph cut out of it in the surface colour */
+.st-play { width: 40px; height: 40px; border-radius: 999px; border: 0; background: var(--ink); color: var(--surface) !important; display: grid; place-items: center; cursor: pointer; margin: 0 4px; padding: 0; }
+.st-play:hover { background: var(--ink); opacity: .88; }
+.st-play:active { transform: scale(.96); }
 .st-play:focus-visible { outline: 1.5px solid var(--ink); outline-offset: 2px; }
-.st-play svg { width: 22px; height: 22px; display: block; shape-rendering: crispEdges; }
+.st-play svg { width: 24px; height: 24px; display: block; }
 .st-play svg path { shape-rendering: geometricPrecision; }
 .st-play .z, .st-play[data-playing="1"] .p { display: none; }
 .st-play[data-playing="1"] .z { display: grid; }
@@ -514,7 +520,7 @@ body.st-dragging .st-up {
 
 /* the timeline's grip sits under the middle of the picture, where the play button is */
 .st-div.h::after { left: calc(50% + (var(--lib) - var(--insp)) / 2); }
-.st-play { transition: background .12s; }
+.st-play { transition: opacity .12s, transform .12s; }
 /* the toolbar: the chosen tool is a raised chip in its pill, a switch that is on is a filled chip */
 .st-toolpill .st-ib.on { background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
 .st-ib:not(.on):hover { background: var(--surface-2); }
