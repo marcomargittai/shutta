@@ -5,3 +5,6 @@
 .support-row button { font-size: 12px; }
 .support-row .support-never { margin-left: auto; padding-left: 0; padding-right: 0; border: 0; background: none; color: var(--ink-faint); }
 .support-row .support-never:hover { color: var(--ink-muted); }
+.support-row .primary { display: inline-flex; align-items: center; gap: 5px; }
+.support-star { display: inline-flex; }
+.support-star svg { width: 13px; height: 13px; }

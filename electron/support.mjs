@@ -39,19 +39,27 @@ async function save() {
   await rename(tmp, f);
 }
 
-const view = (s) => ({ url: DONATE_URL, days: Math.floor((Date.now() - s.first) / DAY), sinceShown: s.shown ? Math.floor((Date.now() - s.shown) / DAY) : null, never: !!s.never, made: s.made ?? 0 });
+export const STAR_URL = "https://github.com/marcomargittai/shutta";
+
+const since = (t) => (t ? Math.floor((Date.now() - t) / DAY) : null);
+const view = (s) => ({ url: DONATE_URL, star: STAR_URL, days: Math.floor((Date.now() - s.first) / DAY), sinceShown: since(s.shown), never: !!s.never, made: s.made ?? 0, starred: !!s.starred, starAsked: s.starAsked ?? 0, sinceStar: since(s.starShown) });
 
 /** { url, days (since first start), sinceShown (days, or null), never, made }. */
 export async function supportState() {
   return view(await load());
 }
 
-/** Change it: { shown: true } (the card was shown now), { never: true }, { event: "made" } (one more made picture or clip). */
+/**
+ * Change it: { shown: true } (the support card was shown now), { never: true }, { event: "made" } (one more made
+ * picture or clip), { star: "asked" } (the GitHub star card was shown), { star: "done" } (they went to star it).
+ */
 export async function supportUpdate(body = {}) {
   const s = await load();
   if (body.shown) s.shown = Date.now();
   if (body.never) s.never = true;
   if (body.event === "made") s.made = (s.made ?? 0) + 1;
+  if (body.star === "asked") (s.starAsked = (s.starAsked ?? 0) + 1), (s.starShown = Date.now()), (s.shown = Date.now());
+  if (body.star === "done") s.starred = true;
   await save();
   return view(s);
 }
