@@ -274,13 +274,16 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
           </button>
         )}
       </header>
-      {!pins && trail.length > 1 ? (
+      {/* the shots you went through, as pictures to step back to; word searches are not steps (the field shows them) */}
+      {!pins && trail.some((s, i) => i > 0 && s.thumb) ? (
         <nav className="cz-trail" aria-label="Where you came from">
-          {trail.map((s, i) => (
-            <button key={i} className={i === trail.length - 1 ? "on" : ""} onClick={() => (setTrail(trail.slice(0, i + 1)), setQ(trail[i].q))} title={i ? "Shots like this one" : "Where you started"}>
-              {s.thumb ? <img src={s.thumb} alt="" /> : <span className="mono">Start</span>}
-            </button>
-          ))}
+          {trail.map((s, i) =>
+            s.thumb || i === 0 ? (
+              <button key={i} className={i === trail.length - 1 ? "on" : ""} onClick={() => (setTrail(trail.slice(0, i + 1)), setQ(trail[i].q))} title={s.thumb ? "Back to shots like this one" : "Back to where you started"} aria-label={s.thumb ? "Back to shots like this one" : "Back to where you started"}>
+                {s.thumb ? <img src={s.thumb} alt="" /> : <span aria-hidden="true">←</span>}
+              </button>
+            ) : null,
+          )}
         </nav>
       ) : null}
       <form
@@ -288,7 +291,8 @@ export function CosmosPanel({ seed, onBring, onClose, inline = false }: { seed: 
         onSubmit={(e) => {
           e.preventDefault();
           if (pins) setPinQ(q.trim());
-          else if (q.trim()) setTrail((tr) => [...tr, { q: q.trim() }]);
+          // typed words replace a typed search; only a shot you went to ("More like this") is a step to come back to
+          else if (q.trim()) setTrail((tr) => [...(tr[tr.length - 1]?.thumb || tr.length === 1 ? tr : tr.slice(0, -1)), { q: q.trim() }]);
         }}
       >
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={pins ? "Search your pins" : here.id ? "Or search Cosmos by words" : "Search Cosmos"} aria-label={pins ? "Search your pins" : "Search Cosmos"} />

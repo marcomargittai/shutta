@@ -74,7 +74,7 @@ import { addFeedback, flushOutbox } from "./feedback.mjs";
 import { candidates, listing, nameOf, publicHttp, splitPick, videosOnPage } from "./page-videos.mjs";
 import { activate as activateLicense, deactivate as deactivateLicense, plan, startLicense, validate as validateLicense } from "./license.mjs";
 import { startUpdates, update as updateNotice } from "./updates.mjs";
-import { tmpdir } from "node:os";
+import os, { tmpdir } from "node:os";
 import { createReadStream, existsSync, watch } from "node:fs";
 import { pipeline } from "node:stream";
 import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
@@ -538,6 +538,23 @@ async function cosmosBring(data, board, ids) {
  * Browse Cosmos from Shutta: shots like one shot (its element id), or found by words. Public, no sign-in needed.
  * Returns small tiles: { id, kind: image|video, thumb, video?, w, h, dur?, owner, url }, and a cursor for more.
  */
+/**
+ * The user's own Cosmos sign-in, when they made one for the Cosmos connector (`npx cosmos-mcp login`, kept in
+ * ~/.config/cosmos-mcp/config.json): with it, More like this searches as them, so results follow their own taste the
+ * way cosmos.so does, instead of the signed-out (popular) ranking. Read when the file changes.
+ */
+let cosmosAuth = { at: 0, value: null };
+async function cosmosSignIn() {
+  const file = path.join(os.homedir(), ".config", "cosmos-mcp", "config.json");
+  const s = await stat(file).catch(() => null);
+  if (!s) return null;
+  if (s.mtimeMs !== cosmosAuth.at) {
+    const d = JSON.parse(await readFile(file, "utf8").catch(() => "{}"));
+    cosmosAuth = { at: s.mtimeMs, value: typeof d.authorization === "string" && d.authorization ? d.authorization : null };
+  }
+  return cosmosAuth.value;
+}
+
 async function cosmosFind({ id, q, kind, cursor }) {
   const TILE = "fragment T on ElementTile { id owner { username } ... on MediaElementTile { media { __typename url width height ... on Video { duration thumbnail { url } } ... on AnimatedImage { video { url } } } } }";
   const like = !!id;
@@ -547,13 +564,21 @@ async function cosmosFind({ id, q, kind, cursor }) {
   const variables = like
     ? { elementIds: [Number(String(id).replace(/\D+/g, ""))], pageSize: 40, pageCursor: cursor || null }
     : { searchTerm: String(q ?? "").slice(0, 200), pageSize: 40, pageCursor: cursor || null, ...(kind === "video" ? { contentType: "VIDEO" } : kind === "image" ? { contentType: "IMAGE" } : {}) };
-  const res = await fetch(`https://api.cosmos.so/graphql?q=${like ? "ShuttaLike" : "ShuttaFind"}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-client-name": "cosmos-web", origin: "https://www.cosmos.so", referer: "https://www.cosmos.so/", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36" },
-    body: JSON.stringify({ operationName: like ? "ShuttaLike" : "ShuttaFind", query, variables }),
-    signal: AbortSignal.timeout(20000),
-  });
-  const d = await res.json().catch(() => null);
+  const ask = (auth) =>
+    fetch(`https://api.cosmos.so/graphql?q=${like ? "ShuttaLike" : "ShuttaFind"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-client-name": "cosmos-web", origin: "https://www.cosmos.so", referer: "https://www.cosmos.so/", "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36", ...(auth ? { authorization: auth } : {}) },
+      body: JSON.stringify({ operationName: like ? "ShuttaLike" : "ShuttaFind", query, variables }),
+      signal: AbortSignal.timeout(20000),
+    });
+  const auth = await cosmosSignIn();
+  let res = await ask(auth);
+  let d = await res.json().catch(() => null);
+  // a sign-in that ran out: the signed-out search, as before
+  if (auth && (res.status === 401 || res.status === 403 || d?.errors?.some((e) => /auth|login|unauthor/i.test(e?.message ?? "")))) {
+    res = await ask(null);
+    d = await res.json().catch(() => null);
+  }
   const page = like ? d?.data?.similarElementsV2 : d?.data?.searchElements;
   if (!page) throw new Error(d?.errors?.[0]?.message ? `Cosmos: ${d.errors[0].message}` : "Cosmos did not answer");
   const small = (u, w = 480) => {
