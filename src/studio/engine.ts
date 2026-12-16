@@ -93,6 +93,11 @@ export class Engine {
   private op: Op | null = null;
   /** Clips gliding into place after a drop: how far (seconds) each is still drawn from where it now is. */
   private slide = new Map<string, number>();
+  /**
+   * While main-line shots are dragged along the main line, the others step aside live (seconds of offset, easing from
+   * `cur` to `to`), so you see the new order before you let go, like an auto layout. Cleared on the drop.
+   */
+  private shove = new Map<string, { cur: number; to: number }>();
   /** Where the view glides to after a gesture left it out of bounds (a front trim of the first clip). */
   private ease: number | null = null;
   /** The pointer is on the playhead line (no drag going on): it is drawn a little bolder. */
@@ -1333,8 +1338,8 @@ export class Engine {
       const kinds = new Set(own0.map((c) => (c.kind === "audio" ? "audio" : "video")));
       const kind = kinds.size === 1 && !own0.some((c) => this.isMain(c)) ? [...kinds][0] : null;
       op.newAt = kind ? (this.inGap(y) && this.gap!.kind === kind ? this.gap!.at : this.edgeAt(y, kind)) : null;
-      // main-line pictures held on the main line: over the middle of another shot they go onto a layer above it
-      // (shown at once), near a seam they go in between
+      // main-line pictures held on the main line: the others reorder live around them; held up over another shot, they
+      // go onto a layer above it (shown at once)
       const wasLayer = !!op.layer;
       op.layer = null;
       op.seam = null;
@@ -1345,29 +1350,47 @@ export class Engine {
       if (pics.length && ownSound && pics.every((c) => op.orig.get(c.id)!.track === this.main) && mi >= 0) {
         // the main line's row, counting the opening above it (it pushes the row down while it is open)
         const top0 = this.trackY(mi) - (this.gap && this.gap.at <= mi ? this.gap.h : 0);
-        if (y >= top0 && y < this.trackY(mi) + this.th(this.edit.tracks[mi])) {
-          // (over the track headers nothing is under the pointer: the clips scrolled under them are out of sight)
-          const under = x < HW ? undefined : this.edit.clips.find((c) => c.track === this.main && !op.ids.includes(c.id) && x >= this.X(c.start) && x < this.X(end(c)));
-          if (under) {
-            const ux0 = this.X(under.start),
-              ux1 = this.X(end(under));
-            // a shot too narrow to aim at its middle is only ever a seam (passing over a row of quick cuts must not
-            // flick the clip onto a layer and back)
-            const b = ux1 - ux0 < 40 ? (ux1 - ux0) / 2 + 0.01 : Math.min(18, (ux1 - ux0) / 4);
-            if (x - ux0 < b) op.seam = under.start;
-            else if (ux1 - x <= b) op.seam = end(under);
-            else {
-              const a = Math.min(...pics.map((c) => op.orig.get(c.id)!.start)) + dt,
-                z = Math.max(...pics.map((c) => op.orig.get(c.id)!.start + c.dur)) + dt;
-              const above = this.edit.tracks[mi - 1];
-              const free = above && above.kind === "video" && !this.edit.clips.some((o) => o.track === above.id && !op.ids.includes(o.id) && o.start < z - 1e-4 && end(o) > a + 1e-4);
-              op.layer = { track: free ? above.id : null };
-              const pc = pics[0];
-              this.dropGhost = { track: free ? mi - 1 : mi, start: qf(op.orig.get(pc.id)!.start + dt), dur: pics.length > 1 ? z - a : pc.dur, pic: true, newTrack: !free, name: pics.length > 1 ? `${own0.length} clips` : pc.name };
-            }
+        const rowH = this.th(this.edit.tracks[mi]);
+        // Up into the strip above the main line (its top part, or just above it) over another shot: onto a layer.
+        // Anywhere else on the row: the shots reorder live around the held ones, no in-between states.
+        const upper = y >= top0 - 36 && y < top0 + rowH * 0.3;
+        const inRow = y >= top0 && y < this.trackY(mi) + rowH;
+        const under = upper && x >= HW ? this.edit.clips.find((c) => c.track === this.main && !op.ids.includes(c.id) && x >= this.X(c.start) && x < this.X(end(c))) : undefined;
+        if (under) {
+          const a = Math.min(...pics.map((c) => op.orig.get(c.id)!.start)) + dt,
+            z = Math.max(...pics.map((c) => op.orig.get(c.id)!.start + c.dur)) + dt;
+          const above = this.edit.tracks[mi - 1];
+          const free = above && above.kind === "video" && !this.edit.clips.some((o) => o.track === above.id && !op.ids.includes(o.id) && o.start < z - 1e-4 && end(o) > a + 1e-4);
+          op.layer = { track: free ? above.id : null };
+          const pc = pics[0];
+          this.dropGhost = { track: free ? mi - 1 : mi, start: qf(op.orig.get(pc.id)!.start + dt), dur: pics.length > 1 ? z - a : pc.dur, pic: true, newTrack: !free, name: pics.length > 1 ? `${own0.length} clips` : pc.name };
+        } else if (inRow || upper) {
+          // the others as they would sit without the held shots, then the held block slotted in by its middle
+          const others = this.edit.clips.filter((c) => c.track === this.main && !op.ids.includes(c.id)).sort((p, q) => p.start - q.start);
+          const D = pics.reduce((n, c) => n + c.dur, 0);
+          const before = (o: Clip) => pics.filter((c) => op.orig.get(c.id)!.start < o.start).reduce((n, c) => n + c.dur, 0);
+          const a = Math.min(...pics.map((c) => op.orig.get(c.id)!.start)) + dt;
+          const mid = a + D / 2;
+          let slot = 0;
+          for (const o of others) if (o.start - before(o) + o.dur / 2 < mid) slot++;
+          op.seam = slot < others.length ? others[slot].start : others.length ? end(others[others.length - 1]) : null;
+          others.forEach((o, k) => {
+            const to = -before(o) + (k >= slot ? D : 0);
+            const sh = this.shove.get(o.id);
+            if (sh) sh.to = to;
+            else this.shove.set(o.id, { cur: 0, to });
+          });
+          // their own sound and anything attached moves with them on screen
+          for (const k of this.edit.clips) if (k.attach && !op.ids.includes(k.id) && this.shove.has(k.attach)) {
+            const to = this.shove.get(k.attach)!.to;
+            const sh = this.shove.get(k.id);
+            if (sh) sh.to = to;
+            else this.shove.set(k.id, { cur: 0, to });
           }
         }
       }
+      // off the main line: the others go back to their places
+      if (op.seam == null) for (const sh of this.shove.values()) sh.to = 0;
       if (op.layer) this.openGap(op.layer.track ? null : mi, "video");
       else this.openGap(op.newAt ?? null, kind ?? "audio");
       if (wasLayer && !op.layer) this.dropGhost = null;
@@ -1423,7 +1446,8 @@ export class Engine {
     this.op = null;
     // a drop: where everything was drawn as it was let go, so what the main line moves when it closes up (and the
     // dropped clips going into their place) glides there instead of jumping
-    const was = op?.type === "move" && op.moved ? new Map(this.edit.clips.map((c) => [c.id, c.start])) : null;
+    const was = op?.type === "move" && op.moved ? new Map(this.edit.clips.map((c) => [c.id, c.start + (this.shove.get(c.id)?.cur ?? 0)])) : null;
+    this.shove.clear();
     this.snapLine = null;
     if (op?.type === "move" && op.newAt != null) {
       // let go over the opening: the clips go onto a new lane right there
@@ -1927,6 +1951,16 @@ export class Engine {
       if (gp.h === 0 && gp.to === 0) this.gap = null;
       else if (gp.h !== gp.to) this.dirty();
     }
+    if (this.shove.size) {
+      let moving = false;
+      for (const [id, sh] of this.shove) {
+        const d = sh.to - sh.cur;
+        if (Math.abs(d) * this.pps < 0.4) sh.cur = sh.to;
+        else (sh.cur += d * 0.28), (moving = true);
+        if (!this.op && sh.cur === 0 && sh.to === 0) this.shove.delete(id);
+      }
+      if (moving) this.dirty();
+    }
     if (this.slide.size) {
       for (const [id, d] of this.slide) {
         const n = d * 0.72;
@@ -2031,18 +2065,6 @@ export class Engine {
       g.globalAlpha = 1;
       g.fillRect(Math.round(a), this.top, 1.5, H - this.top);
       g.fillRect(Math.round(b) - 1, this.top, 1.5, H - this.top);
-    }
-    // a main-line shot held near a seam: where it goes in
-    const sop = this.op;
-    const smi = this.edit.tracks.findIndex((t) => t.id === this.main);
-    if (sop?.type === "move" && sop.seam != null && smi >= 0) {
-      const sx = Math.round(this.X(sop.seam));
-      const sy = this.trackY(smi),
-        sh = this.th(this.edit.tracks[smi]);
-      g.fillStyle = c.ink;
-      g.fillRect(sx - 1.5, sy + 1, 3, sh - 2);
-      g.fillRect(sx - 5, sy + 1, 10, 2);
-      g.fillRect(sx - 5, sy + sh - 3, 10, 2);
     }
     // drop preview: solid, named, never thinner than 24 px
     const gh = this.dropGhost;
@@ -2312,7 +2334,7 @@ export class Engine {
   private drawClip(g: CanvasRenderingContext2D, cl: Clip, y: number, h: number, dim: boolean) {
     const { c } = this;
     // a clip that just jumped (the main line closing up after a drop) glides the rest of the way
-    const off = this.slide.get(cl.id) ?? 0;
+    const off = (this.slide.get(cl.id) ?? 0) + (this.shove.get(cl.id)?.cur ?? 0);
     const x0 = this.X(cl.start + off),
       x1 = this.X(end(cl) + off);
     if (x1 < HW || x0 > this.W) return;
