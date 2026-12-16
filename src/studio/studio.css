@@ -625,3 +625,7 @@ body.st-dragging .st-up.hot .st-up-zone::after { width: 100%; transition: width 
 /* the open annotations, run by Claude in one go: the icon and how many */
 .stx-runnotes { width: auto !important; padding: 0 8px 0 6px !important; gap: 3px; display: inline-flex; align-items: center; }
 .stx-runnotes .mono { font-size: 10px; color: inherit; }
+
+/* Dark: the picture and the timeline sit on near-black, the side panels (Media, Details, Claude) a step lighter */
+:root[data-theme="dark"] .studio { background: #111111; }
+:root[data-theme="dark"] .st-lib, :root[data-theme="dark"] .st-side, :root[data-theme="dark"] .studio-chat { background: #1a1a1a; }
