@@ -270,6 +270,20 @@ export function arrangeSection(section: Node, all: Node[], layout: number) {
 
 const FLOW = { pad: 40, top: 40, gx: 24, gy: 64 };
 
+/**
+ * The one default size of a picture or clip card for its shape (round 20): a new image or video node and every
+ * breakdown shot are this size, so cards of the same shape match. Every shape gets the same area as a 320 x 180 card
+ * (16:9 is 320 x 180, 9:16 is 180 x 320, a square 240 x 240).
+ */
+export const CARD_AREA = 320 * 180;
+export function cardSize(aspect: number): { w: number; h: number } {
+  const a = Number.isFinite(aspect) && aspect > 0 ? Math.min(4, Math.max(0.25, aspect)) : 16 / 9;
+  const w = Math.round(Math.sqrt(CARD_AREA * a));
+  return { w, h: Math.round(w / a) };
+}
+/** Widths breakdowns used to give their shots before every card had one size; such a shot takes the new size. */
+const OLD_SHOT_W = new Set([240, 150]);
+
 /** The film a section stands for: its whole-film video, when it also holds shots. */
 export function filmOfSection(sec: Node, all: Node[]) {
   if (sec.type !== "section") return undefined;
@@ -366,7 +380,36 @@ export function flowFilms(all: Node[], only?: Set<string>): Node[] {
     if (sec.type !== "section" || sec.flow === false || (only && !only.has(sec.id))) continue;
     if (!cutOfSection(sec, all)) continue;
     const kids = all.filter((n) => n.in === sec.id);
-    const frames = framesInOrder(sec, all);
+    // a breakdown shot still at an old default size takes the one card size for its shape
+    const frames = framesInOrder(sec, all).map((n) => {
+      if (n.type !== "image" || !/-shot-\d+$/.test(n.id) || !OLD_SHOT_W.has(n.w) || !n.h) return n;
+      const size = cardSize(n.w / n.h);
+      moved.set(n.id, { ...moved.get(n.id), ...size });
+      return { ...n, ...size };
+    });
+    // every card in a film's section has the film's shape: one of another shape is letterboxed in it (its own kept in `ar`)
+    const whole = kids.find((n) => n.type === "video" && n.whole && n.w > 0 && n.h > 0);
+    const first = frames[0];
+    const filmAr = whole ? whole.w / whole.h : first ? (first.ar ?? first.w / first.h) : 0;
+    if (filmAr > 0)
+      for (let i = 0; i < frames.length; i++) {
+        const n = frames[i];
+        const own = n.ar ?? n.w / n.h;
+        if (!(own > 0)) continue;
+        if (Math.abs(own / filmAr - 1) < 0.02) {
+          if (n.ar != null) {
+            moved.set(n.id, { ...moved.get(n.id), ar: undefined });
+            frames[i] = { ...n, ar: undefined };
+          }
+          continue;
+        }
+        if (n.ar === own && Math.abs(n.w / n.h - filmAr) < 0.02) continue;
+        // the size of the film's own cards beside it (else a card of the film's shape)
+        const like = frames.find((f) => f.ar == null && Math.abs(f.w / f.h / filmAr - 1) < 0.02);
+        const size = like ? { w: like.w, h: like.h } : cardSize(filmAr);
+        moved.set(n.id, { ...moved.get(n.id), ...size, ar: own });
+        frames[i] = { ...n, ...size, ar: own };
+      }
     const head = kids.filter((n) => !frames.includes(n) && !hiddenOnBoard(n, all)).sort((a, b) => a.y - b.y || a.x - b.x);
     const widest = Math.max(240, ...frames.map((n) => n.w), ...head.map((n) => n.w));
     const w = Math.max(sec.w, widest + 2 * FLOW.pad);
@@ -400,8 +443,22 @@ export function flowFilms(all: Node[], only?: Set<string>): Node[] {
     const h = Math.max(160, y - FLOW.gy + FLOW.gy / 2 + FLOW.pad - sec.y - 20);
     if (h !== sec.h || w !== sec.w) moved.set(sec.id, { w, h });
   }
+  // a card taken out of a film's section takes its own shape again
+  if (!only)
+    for (const n of all) {
+      if (n.ar == null || moved.has(n.id)) continue;
+      const sec = n.in ? all.find((s) => s.id === n.in) : undefined;
+      if (sec && sec.type === "section" && sec.flow !== false && !sec.wall && cutOfSection(sec, all)) continue;
+      moved.set(n.id, { ...sameArea(n.w * n.h, n.ar), ar: undefined });
+    }
   return moved.size ? all.map((n) => (moved.has(n.id) ? { ...n, ...moved.get(n.id) } : n)) : all;
 }
+
+/** A card of this shape with the same area. */
+const sameArea = (area: number, ar: number) => {
+  const w = Math.round(Math.sqrt(area * ar));
+  return { w, h: Math.round(w / ar) };
+};
 
 /**
  * Put a film section's frames in this order (ids first, in that order; the rest after, as they are), then lay it out.

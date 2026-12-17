@@ -169,7 +169,8 @@ body.st-dragging .studio.full .st-status { display: none; }
 .st-chip { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px 0 6px; border-radius: 999px; background: var(--surface-2); cursor: grab; border: 0; }
 .st-chip:hover { background: var(--surface-3); }
 .st-chip.more { cursor: pointer; font-size: 11px; color: var(--ink-muted); }
-.st-skel { width: 52px; height: 92px; border-radius: var(--r-s, 6px); background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: st-shimmer 1.2s linear infinite; }
+/* round 8 (F3): skeletons take the shared shimmer (src/shimmer.css) */
+.st-skel { width: 52px; height: 92px; border-radius: var(--r-s, 6px); --shim-base: var(--surface-2); --shim-band: var(--surface-3); }
 @keyframes st-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .st-skel, .st-thumb.wait, .st-loadbar.sweep i { animation: none; } }
 .st-quiet { color: var(--ink-muted); margin: 0; }
@@ -196,12 +197,15 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 .st-vhost video.on, .st-still.on { visibility: visible; }
 .st-pic { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 /* a film being prepared: its own frame, dimmed, a thin bar and a rough time; fades away when the light copy plays */
-.st-prep { position: absolute; inset: 0; z-index: 2; background: #000; transition: opacity .35s ease-out; }
+.st-prep { position: absolute; inset: 0; z-index: 2; overflow: hidden; background: #0b0b0b; transition: opacity .35s ease-out; }
 .st-prep.out { opacity: 0; pointer-events: none; }
-.st-prep img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity .5s ease-out; filter: saturate(.6); }
-.st-prep img.in { opacity: .38; }
-.st-prep-foot { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(320px, 72%); display: grid; justify-items: center; gap: 9px; text-align: center; }
-.st-prep-label { font: 500 11px/1.3 "TV Mono", ui-monospace, monospace; text-transform: uppercase; letter-spacing: .06em; color: rgba(255,255,255,.72); }
+/* F2: the film's own picture, soft and blurred, under the shared shimmer; one calm line in Shutta's font */
+.st-prep-sketch { position: absolute; inset: -24px; background-size: cover; background-position: center; filter: blur(18px) saturate(.8); opacity: .5; }
+.st-prep img { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; opacity: 0; transition: opacity .6s ease-out; filter: blur(22px) saturate(.75); }
+.st-prep img.in { opacity: .55; }
+.st-prep-shine { position: absolute; inset: 0; }
+.st-prep-foot { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); width: min(260px, 72%); display: grid; justify-items: center; gap: 9px; text-align: center; z-index: 2; }
+.st-prep-label { font: 500 12.5px/1.35 var(--font-sans); letter-spacing: 0; color: rgba(255,255,255,.7); text-shadow: 0 1px 8px rgba(0,0,0,.4); }
 .st-prep-err { font-size: 12px; line-height: 1.4; color: rgba(255,255,255,.55); }
 .st-loadbar { position: relative; display: block; width: 100%; height: 2px; border-radius: 2px; overflow: hidden; background: rgba(255,255,255,.16); }
 .st-loadbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: rgba(255,255,255,.85); transition: width .8s linear; }
@@ -263,7 +267,9 @@ body.st-resizing, body.st-resizing * { cursor: grabbing !important; }
 /* the timeline while its shots are found: rows at their real heights, soft blocks where the clips will be */
 .st-tlwait { position: absolute; inset: 0; z-index: 1; background: var(--surface); overflow: hidden; animation: st-fade .2s both; }
 .st-tlwait-top { display: flex; align-items: center; padding-left: 12px; border-bottom: 1px solid var(--line); }
-.st-tlwait-top .mono { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.st-tlwait.failed .st-skel { opacity: .35; }
+.st-tlwait.failed .st-skel::after { animation: none; opacity: 0; }
+.st-tlwait-label { font: 400 12px/1.3 var(--font-sans); color: var(--ink-muted); }
 .st-tlwait-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
 .st-tlwait-head { flex: none; display: flex; align-items: center; padding-left: 12px; border-right: 1px solid var(--line); }
 .st-tlwait-clips { flex: 1; display: flex; gap: 3px; padding: 4px 24% 4px 3px; min-width: 0; }
@@ -492,6 +498,8 @@ body.st-dragging .st-up {
 .stx-film > header { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px 0; }
 .stx-film-head { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; border: 0; background: none; padding: 4px; border-radius: var(--r-s, 6px); cursor: pointer; text-align: left; color: var(--ink); }
 .stx-film-head:hover { background: var(--surface-3); }
+.stx-film-head[draggable="true"] { cursor: grab; }
+.stx-film-head[draggable="true"]:active { cursor: grabbing; }
 .stx-film-head b { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .stx-film-meta { font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; }
 .stx-film-chev { display: grid; align-self: center; color: var(--ink-muted); transform: rotate(90deg); transition: transform .15s var(--ease, ease); }
@@ -636,3 +644,4 @@ body.st-dragging .st-up.hot .st-up-zone::after { width: 100%; transition: width 
 /* flatter controls, ElevenLabs-like: 8 px corners, quiet fills */
 .studio .st-ib { border-radius: 8px; }
 .studio .st-toolpill { border-radius: 10px; }
+.st-prep-probe { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }

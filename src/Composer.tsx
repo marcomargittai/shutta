@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { dropLook, fileLook, useChatRefs, useChatCards, type ChatFile } from "./chatRefs";
+import { AttachThumbs } from "./ChatBar";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { src } from "./Item";
 import { cleanParams, MODELS, modelOf, priceKey, type Model } from "./make";
 import { useDismiss } from "./dismiss";
-import { useMentionPicker } from "./Mentions";
+import { plainMentions } from "./mentionText";
+import { MentionField, useMentionPicker, type MentionHandle } from "./Mentions";
 import { FileChip } from "./Chat";
 import type { Node } from "./types";
 
@@ -144,7 +147,13 @@ export function Composer({
   chatShown = false,
   onDismiss,
   board,
+  placeholder,
+  foot,
 }: {
+  /** The box's own words when empty (beside the Studio: what to change in the cut). */
+  placeholder?: string;
+  /** More in the box's foot, after the + (Claude's model and effort, beside the Studio). */
+  foot?: React.ReactNode;
   /** The board: files dropped in the box are uploaded to media/<board>/chat/ for Claude to read. */
   board?: string;
   /** The conversation is open in the right panel: the line above the bar is not needed. */
@@ -174,7 +183,8 @@ export function Composer({
 }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState("");
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<MentionHandle>(null);
+  const inputEl = useMemo(() => ({ get current() { return input.current?.el ?? null; } }) as RefObject<HTMLDivElement | null>, []);
   useEffect(() => {
     if (focus) input.current?.focus();
   }, [focus]);
@@ -188,7 +198,7 @@ export function Composer({
     const t = setTimeout(() => setFaded(receipt), 6000);
     return () => clearTimeout(t);
   }, [receipt, writing]);
-  const picker = useMentionPicker(input, setText);
+  const picker = useMentionPicker(inputEl, setText);
   const model = modelOf(draft.model);
   const params = draft.params ?? {};
   const set = (patch: Draft) => onDraft({ ...draft, ...patch });
@@ -212,14 +222,17 @@ export function Composer({
   const claude = !setup || setup.agent.ready;
   const missing = setup && (!setup.key || !setup.agent.ready);
   // Files for Claude: dropped, pasted or picked; uploaded at once, sent with the next message. Not put on the board.
-  const [files, setFiles] = useState<{ key: string; name: string; path?: string; error?: boolean }[]>([]);
+  const [files, setFiles] = useState<ChatFile[]>([]);
+  const wrap = useRef<HTMLDivElement>(null);
+  useChatRefs(wrap, board, setFiles);
+  useChatCards(wrap, setFiles);
   const [dropping, setDropping] = useState(false);
   const picker2 = useRef<HTMLInputElement>(null);
   const attach = (list: File[]) => {
     if (!board || !list.length) return;
     for (const file of list) {
       const key = `${file.name}-${crypto.randomUUID().slice(0, 6)}`;
-      setFiles((f) => [...f, { key, name: file.name }]);
+      setFiles((f) => [...f, { key, name: file.name, ...fileLook(file) }]);
       void fetch(`/api/upload?path=${encodeURIComponent(`media/${board}/chat`)}&name=${encodeURIComponent(file.name)}`, { method: "POST", body: file })
         .then(async (r) => {
           if (!r.ok) throw new Error(String(r.status));
@@ -239,31 +252,20 @@ export function Composer({
     if (claude || askOnly) onAsk(t || "Here are some files.", ready.length ? ready : undefined);
     else onRun(t);
     setText("");
-    if (claude || askOnly) setFiles([]);
-    if (input.current) input.current.style.height = "";
+    if (claude || askOnly) {
+      files.forEach(dropLook);
+      setFiles([]);
+    }
   };
   const run = () => {
     if (askOnly) return;
     onRun(text.trim());
     setText("");
   };
-  const voice = useVoice((said) => {
-    setText((t) => (t ? `${t} ${said}` : said));
-    input.current?.focus();
-  });
   const toggle = (key: string) => setOpen(open === key ? "" : key);
-  // The settings, folded behind one chip: its label is the few that matter (ratio, size, versions), the menu holds all.
-  const summary = [
-    ...(model?.params ?? [])
-      .filter((p) => p.options && ["aspect_ratio", "resolution", "quality", "duration_secs"].includes(p.name))
-      .map((p) => ({ name: p.name, v: params[p.name] ?? p.default }))
-      .filter(({ v }) => v !== undefined && v !== "auto")
-      .map(({ name, v }) => show(name, v!)),
-    ...(model?.kind === "video" ? [] : [`×${count}`]),
-  ].join(" · ");
-
   return (
     <div
+      ref={wrap}
       className={`composer-wrap${dropping ? " cs-dropping" : ""}`}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
@@ -313,13 +315,7 @@ export function Composer({
             ))}
           </div>
         ) : null}
-        {files.length ? (
-          <div className="cs-files">
-            {files.map((f) => (
-              <FileChip key={f.key} path={f.path ?? f.name} busy={!f.path && !f.error} error={f.error} onRemove={() => setFiles((all) => all.filter((x) => x.key !== f.key))} />
-            ))}
-          </div>
-        ) : null}
+        <AttachThumbs files={files} setFiles={setFiles} className="cp-thumbs" />
         {board ? (
           <input
             ref={picker2}
@@ -333,10 +329,9 @@ export function Composer({
           />
         ) : null}
         {picker.popup}
-        <textarea
+        <MentionField
           ref={input}
           className="cp-input"
-          rows={1}
           value={text}
           onPaste={(e) => {
             const pasted = [...e.clipboardData.files];
@@ -344,12 +339,10 @@ export function Composer({
             e.preventDefault();
             attach(pasted);
           }}
-          placeholder={askOnly ? "Ask Claude about this page" : claude ? (attached.length ? "Say what to make from this, or what to change" : "Say what you want to see, or ask Claude anything") : "Describe the picture to make"}
-          onChange={(e) => {
-            setText(e.target.value);
-            picker.check();
-            e.target.style.height = "auto";
-            e.target.style.height = `${Math.min(160, e.target.scrollHeight)}px`;
+          placeholder={placeholder ?? (askOnly ? "Ask Claude about this page" : claude ? (attached.length ? "Say what to make from this, or what to change" : "Say what you want to see, or ask Claude anything") : "Describe the picture to make")}
+          onChange={(t) => {
+            setText(t);
+            requestAnimationFrame(() => picker.check());
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -372,6 +365,7 @@ export function Composer({
               {Icon.plus}
             </button>
           ) : null}
+          {foot}
           {askOnly ? null : (
             <Pop id="add" open={open} onToggle={toggle} label="" icon={Icon.plus} title="Add to the board, or a file for Claude">
               <div className="cp-choices add-choices">
@@ -411,45 +405,6 @@ export function Composer({
               </div>
             </Pop>
           )}
-          {askOnly ? null : (
-          <Pop id="model" open={open} onToggle={toggle} label={model ? model.name.replace(/^Google\s+/, "") : "Claude picks"} caret title={model ? `Model: ${model.name}` : "Model"}>
-            <ModelList
-              current={draft.model}
-              allowAuto
-              onPick={(m, kind) => {
-                set(m ? { model: m.id, params: cleanParams(m.id, params), count: kind === "video" ? 1 : draft.count } : { model: undefined });
-                setOpen("");
-              }}
-            />
-            {credits?.balance ? (
-              <div className="cp-models-credits">
-                <CreditsRing balance={credits.balance} each={costs && each !== undefined ? each : undefined} rough={rough} runs={runs} />
-                <span>
-                  {credits.balance.left.toLocaleString()} of {credits.balance.limit.toLocaleString()} ElevenLabs credits left
-                </span>
-              </div>
-            ) : null}
-          </Pop>
-          )}
-          {askOnly ? null : (
-            <Pop id="settings" open={open} onToggle={toggle} label={summary} icon={Icon.sliders} title={model ? `Settings for ${model.name}: ratio, size, versions and the rest` : "Versions per picture"} className="cp-set-chip">
-              <div className="cp-settings">
-                {model?.kind === "video" ? null : (
-                  <div className="cp-setting">
-                    <span>Versions</span>
-                    <div className="cp-seg">
-                      {[1, 2, 3, 4].map((n) => (
-                        <button key={n} className={count === n ? "on" : ""} onClick={() => set({ count: n })}>
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {model ? <Settings model={model} params={params} onChange={(p) => set({ params: p })} /> : <p className="cp-note">Claude picks the model and its settings. Pick a model to set them yourself.</p>}
-              </div>
-            </Pop>
-          )}
           {setup && !setup.key && !askOnly ? (
             <button className="cp-chip warn" onClick={onSetup}>
               Add ElevenLabs key
@@ -462,15 +417,6 @@ export function Composer({
           ) : null}
           <span className="cp-gap" />
           {credits?.balance && !askOnly && costs && text.trim() && each !== undefined ? <CreditsRing balance={credits.balance} each={each} rough={rough} runs={runs} /> : null}
-          <button
-            className={`icon cp-mic ${voice.state}`}
-            title={voice.state === "denied" ? "Allow the microphone for Shutta in System Settings" : "Hold to talk  ⌥Space"}
-            onPointerDown={voice.start}
-            onPointerUp={voice.stop}
-            onPointerLeave={() => voice.state === "listening" && voice.stop()}
-          >
-            {voice.state === "working" ? <span className="cp-dot" /> : Icon.mic}
-          </button>
           {writing ? (
             <button className="icon cp-send" onClick={onStop} title="Stop  Esc">
               {Icon.stop}
@@ -516,7 +462,7 @@ export function ClaudePicker({ claudeModel, onClaudeModel, claudeEffort, onClaud
               </button>
             ))}
           </div>
-          <p>Claude writes your prompts and changes the board. Pictures and clips use the model in the bar below.</p>
+          <p>Claude writes your prompts and changes the board. Pictures and clips are made by nodes on the board.</p>
         </div>
       </Pop>
     </span>
@@ -531,7 +477,7 @@ function label(n: Node) {
   if (n.type === "doc") return n.title || "Document";
   if (n.type === "text") return (n.text ?? "Text").split("\n")[0].slice(0, 30);
   if (n.type === "generate") return (n.caption || "Prompt card").split("\n")[0].slice(0, 30);
-  if (n.type === "note") return (n.text ?? "Note").split("\n")[0].slice(0, 30);
+  if (n.type === "note") return plainMentions(n.text ?? "Note").split("\n")[0].slice(0, 30);
   return n.name ? `@${n.name}` : n.caption?.split("\n")[0].slice(0, 30) || (n.type === "image" ? "Picture" : n.type === "video" ? "Clip" : n.type === "link" ? "Link" : n.type);
 }
 
@@ -754,64 +700,4 @@ function Settings({ model, params, only, onChange }: { model: Model; params: Rec
       ) : null}
     </>
   );
-}
-
-/**
- * Hold to talk: records while the button (or ⌥Space) is held, then local Whisper turns it into text.
- * The text lands in the box and waits for Enter, so you can read it first.
- */
-export function useVoice(onText: (t: string) => void) {
-  const [state, setState] = useState<"idle" | "listening" | "working" | "denied">("idle");
-  const rec = useRef<MediaRecorder | null>(null);
-  const chunks = useRef<Blob[]>([]);
-  const latest = useRef(onText);
-  latest.current = onText;
-  const start = async () => {
-    if (rec.current) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const r = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      chunks.current = [];
-      r.ondataavailable = (e) => chunks.current.push(e.data);
-      r.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        rec.current = null;
-        const blob = new Blob(chunks.current, { type: "audio/webm" });
-        if (blob.size < 2000) return setState("idle");
-        setState("working");
-        try {
-          const res = await fetch("/api/transcribe", { method: "POST", body: blob });
-          const d = (await res.json()) as { text?: string; error?: string };
-          if (d.text) latest.current(d.text);
-        } finally {
-          setState("idle");
-        }
-      };
-      rec.current = r;
-      r.start();
-      setState("listening");
-    } catch {
-      setState("denied");
-    }
-  };
-  const stop = () => rec.current?.state === "recording" && rec.current.stop();
-  useEffect(() => {
-    // ⌥Space held anywhere (outside a text field) talks too.
-    const down = (e: KeyboardEvent) => {
-      if (e.code === "Space" && e.altKey && !e.repeat) {
-        e.preventDefault();
-        void start();
-      }
-    };
-    const up = (e: KeyboardEvent) => {
-      if (e.code === "Space" || e.key === "Alt") stop();
-    };
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-    return () => {
-      window.removeEventListener("keydown", down, true);
-      window.removeEventListener("keyup", up, true);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return { state, start: () => void start(), stop };
 }

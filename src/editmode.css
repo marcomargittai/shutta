@@ -1,0 +1,186 @@
+/*
+ * Edit mode (src/EditMode.tsx): the Studio as a mode of the board. Under `body.fb-edit` the Studio stops being a
+ * window over the board: its pieces float on the board like the board's own chrome. The library is the card on the
+ * left (where Structure was), the timeline the card along the bottom (where the tool pill and chat bar were), "Board /
+ * cut" the group top left, Export joins the group top right, and the viewer is placed over the film's section by
+ * EditMode (--em-vw, --em-vh, --em-vt, --em-vr on .studio-layer). Loaded after the Studio's own styles, so it wins.
+ */
+
+/* the board's chrome makes way (fades, so a quick Esc brings it straight back) */
+/* (round 8: the board's group top left stays; the film's crumb grows in after it, FilmCrumb in Studio.tsx) */
+body.fb-edit-chrome .sidebar.fl-structure,
+body.fb-edit-chrome .dock.fl-bottom { opacity: 0; pointer-events: none; transition: opacity .2s var(--ease, ease); }
+body.fb-edit-chrome .dock.fl-bottom { transform: translateX(-50%) translateY(6px) scale(.98); transition: opacity .2s var(--ease, ease), transform .2s var(--ease, ease); }
+body:not(.fb-edit-chrome) .sidebar.fl-structure,
+body:not(.fb-edit-chrome) .dock.fl-bottom,
+body:not(.fb-edit-chrome) .fl-corner { transition: opacity .28s var(--ease, ease) .12s, transform .28s var(--ease, ease) .12s; }
+
+/* leaving (round 8, B3): the Structure card and the dock fade in only as the Studio's cards arrive on their places
+   (EditMode foldChrome), so the library card and the Structure read as one card changing, never two at once */
+body.em-leaving:not(.fb-edit-chrome) .sidebar.fl-structure,
+body.em-leaving:not(.fb-edit-chrome) .dock.fl-bottom { transition: opacity .18s var(--ease, ease) .22s, transform .24s var(--ease, ease) .18s; }
+
+/* the Studio: no window, no scrim; under the board's floating panels, over the board */
+body.fb-edit .studio-layer { z-index: 10; pointer-events: none; right: 0 !important; }
+body.fb-edit .studio-layer .studio-scrim,
+body.fb-edit .studio-layer .st-up { display: none; }
+body.fb-edit .studio.el {
+  position: fixed; inset: 0; display: block; overflow: visible; pointer-events: none;
+  background: transparent !important; border-radius: 0; box-shadow: none; animation: none;
+}
+/* the timeline runs the whole width along the bottom; the library card stops above it (--em-lib-b) and scrolls */
+body.fb-edit .studio.el { --em-lib-b: calc(var(--tl) + 24px); }
+body.fb-edit .studio.el.tl-folded { --em-lib-b: 78px; }
+/* the library card: rail and panel on one card (the card is the Studio's ::before, so the morph can grow it) */
+body.fb-edit .studio.el::before {
+  content: ""; position: fixed; left: 12px; top: 65px; bottom: var(--em-lib-b); width: calc(64px + var(--lib)); z-index: 1;
+  background: var(--el-bg); border-radius: 16px; box-shadow: 0 0 0 1px var(--fl-ring), var(--fl-shadow); pointer-events: none;
+}
+body.fb-edit .studio.el .el-rail {
+  position: fixed; left: 12px; top: 65px; bottom: var(--em-lib-b); width: 64px; z-index: 2; pointer-events: auto;
+  background: transparent; border-right: 1px solid var(--el-line); border-radius: 16px 0 0 16px;
+}
+body.fb-edit .studio.el .st-lib {
+  position: fixed; left: 76px; top: 65px; bottom: var(--em-lib-b); width: var(--lib); z-index: 2; pointer-events: auto;
+  background: transparent; border-right: 0; border-radius: 0 16px 16px 0;
+}
+body.fb-edit .studio.el.no-lib .st-lib { visibility: hidden; }
+
+/* the board's corner buttons (settings, ?) would sit on the lanes: they wait for the board */
+body.fb-edit-chrome .fl-corner { opacity: 0; pointer-events: none; transition: opacity .2s var(--ease, ease); }
+/* round 9: play sits in the middle of the timeline here too (el.css centres it) */
+
+/* the timeline card, along the whole bottom (short of a right panel) */
+body.fb-edit .studio.el .st-tl {
+  position: fixed; left: 12px; right: var(--em-right, 12px); bottom: 12px; height: var(--tl); z-index: 2;
+  display: grid; pointer-events: auto; border-top: 0; border-radius: 16px; overflow: hidden;
+  background: var(--el-bg); box-shadow: 0 0 0 1px var(--fl-ring), var(--fl-shadow);
+}
+body.fb-edit .studio.el.tl-folded .st-tl { height: 54px; }
+body.fb-edit .studio.el .st-tl > .el-grip.h { top: 0; }
+
+/* top left: "Board / cut" in the board's own group; top right: the frame and Export, left of zoom and the panels */
+body.fb-edit .studio.el .st-bar {
+  position: fixed; left: 12px; top: 12px; right: var(--em-tr, 12px); height: 41px; z-index: 3; padding: 0; gap: 0;
+  border: 0; background: transparent; pointer-events: none; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .1)) drop-shadow(0 1px 2px rgba(0, 0, 0, .08));
+}
+body.fb-edit .studio.el .st-bar > * { pointer-events: auto; }
+body.fb-edit .studio.el .st-bar > .st-sp { pointer-events: none; }
+body.fb-edit .studio.el .st-bar > :not(.st-sp) { height: 41px; background: var(--fl-float-solid); display: inline-flex; align-items: center; }
+/* top left: one group, the board's own shape (X, menu, "Board / cut") */
+body.fb-edit .studio.el .st-bar > .el-bar-l { display: inline-flex; gap: 2px; padding: 0 12px 0 4px; border-radius: 12px; box-shadow: 0 0 0 1px var(--fl-ring); }
+body.fb-edit .studio.el .el-bar-l > .el-ib { background: transparent; }
+body.fb-edit .studio.el .el-bar-l > .el-ib:hover { background: var(--el-raise); }
+body.fb-edit .studio.el .el-bar-l > .el-crumbs { margin-left: 6px; }
+body.fb-edit .studio.el .st-bar > .st-sp + * { border-radius: 12px 0 0 12px; padding-left: 4px; }
+body.fb-edit .studio.el .st-bar > :last-child { border-radius: 0 12px 12px 0; padding-right: 4px; }
+body.fb-edit .studio.el .st-bar > .st-sp + :last-child { border-radius: 12px; padding: 0 4px; }
+body.fb-edit .studio.el .st-bar .el-btn.primary { height: 33px; }
+
+/* the viewer: over the film's section, scaled with the board (EditMode sets where) */
+body.fb-edit .studio.el .st-view {
+  position: fixed; left: 0; top: 0; width: var(--em-vw, 0px); height: var(--em-vh, 0px); transform: var(--em-vt, none); transform-origin: 0 0;
+  z-index: 0; pointer-events: none; background: transparent; border-radius: var(--em-vr, 0px); overflow: hidden; will-change: transform;
+}
+body.em-glide.fb-edit .studio.el .st-view, body.em-glide .em-poster { transition: transform .3s var(--ease, ease), border-radius .3s, opacity .2s; }
+/* the picture shows once the section is the frame and it has drawn (a still of the frame stands in until then) */
+body.fb-edit .studio.el .st-view { opacity: 0; transition: opacity .16s var(--ease, ease); }
+body.fb-edit-framed.fb-edit-shown .studio.el .st-view { opacity: 1; transition: opacity .2s var(--ease, ease); }
+.em-poster {
+  position: fixed; left: 0; top: 0; width: var(--em-vw, 0px); height: var(--em-vh, 0px); transform: var(--em-pt, none); transform-origin: 0 0;
+  z-index: 9; pointer-events: none; border-radius: var(--em-pr, 0px); background: var(--fl-well) center / cover no-repeat;
+  opacity: 0; transition: opacity .3s var(--ease, ease) .12s; will-change: transform;
+}
+body.fb-edit-framed .em-poster { opacity: 1; transition: opacity .16s var(--ease, ease); }
+/* mounted ahead (a film section hovered): laid out as here, out of sight */
+body.fb-edit-warm .studio-layer { visibility: hidden !important; pointer-events: none !important; }
+/* cards back on the board fade in under their ghosts (their label rows with them) */
+@keyframes em-card-in { from { opacity: 0; } to { opacity: 1; } }
+body.em-panning, body.em-panning * { cursor: grabbing !important; }
+/* a board card held over the timeline goes into the cut */
+.into-cut { cursor: copy; }
+body.fb-edit .studio.el .st-screen { background: transparent; pointer-events: none; }
+body.fb-edit .studio.el .st-stage { background: #000; }
+body.fb-edit .studio.el .st-screen .el-float,
+body.fb-edit .studio.el .st-screen .el-fsbtn,
+body.fb-edit .studio.el .st-screen [class*="note"],
+body.fb-edit .studio.el .st-screen [class*="sel"] { pointer-events: auto; }
+body.fb-edit .studio.el .st-view > .el-grip,
+body.fb-edit .studio.el .el-vzoom { display: none; }
+body.fb-edit .studio.el .st-view.fs { position: static; width: auto; height: auto; transform: none; border-radius: 0; }
+body.fb-edit-pip .studio.el .st-view { box-shadow: var(--fl-shadow); z-index: 3; }
+
+/* the rest of the Studio that floats (toasts, keys, the palette) stays over everything it belongs to */
+body.fb-edit .studio.el > .st-toast,
+body.fb-edit .studio.el > .st-keys { position: fixed; z-index: 4; pointer-events: auto; }
+
+/* the cards in the air (src/morph.ts) */
+.em-fly { position: fixed; inset: 0; z-index: 30; pointer-events: none; contain: strict; }
+.em-ghost {
+  position: absolute; transform-origin: 0 0; background: var(--fl-well) center / cover no-repeat; will-change: transform, clip-path;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+
+/* the film left the screen: a pill to go back, the picture small in the corner */
+.em-back {
+  position: fixed; z-index: 13; transform: translateX(-50%);
+  height: 33px; padding: 0 14px; border: 0; border-radius: 999px; cursor: pointer; font: 500 13px var(--font-sans);
+  background: var(--fl-primary); color: var(--fl-on-primary); box-shadow: var(--fl-shadow); animation: fl-bar-in .18s var(--ease);
+}
+.em-pip-hit { position: fixed; z-index: 13; cursor: pointer; border-radius: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.em-glide.fb-edit .studio.el .st-view, body.em-glide .em-poster { transition: none; }
+}
+
+/* Edit with AI's prompt bar on the board: its own size, above the timeline over the middle of the free room (M13) */
+body.fb-edit .studio.el > .ai-bar.em-dock {
+  position: fixed; z-index: 5; pointer-events: auto; transform: none;
+  left: calc(12px + 64px + var(--lib) + 24px); right: calc(var(--em-right, 12px) + 12px); bottom: calc(var(--tl) + 24px);
+  width: auto; max-width: 720px; margin: 0 auto; box-shadow: var(--fl-shadow);
+}
+body.fb-edit .studio.el.tl-folded > .ai-bar.em-dock { bottom: 78px; }
+body.fb-edit .studio.el > .ai-bar.em-dock input { min-width: 220px; }
+
+/* E6: on the board a drag on the picture moves the board, except inside the selected clip's frame: there it moves the
+   clip (its handles scale and turn it). The rest of the selection layer lets the pointer through. */
+body.fb-edit .studio.el .el-sel:not(.qf-cropsel) { pointer-events: none !important; }
+body.fb-edit .studio.el .el-sel:not(.qf-cropsel) .el-sel-box,
+body.fb-edit .studio.el .el-sel .el-sel-h,
+body.fb-edit .studio.el .el-sel .el-sel-rot { pointer-events: auto !important; }
+
+/* E1 focus (S5): one dark, even level while a film is edited, the same while it plays and after a click on the board:
+   the board's other cards and wires well back (EditMode's own rule picks the cards: never the film's section). Only a
+   hovered card is itself again. */
+body.fb-edit { --em-dim: brightness(.3); }
+:root:not([data-theme="dark"]) body.fb-edit { --em-dim: opacity(.28); }
+body.fb-edit:not(.em-undim) .world > .wires { filter: var(--em-dim); transition: filter .25s var(--ease, ease); }
+body.fb-edit .world > .node { transition: opacity .2s, filter .25s var(--ease, ease); }
+
+/* M14: a card of another shape in a film's section is drawn in the film's shape, letterboxed (geometry.ts flowFilms) */
+.node.boxed .media { background: #111; }
+.node.boxed .media img, .node.boxed .media video { object-fit: contain; }
+
+/* A selected clip's frame handles sit on the frame's edge: the screen lets them out (half of each was clipped and
+   could not be grabbed there); the picture itself stays clipped to the film's frame by its stage. */
+body.fb-edit .studio.el .st-view,
+body.fb-edit .studio.el .st-screen { overflow: visible; }
+body.fb-edit .studio.el .st-stage { overflow: hidden; }
+
+/* E6: the selected clip's frame snapping onto the film's frame: a thin guide while it holds (in the Studio too) */
+.el-sel .el-guide { position: absolute; pointer-events: none; background: #3c83f6; z-index: 3; }
+.el-sel .el-guide.v { top: 0; bottom: 0; width: calc(1px / var(--z, 1)); margin-left: calc(-0.5px / var(--z, 1)); }
+.el-sel .el-guide.h { left: 0; right: 0; height: calc(1px / var(--z, 1)); margin-top: calc(-0.5px / var(--z, 1)); }
+
+/* round 9: while a film is edited over the board, the board's dots step back (only then) */
+body.fb-edit-chrome:not(.fb-edit-warm) .canvas { background-image: none !important; }
+
+/* round 9: one outline for every card over the board while a film is edited (library, timeline, Claude, Details):
+   the same thin grey line all round, no card with and another without */
+body.fb-edit-chrome .studio.el .st-lib,
+body.fb-edit-chrome .studio.el .st-tl,
+body.fb-edit-chrome .canvas .inspector:not(.studio-chat > *),
+body.fb-edit-chrome .fl-panel,
+body.fb-edit-chrome .sidebar.fl-structure {
+  box-shadow: 0 0 0 1px var(--fl-line), var(--fl-shadow) !important; border: 0 !important;
+}

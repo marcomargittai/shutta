@@ -1,0 +1,84 @@
+/* Round 3 AI and smart tools (AiRange.tsx, AiTools.tsx, SmartTools.tsx): the ElevenLabs look of el.css, its tokens only. */
+
+/* the Edits popover lives on body: it carries the Studio's tokens itself */
+.ait-pop {
+  --el-bg: #ffffff; --el-ink: #0f0f10; --el-ink-2: rgba(0, 0, 0, .643); --el-ink-3: rgba(0, 0, 0, .53);
+  --el-line: rgba(0, 0, 0, .075); --el-line-2: rgba(0, 0, 0, .1); --el-raise: rgba(0, 0, 0, .043); --el-raise-2: rgba(0, 0, 0, .075);
+  --el-tile: #f4f4f5; --el-menu: rgba(255, 255, 255, .92); --el-on-ink: #ffffff;
+}
+:root[data-theme="dark"] .ait-pop {
+  --el-bg: #0f0f10; --el-ink: #ffffff; --el-ink-2: rgba(255, 255, 255, .643); --el-ink-3: rgba(255, 255, 255, .53);
+  --el-line: rgba(255, 255, 255, .075); --el-line-2: rgba(255, 255, 255, .1); --el-raise: rgba(255, 255, 255, .043); --el-raise-2: rgba(255, 255, 255, .075);
+  --el-tile: #171717; --el-menu: rgba(46, 46, 46, .9); --el-on-ink: #0f0f10;
+}
+
+/* the stretch in the timeline */
+.ai-range > * { position: fixed; z-index: 30; }
+.ai-range .ai-span { border: 1px solid var(--el-ink); border-radius: 4px; background: rgba(127, 127, 127, .12); pointer-events: none; }
+.ai-range .ai-dim { background: rgba(0, 0, 0, .45); border-radius: 4px; pointer-events: none; }
+.ai-range .ai-h { width: 12px; border-radius: 6px; background: var(--el-ink); cursor: ew-resize; box-shadow: 0 0 0 2px var(--el-bg); }
+.ai-range .ai-h::after { content: ""; position: absolute; left: 5px; top: 30%; bottom: 30%; width: 2px; border-radius: 1px; background: var(--el-bg); }
+.ai-range .ai-hint { transform: translateX(-50%); padding: 2px 8px; border-radius: 6px; background: var(--el-menu); backdrop-filter: blur(12px); color: var(--el-ink-2); font: 500 12px/18px Inter, system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+
+/* the prompt bar along the bottom of the picture */
+.studio.el .ai-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 6px; width: min(680px, calc(100% - 32px)); padding: 6px; border-radius: 12px; border: 1px solid var(--el-line); background: var(--el-menu); backdrop-filter: blur(16px); }
+.studio.el .ai-bar .ai-pill { flex: none; height: 28px; padding: 0 10px; border-radius: 9999px; background: var(--el-raise-2); color: var(--el-ink); font: 500 12px/28px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.studio.el .ai-bar input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; background: transparent; font: 400 14px/20px Inter, system-ui, sans-serif; }
+.studio.el .ai-bar .ai-none { flex: 1; color: var(--el-ink-2); font: 400 13px/20px Inter, system-ui, sans-serif; padding: 0 6px; }
+.studio.el .ai-model select { height: 28px; max-width: 160px; padding: 0 6px; border-radius: 8px; font: 500 12px/16px Inter, system-ui, sans-serif; color: var(--el-ink-2); cursor: pointer; }
+.studio.el .ai-run { flex: none; }
+
+/* camera tracking and the brush, over the picture */
+.studio.el .tk-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.studio.el .tk-layer.pick { pointer-events: auto; cursor: crosshair; background: rgba(0, 0, 0, .18); }
+.studio.el .tk-layer.busy { cursor: progress; }
+.studio.el .tk-box { position: absolute; border: 1px dashed #fff; border-radius: 4px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
+.studio.el .tk-box.on { border-style: solid; }
+.studio.el .tk-say { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 3px 10px; border-radius: 8px; background: var(--el-menu); color: var(--el-ink); font: 500 12px/18px Inter, system-ui, sans-serif; white-space: nowrap; }
+.studio.el .br-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 7; touch-action: none; }
+.studio.el .br-bar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 13; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 10px; border: 1px solid var(--el-line); background: var(--el-menu); backdrop-filter: blur(16px); }
+.studio.el .br-bar .br-l { color: var(--el-ink-2); font-size: 12px; padding-left: 4px; }
+.studio.el .br-bar input[type="range"] { width: 90px; background: none; accent-color: var(--el-ink); }
+.studio.el .br-bar .el-btn.on { background: var(--el-raise-2); }
+
+/* the AI Tools tab: grid of tools, a tool's page */
+.studio.el .ait-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.studio.el .ait-tile { display: grid; justify-items: center; gap: 6px; padding: 12px 4px 10px; border-radius: 8px; border: 1px solid var(--el-line); background: var(--el-raise); color: var(--el-ink); font: 500 12px/16px Inter, system-ui, sans-serif; cursor: pointer; text-align: center; }
+.studio.el .ait-tile:hover { background: var(--el-raise-2); }
+.studio.el .ait-ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--el-raise-2); }
+.studio.el .ait-ic svg { width: 16px; height: 16px; }
+.studio.el .ait-head { display: flex; align-items: center; gap: 6px; margin-left: -6px; }
+.studio.el .ait-head b { font: 600 14px/20px Inter, system-ui, sans-serif; }
+.studio.el .sm-sub { margin: 2px 0 6px; color: var(--el-ink-2); font: 400 12px/16px Inter, system-ui, sans-serif; }
+.studio.el .ait-form { display: grid; gap: 4px; }
+.studio.el .ait-refs { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio.el .ait-ref { width: 64px; height: 64px; border-radius: 6px; border: 1px solid var(--el-line); background: var(--el-tile) center / cover no-repeat; cursor: pointer; color: var(--el-ink-2); display: grid; place-items: center; align-content: center; gap: 2px; font: 500 10px/12px Inter, system-ui, sans-serif; }
+.studio.el .ait-ref.add:hover, .studio.el .ait-ref.on { color: var(--el-ink); background-color: var(--el-raise-2); }
+.studio.el .ait-ref svg { width: 16px; height: 16px; }
+.studio.el .ait-prompt { width: 100%; resize: vertical; padding: 8px 10px; font: 400 14px/20px Inter, system-ui, sans-serif; }
+.studio.el .ait-props { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.studio.el .ait-go { justify-self: end; margin-top: 8px; }
+.studio.el .sm-vers, .ait-pop .ait-hist { display: grid; gap: 2px; }
+.studio.el .sm-ver, .ait-pop .sm-ver { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto 28px; align-items: center; gap: 6px; min-height: 32px; padding: 0 4px; border-radius: 8px; }
+.studio.el .sm-ver.on, .ait-pop .sm-ver.on { background: var(--el-raise); }
+.studio.el .sm-n, .ait-pop .sm-n { color: var(--el-ink-3); font: 500 12px/16px Inter, system-ui, sans-serif; text-align: center; }
+.studio.el .sm-vname, .ait-pop .sm-vname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.studio.el .sm-follow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.studio.el .sm-dials { display: grid; gap: 4px; margin: 2px 0 8px; }
+.studio.el .el-btn.small, .ait-pop .el-btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
+
+/* the Edits list */
+.ait-pop { position: fixed; z-index: 1000; width: 360px; max-height: 60vh; overflow: auto; padding: 8px; border-radius: 10px; border: 1px solid var(--el-line); background: var(--el-menu); backdrop-filter: blur(20px); color: var(--el-ink); font: 500 13px/20px Inter, system-ui, sans-serif; box-shadow: 0 12px 40px rgba(0, 0, 0, .3); }
+.ait-pop .ait-pop-h { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; }
+.ait-pop .ait-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 28px 28px; align-items: center; gap: 8px; padding: 4px; border-radius: 8px; }
+.ait-pop .ait-row:hover { background: var(--el-raise); }
+.ait-pop .ait-thumb { width: 56px; height: 32px; border-radius: 4px; border: 1px solid var(--el-line); background: var(--el-tile) center / cover no-repeat; cursor: pointer; }
+.ait-pop .ait-row-t { display: grid; min-width: 0; }
+.ait-pop .ait-row-t small { color: var(--el-ink-3); font-size: 12px; }
+.ait-pop .ait-hist { grid-column: 1 / -1; padding: 4px 0 4px 64px; }
+.ait-pop .el-ib { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--el-ink-2); cursor: pointer; }
+.ait-pop .el-ib:hover, .ait-pop .el-ib.on { background: var(--el-raise-2); color: var(--el-ink); }
+.ait-pop .el-ib svg { width: 16px; height: 16px; }
+.ait-pop .el-btn { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--el-line-2); background: transparent; color: var(--el-ink); font: 500 12px/16px Inter, system-ui, sans-serif; cursor: pointer; }
+.studio.el .ait-editsbtn svg { width: 16px; height: 16px; }
+.studio.el .el-ai:has(> .ait-page) > :not(.ait-page) { display: none; }

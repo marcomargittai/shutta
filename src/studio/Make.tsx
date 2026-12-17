@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cleanParams, MODELS, modelOf, priceKey, ratio, type Model, type Param } from "../make";
 import type { Node, Version, Wire } from "../types";
+import type { ToolsApi } from "../PictureTools";
 import type { Engine } from "./engine";
 import { base, end, fileUrl, type Clip, type Piece } from "./model";
 import "./make.css";
@@ -24,6 +25,10 @@ export type MakeApi = {
   key: boolean;
   askKey: () => void;
   commit: (change: (s: { nodes: Node[]; wires: Wire[] }) => { nodes: Node[]; wires: Wire[] }) => void;
+  /** The board's picture tools for a node (src/PictureTools.tsx): results land as they do on the board. */
+  tools?: (n: Node) => ToolsApi;
+  /** Run a made node once more from its own prompt (the board's Run): new takes. */
+  run?: (n: Node) => void;
 };
 
 export type Role = "start_frame" | "end_frame" | "ref";
@@ -37,6 +42,8 @@ export const makeKeys: { esc: null | (() => boolean) } = { esc: null };
 const uid = (t: string) => `${t}-${crypto.randomUUID().slice(0, 8)}`;
 const thumb = (p: string, w = 240, t?: number) => `${fileUrl(p)}?w=${w}${t !== undefined ? `&t=${t.toFixed(2)}` : ""}`;
 const isImage = (p?: string) => !!p && /\.(jpe?g|png|webp|heic)$/i.test(p);
+/** A frame that points at a picture (a seed from Create + has none). */
+const has = (f?: Frame) => !!(f && (f.path || f.film));
 
 /** Video models that start from a frame: the ones src/make.ts still lists (loadAccepted drops what ElevenLabs left). */
 export const clipModels = () => MODELS.video.filter((m) => !m.utility && (m.refs ?? []).includes("start_frame"));
@@ -135,6 +142,9 @@ const P: Record<string, string> = {
   chev: '<path d="M9 6l6 6-6 6"/>',
   again: '<path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/>',
   pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  off: '<circle cx="12" cy="12" r="7.5"/><path d="M6.7 17.3L17.3 6.7"/>',
+  updown: '<path d="M8.5 9.5L12 6l3.5 3.5M8.5 14.5L12 18l3.5-3.5"/>',
+  stack: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4M4 16l8 4 8-4"/>',
 };
 const Ico = ({ n }: { n: keyof typeof P }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden dangerouslySetInnerHTML={{ __html: P[n] }} />;
 
@@ -219,6 +229,8 @@ export function MakePanel({
   onClose,
   toast,
   drag,
+  kind = "video",
+  onAdd,
 }: {
   api: MakeApi;
   eng: Engine;
@@ -228,10 +240,14 @@ export function MakePanel({
   toast: (t: string) => void;
   /** Drag props for a piece (the Studio's own), so a version thumb drops onto the timeline like any piece. */
   drag: (p: Piece) => Record<string, unknown>;
+  /** What it makes: a clip (from a frame, or from words) or a picture. */
+  kind?: "video" | "image";
+  /** Add to timeline: a made version at the playhead, when it was not made for a clip of the cut. */
+  onAdd?: (p: Piece) => void;
 }) {
   const [nodeId, setNodeId] = useState<string | undefined>(() => linkedNode(board, seed.cut, seed.clip));
   const node = nodeId ? api.nodes.find((n) => n.id === nodeId) : undefined;
-  const models = clipModels();
+  const models = kind === "image" ? MODELS.image.filter((x) => !x.utility) : clipModels();
   // the form: what the made clip was made with, else this seed's frame in its slot and the default model
   const fromNode = (): Slots => {
     const ws = api.wires.filter((w) => w.to === nodeId);
@@ -248,12 +264,13 @@ export function MakePanel({
       if (seed.role === "start_frame" && !s.start) s.start = seed.frame;
       return s;
     }
-    return seed.role === "start_frame" ? { start: seed.frame, refs: [] } : seed.role === "end_frame" ? { end: seed.frame, refs: [] } : { refs: [seed.frame] };
+    if (!has(seed.frame)) return { refs: [] };
+    return seed.role === "start_frame" && kind === "video" ? { start: seed.frame, refs: [] } : seed.role === "end_frame" && kind === "video" ? { end: seed.frame, refs: [] } : { refs: [seed.frame] };
   });
   const [prompt, setPrompt] = useState(() => node?.made?.prompt ?? "");
   const [model, setModel] = useState(() => {
-    const want = node?.made?.model ?? localStorage.getItem("make-model") ?? "";
-    return models.find((m) => m.id === want)?.id ?? models.find((m) => /seedance-v2\.5$/.test(m.id))?.id ?? models[0]?.id ?? "";
+    const want = node?.made?.model ?? localStorage.getItem(kind === "image" ? "make-image-model" : "make-model") ?? "";
+    return models.find((m) => m.id === want)?.id ?? models.find((m) => (kind === "image" ? /seedream-5\.5$/ : /seedance-v2\.5$/).test(m.id))?.id ?? models[0]?.id ?? "";
   });
   const m = modelOf(model);
   const [params, setParams] = useState<Record<string, string | number | boolean>>(() => ({ ...(node?.made?.params ?? JSON.parse(localStorage.getItem("make-params") || "{}")) }));
@@ -280,8 +297,9 @@ export function MakePanel({
     if (first.current) return void (first.current = false);
     const linked = linkedNode(board, seed.cut, seed.clip);
     setNodeId(linked);
-    if (seed.role === "start_frame") setSlots((s) => ({ ...s, start: seed.frame }));
-    else if (seed.role === "end_frame") setSlots((s) => ({ ...s, end: seed.frame }));
+    if (!has(seed.frame)) return;
+    if (seed.role === "start_frame" && kind === "video") setSlots((s) => ({ ...s, start: seed.frame }));
+    else if (seed.role === "end_frame" && kind === "video") setSlots((s) => ({ ...s, end: seed.frame }));
     else setSlots((s) => ({ ...s, refs: [...s.refs, seed.frame].slice(-4) }));
   }, [seedKey]); // eslint-disable-line
   // follow the shown version as the board fills it in; pending ones redraw their progress every second
@@ -343,14 +361,13 @@ export function MakePanel({
   /** Generate: versions added to this clip's made clip (made on the board the first time), then sent to ElevenLabs. */
   const generate = async (text = prompt, n = count) => {
     if (!m) return toast("Pick a model first");
-    if (!text.trim()) return (setEditing(true), promptRef.current?.focus(), toast("Say what happens in the clip"));
-    if (!slots.start) return toast("Put a start frame in first");
+    if (!text.trim()) return (setEditing(true), promptRef.current?.focus(), toast(kind === "image" ? "Say what the picture shows" : "Say what happens in the clip"));
     if (!api.key) return api.askKey();
     setBusy(true);
     try {
       // every slot as a file, and as a picture on the board (the frame it was made from, wired to it)
-      const want: { role: string; f: Frame }[] = [{ role: "start_frame", f: slots.start }];
-      if (slots.end && roles.includes("end_frame")) want.push({ role: "end_frame", f: slots.end });
+      const want: { role: string; f: Frame }[] = slots.start && kind === "video" ? [{ role: "start_frame", f: slots.start }] : [];
+      if (slots.end && kind === "video" && roles.includes("end_frame")) want.push({ role: "end_frame", f: slots.end });
       if (refRole) for (const f of slots.refs) want.push({ role: refRole, f });
       const files = await Promise.all(want.map((w) => stillOf(w.f)));
       const all = api.nodes;
@@ -371,7 +388,6 @@ export function MakePanel({
         newNodes.push(r);
         return r.id;
       });
-      const kind = "video" as const;
       const now = Date.now();
       const fresh: Version[] = Array.from({ length: n }, () => ({ status: "queued", job: { id: "", kind, started: now } }));
       let id = node?.id;
@@ -402,7 +418,7 @@ export function MakePanel({
         start = 0;
         made = {
           id,
-          type: "video",
+          type: kind,
           page,
           ...(madeSec ? { in: madeSec.id } : {}),
           x: x + newNodes.filter((r) => r.type === "image").length * (W + 40),
@@ -428,7 +444,7 @@ export function MakePanel({
       if (made) (setLink(board, seed.cut, seed.clip, id!), setNodeId(id));
       setShown(start);
       setEditing(false);
-      localStorage.setItem("make-model", m.id);
+      localStorage.setItem(kind === "image" ? "make-image-model" : "make-model", m.id);
       localStorage.setItem("make-count", String(n));
       const indices = fresh.map((_, i) => start + i);
       const setV = (fn: (v: Version, i: number) => Version) => api.commit((st) => ({ ...st, nodes: st.nodes.map((x) => (x.id === id ? { ...x, versions: (x.versions ?? []).map((v, i) => (indices.includes(i) ? fn(v, i) : v)) } : x)) }));
@@ -459,6 +475,9 @@ export function MakePanel({
   };
 
   const v: Version | undefined = versions[shown];
+  /** A made version as a piece: a clip, or a still for a picture. */
+  const pieceOf = (src: string, i: number): Piece =>
+    kind === "image" || isImage(src) ? { kind: "frame", film: src, src, in: 0, dur: 2, name: `${node ? nameOf(node) : "Made picture"} ${i + 1}` } : { kind: "clip", film: src, src, in: 0, dur: durOf(src, node?.made?.params, m), name: `${node ? nameOf(node) : "Made clip"} ${i + 1}` };
   const ready = !!v?.src && !v.status;
   const clip = eng.clip(seed.clip);
   const use = (how: "replace" | "take") => {
@@ -485,10 +504,16 @@ export function MakePanel({
       onDrop={onDropSlot(which)}
       title={off ? `${m?.name ?? "This model"} does not take this` : undefined}
     >
-      <button className="mk-slot-pic" onClick={() => setPicker(picker?.slot === which && picker.i === i ? null : { slot: which, i })} aria-label={label}>
-        {f ? <img src={slotPic(f)} alt="" onLoad={which === "start" ? (e) => setStartAspect(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight)) : undefined} /> : <Ico n="plus" />}
+      <button className="mk-slot-pic" onClick={() => !off && setPicker(picker?.slot === which && picker.i === i ? null : { slot: which, i })} aria-label={label} disabled={off}>
+        {f ? (
+          <img src={slotPic(f)} alt="" onLoad={which === "start" ? (e) => setStartAspect(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight)) : undefined} />
+        ) : (
+          <span className="mk-slot-empty">
+            <Ico n={off ? "off" : which === "start" ? "start" : which === "end" ? "end" : "ref"} />
+            <span className="mk-slot-l">{label}</span>
+          </span>
+        )}
       </button>
-      <span className="mk-slot-l">{label}</span>
       {f ? (
         <button className="mk-slot-x" onClick={() => put(which, undefined, i)} title="Take it out" aria-label="Take it out">
           <Ico n="close" />
@@ -497,25 +522,9 @@ export function MakePanel({
     </div>
   );
 
+  const what = kind === "image" ? "Image" : "Video";
   const form = (
     <div className="mk-form">
-      <div className="mk-slots">
-        {slot("start", "Start frame", slots.start)}
-        {slot("end", "End frame", slots.end, undefined, !roles.includes("end_frame"))}
-        {slots.refs.map((f, i) => slot("ref", "Reference", f, i, !refRole))}
-        {slots.refs.length < 4 && refRole ? slot("ref", "Reference", undefined) : null}
-      </div>
-      {picker ? (
-        <div className="mk-pick" role="listbox" aria-label="Pictures in this cut">
-          {offers.length ? null : <p className="mk-quiet">No stills in this cut yet. Drag one from Media.</p>}
-          {offers.map((o, i) => (
-            <button key={i} className="mk-pick-i" onClick={() => (put(picker.slot, o.f, picker.i), setPicker(null))} title={o.label}>
-              <img src={slotPic(o.f)} alt="" />
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <textarea ref={promptRef} className="mk-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="What happens in the clip" rows={3} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void generate())} />
       <label className="mk-model">
         <span>Model</span>
         <select value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model">
@@ -525,16 +534,39 @@ export function MakePanel({
             </option>
           ))}
         </select>
+        <Ico n="updown" />
       </label>
+      <label className="mk-promptbox">
+        <span>Prompt</span>
+        <textarea ref={promptRef} className="mk-prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={kind === "image" ? "What the picture shows" : "What happens in the clip"} rows={3} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void generate())} />
+      </label>
+      <div className="mk-slots">
+        {kind === "video" ? slot("start", "Start frame", slots.start) : null}
+        {kind === "video" ? slot("end", "End frame", slots.end, undefined, !roles.includes("end_frame")) : null}
+        {slots.refs.map((f, i) => slot("ref", "Image refs", f, i, !refRole && !roles.length))}
+        {slots.refs.length < 4 ? slot("ref", "Image refs", undefined, undefined, !refRole && (kind === "video" || !roles.length)) : null}
+      </div>
+      {picker ? (
+        <div className="mk-pick" role="listbox" aria-label="Pictures in this cut">
+          {offers.length ? null : <p className="mk-quiet">No stills in this cut yet. Drag one from the library.</p>}
+          {offers.map((o, i) => (
+            <button key={i} className="mk-pick-i" onClick={() => (put(picker.slot, o.f, picker.i), setPicker(null))} title={o.label}>
+              <img src={slotPic(o.f)} alt="" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="mk-label">Properties</div>
       <div className="mk-chips">
         {chips.map((p) => (
           <Chip key={p.name} p={p} value={params[p.name] ?? shape[p.name] ?? p.default} set={(x) => setParam(p.name, x)} />
         ))}
         <label className="mk-chip" title="How many versions one Generate makes">
+          <Ico n="stack" />
           <select value={count} onChange={(e) => setCount(Number(e.target.value))} aria-label="Versions">
             {[1, 2, 3, 4].map((k) => (
               <option key={k} value={k}>
-                {k === 1 ? "1 version" : `${k} versions`}
+                {k}
               </option>
             ))}
           </select>
@@ -542,11 +574,11 @@ export function MakePanel({
       </div>
       <div className="mk-go">
         {node ? (
-          <button className="st-pill ghost" onClick={() => setEditing(false)}>
+          <button className="el-btn" onClick={() => setEditing(false)}>
             Cancel
           </button>
         ) : null}
-        <button className="st-pill" disabled={busy || !models.length} onClick={() => void generate()} title="Generate  ⌘↩">
+        <button className="el-btn primary" disabled={busy || !models.length} onClick={() => void generate()} title="Generate  ⌘↩">
           Generate
         </button>
       </div>
@@ -555,23 +587,33 @@ export function MakePanel({
 
   const preview = node ? (
     <div className="mk-asset">
+      <div className="mk-title-row">
+        <span className="mk-title">{nameOf(node)}</span>
+      </div>
       <div className="mk-big" style={{ aspectRatio: `${node.w} / ${node.h}` }}>
         {ready ? (
-          <video key={v!.src} src={fileUrl(v!.src!)} autoPlay loop muted playsInline controls onLoadedMetadata={(e) => durations.set(v!.src!, e.currentTarget.duration)} />
+          kind === "image" || isImage(v!.src) ? (
+            <img className="done" key={v!.src} src={fileUrl(v!.src!)} alt="" />
+          ) : (
+            <video key={v!.src} src={fileUrl(v!.src!)} autoPlay loop muted playsInline controls onLoadedMetadata={(e) => durations.set(v!.src!, e.currentTarget.duration)} />
+          )
         ) : (
           <>
             {slots.start ? <img src={slotPic(slots.start)} alt="" /> : null}
             <span className="mk-state">{v?.status === "error" ? v.error || "This version failed" : v ? `● ${progress(v)}` : ""}</span>
           </>
         )}
+        <button className="mk-expand" onClick={() => setFull(!full)} title={full ? "Back to the panel  Esc" : "Full screen"} aria-label={full ? "Back to the panel" : "Full screen"} aria-pressed={full}>
+          <Ico n={full ? "shrink" : "full"} />
+        </button>
       </div>
       <div className="mk-vers" role="listbox" aria-label="Versions">
         {versions.map((x, i) => {
           const done = !!x.src && !x.status;
-          const p: Piece | null = done ? { kind: "clip", film: x.src!, src: x.src!, in: 0, dur: durOf(x.src!, node.made?.params, m), name: `${nameOf(node)} ${i + 1}` } : null;
+          const p: Piece | null = done ? pieceOf(x.src!, i) : null;
           return (
             <button key={i} className={`mk-v${i === shown ? " on" : ""}${done ? "" : " wait"}${x.status === "error" ? " err" : ""}`} onClick={() => setShown(i)} title={`Version ${i + 1}${x.prompt ? `: ${x.prompt.slice(0, 60)}` : ""}`} {...(p ? drag(p) : {})}>
-              {done ? <img src={thumb(x.src!, 200, 0.5)} alt="" draggable={false} /> : <span>{x.status === "error" ? "Failed" : progress(x)}</span>}
+              {done ? <img src={thumb(x.src!, 200, kind === "image" ? undefined : 0.5)} alt="" draggable={false} /> : <span>{x.status === "error" ? "Failed" : progress(x)}</span>}
               <i>{i + 1}</i>
             </button>
           );
@@ -579,42 +621,73 @@ export function MakePanel({
       </div>
       {v ? <p className="mk-said">{vPrompt(v)}</p> : null}
       {editing ? null : (
-        <div className="mk-acts">
-          <button className="st-pill ghost" disabled={busy} onClick={() => void generate(vPrompt(v) || prompt, count)} title="New versions from the same prompt">
-            <Ico n="again" />
-            Again
-          </button>
-          <button className="st-pill ghost" onClick={() => (setPrompt(vPrompt(v)), setEditing(true), setTimeout(() => promptRef.current?.focus(), 0))} title="Change the prompt from this version">
-            <Ico n="pen" />
-            Change
-          </button>
-          <span className="mk-sp" />
-          {clip ? (
-            <>
-              <button className="st-pill ghost" disabled={!v || v.status === "error"} onClick={() => use("take")} title="Keep it as a take in the clip's slot: ↑ and ↓ flip between them">
-                As a take
+        <>
+          <div className="mk-label">Edit this {kind === "image" ? "image" : "video"}</div>
+          <div className="mk-tools">
+            <button className="mk-tool" disabled={busy} onClick={() => void generate(vPrompt(v) || prompt, count)}>
+              <span className="mk-tool-ic">
+                <Ico n="again" />
+              </span>
+              <span className="mk-tool-t">
+                <b>Generate</b>
+                <small>New takes from the same prompt</small>
+              </span>
+              <Ico n="chev" />
+            </button>
+            <button className="mk-tool" onClick={() => (setPrompt(vPrompt(v)), setEditing(true), setTimeout(() => promptRef.current?.focus(), 0))}>
+              <span className="mk-tool-ic">
+                <Ico n="pen" />
+              </span>
+              <span className="mk-tool-t">
+                <b>Refine</b>
+                <small>Describe a change to this version</small>
+              </span>
+              <Ico n="chev" />
+            </button>
+          </div>
+          <div className="mk-acts">
+            {clip ? (
+              <>
+                <button className="el-btn" disabled={!v || v.status === "error"} onClick={() => use("take")} title="Keep it as a take in the clip's slot: ↑ and ↓ flip between them">
+                  As a take
+                </button>
+                <button className="el-btn primary" disabled={!v || v.status === "error"} onClick={() => use("replace")} title={clip.kind === "still" ? "In the still's place, its length kept" : "As a take of this clip"}>
+                  {ready ? "Use in the cut" : "Use when ready"}
+                </button>
+              </>
+            ) : onAdd ? (
+              <button className="el-btn primary" disabled={!ready} onClick={() => ready && onAdd(pieceOf(v!.src!, shown))} title="At the playhead">
+                Add to timeline
               </button>
-              <button className="st-pill" disabled={!v || v.status === "error"} onClick={() => use("replace")} title={clip.kind === "still" ? "In the still's place, its length kept" : "As a take of this clip"}>
-                {ready ? "Use in the cut" : "Use when ready"}
-              </button>
-            </>
-          ) : null}
-        </div>
+            ) : null}
+          </div>
+        </>
       )}
     </div>
-  ) : null;
+  ) : (
+    <div className="mk-big empty">
+      <button className="mk-expand" onClick={() => setFull(!full)} title={full ? "Back to the panel  Esc" : "Full screen"} aria-label={full ? "Back to the panel" : "Full screen"} aria-pressed={full}>
+        <Ico n={full ? "shrink" : "full"} />
+      </button>
+    </div>
+  );
 
   const panel = (
-    <div className={`mk${full ? " full" : ""}`} role="region" aria-label="Make a clip">
+    <div className={`mk${full ? " full" : ""}`} role="region" aria-label={kind === "image" ? "Make a picture" : "Make a clip"}>
       <div className="mk-head">
-        <span className="mk-title">{node ? nameOf(node) : "Make a clip"}</span>
+        <button className="mk-crumb" onClick={onClose} title="Back to the library">
+          Library
+        </button>
+        <span className="mk-crumb-sep">
+          <Ico n="chev" />
+        </span>
+        <span className="mk-crumb-here">{what}</span>
         <span className="mk-sub">{node ? `${versions.length} ${versions.length === 1 ? "version" : "versions"}` : clip ? base(clip.name) : ""}</span>
-        <button className="st-ib" onClick={() => setFull(!full)} title={full ? "Back to the panel  Esc" : "Full screen"} aria-label={full ? "Back to the panel" : "Full screen"} aria-pressed={full}>
-          <Ico n={full ? "shrink" : "full"} />
-        </button>
-        <button className="st-ib" onClick={onClose} title="Close" aria-label="Close">
-          <Ico n="close" />
-        </button>
+        {full ? (
+          <button className="st-ib" onClick={() => setFull(false)} title="Back to the panel  Esc" aria-label="Back to the panel">
+            <Ico n="shrink" />
+          </button>
+        ) : null}
       </div>
       <div className="mk-body">
         {preview}

@@ -82,7 +82,8 @@ export type SoundEvent = { t: number; d: number; label: string; kind: "music" | 
 
 /** A comment. `t`: on a clip, the moment it is about, in seconds from the clip's start (set in Review with C). */
 /** kind (Review): must = keep this moment, out = leave it out, look = pay attention, idea = how to use it. */
-export type Comment = { by: string; text: string; at: string; t?: number; kind?: "must" | "out" | "look" | "idea" };
+/** draw (src/draw): drawn on the card with the Draw tool; `path` its strokes (0..1 of the card), `draw` the drawing it belongs to (one drawing can cover several cards), `status` pending until it is run. */
+export type Comment = { by: string; text: string; at: string; t?: number; kind?: "must" | "out" | "look" | "idea" | "draw"; path?: number[][]; draw?: string; status?: "pending" | "done" };
 /** A good part of a clip, in seconds from its start (Review: I and O). */
 export type KeepRange = { in: number; out: number };
 
@@ -117,6 +118,23 @@ export type Node = {
   align?: "left" | "center" | "right";
   /** text: its colour (CSS colour); missing follows the theme's ink. */
   ink?: string;
+  /** note: a Text node (after ElevenLabs Flows): plain text, sent as the prompt of what it is wired into. */
+  plain?: boolean;
+  /** note (a Text node): the instruction its Run answers (Claude writes the answer into `text`); `asking` while it runs. */
+  ask?: string;
+  asking?: boolean;
+  /** picture, clip or made sound: the tab it shows (picture, clip, sound, prompt); missing is what it is. Kept after deselecting. */
+  view?: "picture" | "clip" | "sound" | "prompt";
+  /** a clip or shot card: the moment (seconds in its film) its picture is, picked in its Picture tab (round 5); used wherever its picture is used. */
+  still?: number;
+  /** a new made node from a wire dropped on empty board, kind not decided yet (round 5): what its text will decide. */
+  undecided?: boolean;
+  /** a sound taken out of a card's Sound tab, or a cut-out (round 5): the card it came from ("Describe this sound" reads it; its wire is no new input). */
+  origin?: string;
+  /** picture: its non-destructive edits (the picture editor, src/pictureEdits.tsx): drawn live over `src`, AI ones made versions. */
+  edits?: import("./pictureEdits").PicEdit[];
+  /** picture: its layers (round 7, Separate layers, electron/separate.mjs; src stays the original). */
+  layers?: Layers;
   /** section or note: its fill (CSS colour, may carry alpha as #rrggbbaa); missing is the board's own quiet tint (a note's is laid over its card). */
   fill?: string;
   /**
@@ -157,10 +175,14 @@ export type Node = {
   cast?: Record<string, string>;
   /** video: the whole film of a breakdown, played with controls and shared with its sound timeline. */
   whole?: boolean;
+  /** A card a film's cut brought into its section (a clip with no card there): it leaves with its clip (filmSync). */
+  cutCopy?: boolean;
   /** section: a film's shots in auto layout (on unless false; only for a film's section). */
   flow?: boolean;
   /** section: a wall (after Storyflow): its cards stack in one column, full width, in the order they sit top to bottom. */
   wall?: boolean;
+  /** section: the size and card places it had before it became a wall, put back when it stops being one. */
+  unwall?: { w: number; h: number; at: Record<string, [number, number]> };
   /** swatch: a colour card (CSS colour, e.g. "#c8a27a"); its name is `title`. */
   color?: string;
   /** The whole film: where its cuts are (seconds), marked on its scrub bar. */
@@ -169,6 +191,9 @@ export type Node = {
   audio?: Audio;
   /** Facts about a shot: start, seconds, beat, camera, light, cut, sound, voice, text, needs, role; measured: words, level. */
   shot?: Record<string, string | number>;
+  /** A card in a film's section of another shape: its own shape (width / height). The section shows it in the film's
+   *  shape, letterboxed; dragged out of the section it takes this shape again (geometry.ts flowFilms). */
+  ar?: number;
   /** The shot facts were filled by Claude and not checked yet. */
   factsBy?: "claude";
   /** Kept (a like; in Review: keep). */
@@ -222,10 +247,33 @@ export type Version = {
   h?: number;
   /** The look pictures that went with this version (see Node.look), when the project's look was used. */
   look?: string[];
+  /** The inputs this version was made with ("<from id>:<role>" of each wire in): a new wire in means it can be run again. */
+  from?: string[];
+  /**
+   * A local edit while it runs (round 6, Retouch and smart select): the picture it was made from and a grey mask (white
+   * is the change). electron/follow.mjs lays only that area of the result onto `base` at its exact size, then drops this.
+   */
+  composite?: { base: string; mask: string };
 };
 
 /** A connector between two nodes, drawn as a thin line. Into a generate card it means "use this". */
-export type Wire = { id: string; from: string; to: string; label?: string };
+/**
+ * A wire. `label`: the input it fills (a model's role, or a tab: images, audio, text...). `kind`: what flows down it,
+ * set by the input it landed on, not by the source's open tab (picture: a clip gives its frame at its start; clip;
+ * sound: the source's own sound, or `stem` of it; text: its text or deconstruction).
+ */
+export type Wire = {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  kind?: "picture" | "clip" | "sound" | "text";
+  stem?: string;
+  /** a sound wired into a clip's Sound tab (round 5): where in the clip it starts (s), and the stretch of the sound used (in, out). */
+  at?: number;
+  in?: number;
+  out?: number;
+};
 
 /** The four beats every story is built on. */
 /**
@@ -307,3 +355,24 @@ export type Box = { x: number; y: number; w: number; h: number };
 
 /** A breakdown's sound on the board is one line this tall; its stems, hits and mix live in the Studio. */
 export const SOUND_LINE = 52;
+
+/**
+ * A layered picture (round 7, Separate layers): the picture split into cut-outs over a background with the gap filled.
+ * Boxes are in 0..1 of the picture; `at` is where a moved layer is now (its box's top left), `off` hides it (dragged out).
+ * The flattened look is the original `src` until a layer moves or hides; then `bg` shows under the layers.
+ */
+export type Layers = {
+  of: string;
+  bg: string;
+  /** how the gap was filled: inpaint (OpenCV), blur (push-pull), ai (Fill with AI) */
+  fill: "inpaint" | "blur" | "ai";
+  /** the gap as a grey mask (white is the gap) and the background with it painted red, for Fill with AI */
+  gap: string;
+  marked: string;
+  size: [number, number];
+  items: LayerItem[];
+  /** Fill with AI while it runs (electron/follow.mjs lays only the gap of the result onto `bg`) */
+  job?: { id: string; kind: "image"; started: number };
+  error?: string;
+};
+export type LayerItem = { id: string; src: string; mask: string; x: number; y: number; w: number; h: number; at?: { x: number; y: number }; s?: number; off?: boolean; name?: string };

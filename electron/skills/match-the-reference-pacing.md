@@ -1,0 +1,2 @@
+Match the reference's pacing
+Read the reference film's breakdown (its shot lengths, cuts and sound study) and match this cut to it: the same number of shots per stretch, similar shot lengths in the same order (fast and slow where it is fast and slow), cuts where it has its hits. Keep this film's own shots and sound; change only lengths, order and where the cuts fall. Say which reference you matched and the average shot length before and after.

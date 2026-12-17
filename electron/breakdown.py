@@ -40,7 +40,10 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 VERSION = 1
-ORDER = ["probe", "proxy", "sprite", "shots", "peaks", "stems", "hits", "beats", "words", "sfx", "moves"]
+# Round 8 (F1): the cheap things the timeline draws first: the waveform (peaks, about 2 s on a 42 min film) and the
+# thumbnails (sprite, about 6 s, read from the film itself), then the light copy (proxy, about 40 s; the Studio plays the
+# film itself meanwhile), then the shots (read from the proxy).
+ORDER = ["probe", "peaks", "sprite", "proxy", "shots", "stems", "hits", "beats", "words", "sfx", "moves"]
 STEMS = [("voice", "vocals", "Voice"), ("drums", "drums", "Drums & hits"), ("bass", "bass", "Bass"), ("other", "other", "Music & effects")]
 SR_HITS = 22050
 HOP = 256

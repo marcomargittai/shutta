@@ -4,7 +4,7 @@
  * drag between videos (a shot, a frame, a stem, a hit).
  */
 
-import type { CodeFx, Grade, TextCard, Transform } from "./gl";
+import type { BlendMode, CodeFx, Grade, Mask, TextCard, Transform } from "./gl";
 export type { Transform } from "./gl";
 
 export const FPS = 30;
@@ -101,6 +101,20 @@ export type Clip = {
   alpha?: boolean;
   /** Plays faster or slower: 2 is twice as fast (it uses twice as much of its source). */
   speed?: number;
+  /** A speed curve (speed at points along the clip; `speed` stays its mean), electron/warp.mjs. */
+  curve?: import("../../electron/warp.mjs").Curve;
+  /** Its sound keeps its pitch at another speed (else it plays like tape). */
+  keepPitch?: boolean;
+  /** Smooth slow motion: a copy of its stretch with new frames in between, played in its place at 1x (src/studio/smart.ts). */
+  smooth?: import("./smart").Smooth;
+  /** An AI edit layer: what made it (tool, prompt, model, the clip it changes, its made node on the board), src/studio/aiLayer.ts. */
+  ai?: import("./aiLayer").AiEdit;
+  /** Keyframes per setting ("tf.scale", "opacity", "grade.exposure", "gain", "fx.a"...): t in seconds from the clip's start. */
+  keys?: import("../../electron/warp.mjs").Keys;
+  /** How much it shows, 0..1 (1 when missing). */
+  opacity?: number;
+  /** Turned off for now (its eye): no picture, no sound, in the viewer and the export; kept in the cut, drawn hatched. */
+  off?: boolean;
   /** How it comes in from the clip before it on the main line. */
   xin?: { kind: "dissolve" | "black" | "white"; dur: number };
   /** A text card's words and look. */
@@ -110,6 +124,18 @@ export type Clip = {
   /** Alternates in one slot (three hooks from three ads): every take, this clip's own fields are alts[pick]. */
   alts?: Alt[];
   pick?: number;
+  /**
+   * Quick fixes (src/studio/fixes.ts). Picture: crop (parts of its frame cut away, 0..1), flip, a mask and a blend mode
+   * (with `opacity` above), drawn by the compositor. reverse plays it backwards (picture and sound clips); clean asks for a
+   * processed copy (stabilize, denoise, deflicker for pictures; noise for sound), made by ffmpeg in the background,
+   * kept in <film>-studio/fix/ and used by the viewer and the export once it is there.
+   */
+  crop?: { l?: number; t?: number; r?: number; b?: number };
+  flip?: { h?: boolean; v?: boolean };
+  mask?: Mask;
+  mode?: BlendMode;
+  reverse?: boolean;
+  clean?: { stabilize?: boolean; denoise?: boolean; deflicker?: boolean; noise?: boolean };
 };
 export type Alt = Pick<Clip, "kind" | "film" | "src" | "stem" | "in" | "dur" | "name">;
 
@@ -148,9 +174,18 @@ export type Edit = {
   tracks: Track[];
   clips: Clip[];
   touched?: boolean;
+  /** How many beats the strip shows and snaps to, 1 (every other bar) to 4 (beats and half beats); unset: from the music's tempo. */
+  beatSense?: number;
   history?: Change[];
   /** The magnetic main line: shots on it close up around gaps, and what is attached to a shot moves with it. */
   main?: string;
+  /**
+   * Keep storyline clips together: missing or true, the main line closes up after every change (as it always did).
+   * false: clips on it stay where they are put, gaps stay (shown hatched with their length) until you delete one.
+   */
+  magnetic?: boolean;
+  /** The cut's frame rate, for timecode with frames (else its film's, else 30). */
+  fps?: number;
   /** A cut's own name, for every cut of a film after the first ("Hook test"). */
   name?: string;
   /** Comments pinned to a moment of the cut (and a spot on the picture): what to change, for you and for Claude. */
@@ -168,7 +203,11 @@ export type Edit = {
  * top left) with a freehand drawing. `path` holds the strokes, each a flat list of points x0, y0, x1, y1, ... (0..1).
  * `reply` is what Claude says it did; `done` marks it resolved.
  */
-export type Note = { id: string; t: number; x?: number; y?: number; path?: number[][]; text: string; by: "you" | "claude"; at: number; done?: boolean; reply?: string };
+export type Note = {
+  id: string; t: number; x?: number; y?: number; path?: number[][]; text: string; by: "you" | "claude"; at: number; done?: boolean; reply?: string;
+  /** Drawn with the Draw tool (src/draw): `tl` its strokes on the timeline (t, lane: seconds and the lane's index plus how far down it, 0..1); `status` pending until it is run. */
+  kind?: "draw"; tl?: number[][]; status?: "pending" | "done";
+};
 
 /**
  * Picture layers sit above the main line: the main line fills the frame, so a layer under it never shows (captions
@@ -210,13 +249,17 @@ export function reattach(e: Edit, ids: string[]) {
     }
   }
 }
+/** Does the main line close up by itself? Old edits (no setting) do. */
+export const isMagnetic = (e: Edit) => e.magnetic !== false;
 /**
- * Close the main line up: its clips in order of start, end to end from 0. What is attached to a clip moves by as
- * much as the clip did. Attachments to clips that are gone are dropped. Returns true when anything moved.
+ * Keep the main line in order. Magnetic (the default): its clips in order of start, end to end from 0. Not magnetic
+ * (`force` off): gaps stay, only clips that would run over the one before move along to its end. What is attached to a
+ * clip moves by as much as the clip did. Attachments to clips that are gone are dropped. Returns true when anything moved.
  */
-export function pack(e: Edit) {
+export function pack(e: Edit, force = false) {
   const m = mainOf(e);
   if (!m) return false;
+  const close = force || isMagnetic(e);
   const ms = e.clips.filter((c) => c.track === m).sort((a, b) => a.start - b.start);
   const ids = new Set(ms.map((c) => c.id));
   for (const c of e.clips) if (c.attach && (!ids.has(c.attach) || c.track === m)) delete c.attach;
@@ -224,15 +267,41 @@ export function pack(e: Edit) {
   let moved = false;
   for (const c of ms) {
     // exact, not rounded to a frame: a shot's sound then joins the next one without a seam
-    const d = t - c.start;
+    const to = close ? t : Math.max(t, c.start);
+    const d = to - c.start;
     if (Math.abs(d) > EPS) {
       moved = true;
-      c.start = t;
+      c.start = to;
       for (const k of e.clips) if (k.attach === c.id) k.start = Math.max(0, k.start + d);
     }
-    t += c.dur;
+    t = c.start + c.dur;
   }
   return moved;
+}
+/** The empty stretches of the main line (before its first clip and between clips; not after the last), in order. */
+export function gapsOf(e: Edit) {
+  const m = mainOf(e);
+  const ms = e.clips.filter((c) => c.track === m).sort((a, b) => a.start - b.start);
+  const out: { a: number; b: number }[] = [];
+  let t = 0;
+  for (const c of ms) {
+    if (c.start - t > 0.5 / FPS) out.push({ a: t, b: c.start });
+    t = Math.max(t, c.start + c.dur);
+  }
+  return out;
+}
+/** Close one gap of the main line (the one holding t): everything after it moves back by its length, with what is attached. */
+export function closeGap(e: Edit, t: number) {
+  const g = gapsOf(e).find((x) => t >= x.a - EPS && t < x.b + EPS);
+  if (!g) return false;
+  const m = mainOf(e);
+  const by = g.b - g.a;
+  for (const c of e.clips)
+    if (c.track === m && c.start >= g.b - EPS) {
+      c.start = Math.max(0, c.start - by);
+      for (const k of e.clips) if (k.attach === c.id) k.start = Math.max(0, k.start - by);
+    }
+  return true;
 }
 /** A clip with the same span as its main-line clip: its own sound, which trims and splits with it. */
 export const linked = (k: Clip, c: Clip) => k.attach === c.id && Math.abs(k.start - c.start) < 2e-3 && Math.abs(k.dur - c.dur) < 2e-3;

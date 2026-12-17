@@ -1,0 +1,785 @@
+/* The Draw tool (src/draw): the pencil, the red ink, the prompt pill (the composer's look), pins. */
+
+html.dw-nocursor,
+html.dw-nocursor * {
+  cursor: none !important;
+}
+
+.dw-pencil {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483000;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+  opacity: 0;
+}
+.dw-pencil.off {
+  display: none;
+}
+.dw-pencil svg {
+  position: absolute;
+  left: -7px;
+  top: -43px;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+}
+.dw-pencil .dw-body {
+  fill: var(--fl-float-solid, #2e2e2e);
+  stroke: var(--fl-ink, #fff);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+.dw-pencil .dw-shine {
+  stroke: var(--fl-ink, #fff);
+  stroke-opacity: 0.22;
+  stroke-width: 1;
+  stroke-linecap: round;
+  fill: none;
+}
+.dw-pencil .dw-ring {
+  fill: var(--fl-ink, #fff);
+  stroke: var(--fl-ink, #fff);
+  stroke-width: 0.6;
+}
+.dw-pencil .dw-nib {
+  fill: var(--fl-card, #1a1a1b);
+  stroke: var(--fl-ink, #fff);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+
+/* ink: the live stroke and the drawings, in client pixels over everything */
+.dw-live,
+.dw-ink {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 2147482000;
+  overflow: visible;
+}
+.dw-live path,
+.dw-ink path {
+  fill: none;
+  stroke: #ff3b30;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dw-live path.under,
+.dw-ink path.under {
+  stroke: rgba(0, 0, 0, 0.35);
+  stroke-width: 6;
+}
+.dw-ink .pending path:not(.under) {
+  stroke-opacity: 0.75;
+}
+.dw-ink .pending path.under {
+  stroke-opacity: 0.5;
+}
+
+.dw-pin {
+  position: fixed;
+  z-index: 2147482100;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  padding: 0;
+  border: 0;
+  border-radius: 50% 50% 50% 2px;
+  background: #ff3b30;
+  color: #fff;
+  font: 600 10px/20px var(--font-sans);
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+}
+.dw-pin:hover {
+  transform: scale(1.12);
+}
+
+/* the prompt pill: the composer's look (src/flows.css .fl-chat) */
+.dw-pill {
+  position: fixed;
+  z-index: 2147482500;
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 8px 14px;
+  border-radius: 16px;
+  background: var(--fl-float, rgba(46, 46, 46, 0.9));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--fl-shadow), inset 0 0 0 1px var(--fl-line);
+  color: var(--fl-ink);
+  font: 13px var(--font-sans);
+  animation: dw-in 0.16s var(--ease, ease-out);
+}
+@keyframes dw-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+.dw-pill-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.dw-pill textarea {
+  flex: 1;
+  min-height: 24px;
+  max-height: 120px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--fl-ink);
+  font: 14px/1.45 var(--font-sans);
+  padding: 4px 0 0;
+  field-sizing: content;
+}
+.dw-pill textarea::placeholder {
+  color: var(--fl-ink-3);
+}
+.dw-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+}
+.dw-sp {
+  flex: 1;
+}
+.dw-ib {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fl-ink-2);
+  cursor: pointer;
+  flex: none;
+}
+.dw-ib:hover {
+  background: var(--fl-hover);
+  color: var(--fl-ink);
+}
+.dw-ib svg {
+  width: 16px;
+  height: 16px;
+}
+.dw-ib.sm {
+  width: 24px;
+  height: 24px;
+}
+.dw-ib.sm svg {
+  width: 14px;
+  height: 14px;
+}
+.dw-ib.round {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--fl-on);
+  margin-left: -4px;
+}
+.dw-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--fl-ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex: none;
+}
+.dw-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.dw-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fl-ink-3);
+  font-size: 12px;
+  padding: 0 4px;
+}
+.dw-busy {
+  color: var(--fl-ink-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.dw-text {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fl-ink-2);
+  font: 500 13px var(--font-sans);
+  cursor: pointer;
+  flex: none;
+}
+.dw-text:hover:not(:disabled) {
+  background: var(--fl-hover);
+  color: var(--fl-ink);
+}
+.dw-text.primary,
+.dw-make {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--fl-primary);
+  color: var(--fl-on-primary);
+  font: 600 13px var(--font-sans);
+  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dw-text.primary:hover:not(:disabled) {
+  background: var(--fl-primary);
+  color: var(--fl-on-primary);
+  opacity: 0.9;
+}
+.dw-make:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.dw-cost {
+  font-weight: 500;
+  opacity: 0.55;
+}
+.dw-pill button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Run N: beside the pen button, only when more than one drawing is pending */
+.dw-runall {
+  position: fixed;
+  z-index: 2147482500;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--fl-float-solid, #2e2e2e);
+  box-shadow: var(--fl-shadow), inset 0 0 0 1px var(--fl-line);
+  color: var(--fl-ink);
+  font: 600 12px var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dw-runall::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #ff3b30;
+  vertical-align: 1px;
+}
+.dw-runall:hover:not(:disabled) {
+  background: var(--fl-hover, #3a3a3a);
+}
+
+/* the pill: a grip to drag it by, the attach and run menus */
+.dw-pill {
+  cursor: grab;
+}
+.dw-pill:active {
+  cursor: grabbing;
+}
+.dw-pill textarea,
+.dw-pill button,
+.dw-pill label,
+.dw-pill .dw-att {
+  cursor: auto;
+}
+.dw-pill button {
+  cursor: pointer;
+}
+.dw-grip {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 26px;
+  height: 3px;
+  margin-left: -13px;
+  border-radius: 2px;
+  background: var(--fl-ink-3, #888);
+  opacity: 0.35;
+}
+.dw-pill:hover .dw-grip {
+  opacity: 0.7;
+}
+.dw-anchor,
+.dw-split {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.dw-split .dw-text.primary.lhs {
+  border-radius: 16px 4px 4px 16px;
+}
+.dw-split .dw-text.primary.rhs {
+  width: 28px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 4px 16px 16px 4px;
+  display: inline-grid;
+  place-items: center;
+}
+.dw-split .dw-text.primary.rhs svg {
+  width: 14px;
+  height: 14px;
+}
+.dw-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--fl-float-solid, #2e2e2e);
+  box-shadow: var(--fl-shadow), inset 0 0 0 1px var(--fl-line);
+}
+.dw-menu.dw-more {
+  left: auto;
+  right: 0;
+  min-width: 240px;
+}
+.dw-menu button,
+.dw-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fl-ink);
+  font: 13px var(--font-sans);
+  text-align: left;
+  position: relative;
+}
+.dw-menu button:hover:not(:disabled),
+.dw-menu label:hover {
+  background: var(--fl-hover);
+}
+.dw-menu svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--fl-ink-2);
+}
+.dw-menu span:not(.dw-cost) {
+  flex: 1;
+}
+.dw-menu kbd {
+  color: var(--fl-ink-3);
+  font: 11px var(--font-sans);
+}
+.dw-menu label {
+  cursor: pointer;
+  color: var(--fl-ink-2);
+}
+.dw-menu label b {
+  font-weight: 500;
+  color: var(--fl-ink);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dw-menu label span {
+  flex: none !important;
+}
+.dw-menu label select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.dw-pool {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 264px;
+  max-height: 224px;
+  overflow: auto;
+}
+.dw-menu .dw-thumb {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  display: block;
+}
+.dw-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dw-thumb i {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  border: 4px solid transparent;
+  border-left: 7px solid #fff;
+  border-right: 0;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6));
+}
+.dw-att {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.dw-file {
+  height: 26px;
+  padding: 0 4px 0 4px;
+  background: var(--fl-hover);
+  max-width: 180px;
+}
+.dw-file img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.dw-file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dw-x {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--fl-ink-3);
+}
+.dw-x:hover {
+  background: var(--fl-hover);
+  color: var(--fl-ink);
+}
+.dw-x svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* a pin and its delete badge (hover the pin or its strokes) */
+.dw-pinwrap {
+  position: fixed;
+  z-index: 2147482100;
+  width: 0;
+  height: 0;
+}
+.dw-pinwrap .dw-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.dw-pinwrap .dw-del {
+  position: absolute;
+  left: 4px;
+  top: -20px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #1c1c1e;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.12s, transform 0.12s;
+  pointer-events: none;
+}
+.dw-pinwrap.hov .dw-del {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.dw-pinwrap .dw-del:hover {
+  background: #ff3b30;
+}
+.dw-pinwrap .dw-del svg {
+  width: 9px;
+  height: 9px;
+  stroke-width: 2.6;
+}
+/* wide invisible strokes to hover a drawing by */
+.dw-ink path.hit {
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+}
+
+/* the pen button (the board's tool pill, the Studio's toolbar): a pen with a red tip, red when on */
+.dw-penbtn .dw-pen {
+  display: block;
+}
+.dw-penbtn .dw-pen .tip {
+  fill: #ff3b30;
+  stroke: #ff3b30;
+}
+.fl-tool.dw-penbtn.on,
+.el-ib.dw-penbtn.on {
+  background: rgba(255, 59, 48, 0.16);
+  color: #ff3b30;
+  box-shadow: inset 0 0 0 1px rgba(255, 59, 48, 0.55);
+}
+.fl-tool.dw-penbtn.on .dw-pen path:not(.tip),
+.el-ib.dw-penbtn.on .dw-pen path:not(.tip) {
+  stroke: #ff6a60;
+}
+.fl-tool.dw-penbtn:not(.on):hover .dw-pen .tip,
+.el-ib.dw-penbtn:not(.on):hover .dw-pen .tip {
+  filter: drop-shadow(0 0 2px rgba(255, 59, 48, 0.7));
+}
+
+/* The living pen (src/draw/LivingPen.tsx, round 8): at rest in its corner, lit, breathing; picked up on hover */
+.lp-home {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 950;
+  width: 60px;
+  height: 60px;
+  pointer-events: none;
+  --rx: 0deg;
+  --ry: 0deg;
+  --rz: 0deg;
+  --lx: 0px;
+  --ly: 0px;
+}
+.lp-pen {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  perspective: 220px;
+  outline: none;
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+.lp-pen:focus-visible .lp-3d {
+  filter: drop-shadow(0 0 0 rgba(255, 255, 255, 0.5)) drop-shadow(0 0 3px rgba(255, 255, 255, 0.35));
+}
+.lp-3d {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rx)) rotateY(var(--ry)) rotate(var(--rz));
+  transform-origin: 28px 46px;
+  transition: transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.lp-bob {
+  position: absolute;
+  inset: 0;
+  transform-origin: 28px 46px;
+  animation: lp-breathe 3.6s ease-in-out infinite;
+}
+.lp-bob svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  filter: drop-shadow(0 1px 0.5px rgba(0, 0, 0, 0.45)) drop-shadow(0 6px 7px rgba(0, 0, 0, 0.32));
+}
+@keyframes lp-breathe {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(-2.2deg) scale(1.012);
+  }
+}
+/* the soft shadow on the ground under it, breathing with it */
+.lp-shadow {
+  position: absolute;
+  left: 9px;
+  top: 47px;
+  width: 40px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0));
+  transform: rotate(-14deg);
+  animation: lp-shadow 3.6s ease-in-out infinite;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+@keyframes lp-shadow {
+  0%,
+  100% {
+    transform: rotate(-14deg) scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: rotate(-14deg) scale(0.86);
+    opacity: 0.65;
+  }
+}
+/* the eyes: they look at the pointer (--lx, --ly) and blink now and then */
+.lp-home .pa-look,
+.dw-pencil .pa-look {
+  transform: translate(var(--lx, 0px), var(--ly, 0px));
+}
+.pa-face {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lp-blink 5.2s infinite;
+}
+@keyframes lp-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  95.5% {
+    transform: scaleY(0.12);
+  }
+}
+/* hover: it lifts toward you, its shadow spreads and fades */
+.lp-home.near .lp-pen {
+  transform: translateY(-6px) scale(1.1);
+}
+.lp-home.near .lp-shadow {
+  opacity: 0.35;
+}
+/* in your hand: the pen leaves, a faint outline keeps its place */
+.lp-outline {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.lp-outline path {
+  fill: none;
+  stroke: var(--fl-ink, #fff);
+  stroke-opacity: 0.28;
+  stroke-width: 0.8;
+  stroke-dasharray: 2.2 2;
+  stroke-linejoin: round;
+}
+.lp-home.taken .lp-outline {
+  opacity: 1;
+}
+.lp-home.taken .lp-pen,
+.lp-home.away .lp-pen {
+  opacity: 0;
+  transform: translateY(-14px) scale(1.25) rotate(-8deg);
+  pointer-events: none;
+}
+.lp-home.taken .lp-shadow,
+.lp-home.away .lp-shadow {
+  opacity: 0;
+}
+.lp-home.away .lp-pen {
+  transition: none;
+}
+/* landing: a small squash, then it settles and breathes again */
+.lp-home.land .lp-3d {
+  animation: lp-land 0.42s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+@keyframes lp-land {
+  0% {
+    transform: translateY(-3px) scale(1.06, 0.94);
+  }
+  45% {
+    transform: translateY(1px) scale(0.96, 1.05);
+  }
+  100% {
+    transform: none;
+  }
+}
+.lp-fly {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483000;
+  width: 0;
+  height: 0;
+  display: none;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.lp-fly svg {
+  position: absolute;
+  left: -24px;
+  top: -46px;
+  overflow: visible;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35));
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-bob,
+  .lp-shadow,
+  .pa-face {
+    animation: none;
+  }
+}
+
+/* round 9: the chat bar and the drawing's pill are one bar (src/draw/morphBar.ts) */
+.dw-pill.from-bar { animation: none; }
+.dw-morph {
+  position: fixed;
+  z-index: 2147482400;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--fl-float, rgba(46, 46, 46, 0.9));
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: var(--fl-shadow), inset 0 0 0 1px var(--fl-line);
+}
+.dw-morph-copy { pointer-events: none; }
+/* round 9: the whole bottom group steps away while the pen's pill is open (no leftover tool pill), and comes back after */
+body.dw-bar-away .fl-chat, body.dw-bar-away .fl-tools { opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+.fl-tools { transition: opacity .18s ease; }
+
+/* round 9: send like the chat bar (.fl-chat-send), the ▾ a quiet button before it */
+.dw-split { gap: 2px; align-items: center; }
+.dw-send { width: 33px; height: 33px; }
+.dw-more-b { width: 24px; height: 33px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--fl-ink-3); border-radius: 8px; cursor: pointer; }
+.dw-more-b:hover { color: var(--fl-ink); background: var(--fl-hover); }
+.dw-more-b svg { width: 14px; height: 14px; }

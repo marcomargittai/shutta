@@ -271,6 +271,11 @@ body.sb-carrying, body.sb-carrying * { cursor: grabbing !important; }
 .sb-menu .pm-more { flex: none; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--ink-faint); }
 .sb-menu .pm-more.on { background: var(--tint-2); color: var(--ink); }
 .pm-more svg { width: 14px; height: 14px; }
+/* round 7 (R2): this project's row renames in place; the pencil shows on hover */
+.pm-row .pm-pen { opacity: 0; }
+.pm-row:hover .pm-pen, .pm-row .pm-pen:focus-visible { opacity: 1; }
+.pm-rename { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; }
+.pm-rename .sb-rename { flex: 1; min-width: 0; height: 26px; font: 500 13px var(--font-sans); }
 .sb-menu .pm-quiet { color: var(--ink-muted); font-size: 12px; }
 .sb-menu .pm-quiet .sb-micon { color: var(--ink-faint); }
 .pm-kinds { width: 280px; }
@@ -286,25 +291,25 @@ body.sb-carrying, body.sb-carrying * { cursor: grabbing !important; }
   right: auto; bottom: auto; width: 340px; max-width: calc(100vw - 16px); padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: var(--shadow-2); z-index: 60; animation: menu-in 0.12s ease-out;
 }
-.conn-pop .conn-title { margin: 0 2px 8px; font: 500 11.5px/1 var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--ink-muted); }
-.conn-pop .conn-row { display: flex; align-items: center; gap: 10px; padding: 2px; }
-.conn-pop .conn-mark { width: 30px; height: 30px; border-radius: 8px; line-height: 30px; font-size: 14px; }
-.conn-pop .conn-text { flex: 1; min-width: 0; }
-.conn-pop .conn-text b { font-size: 13px; }
-.conn-pop .conn-text small { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.conn-pop .conn-act { flex: none; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; white-space: nowrap; border: 1px solid var(--line); background: transparent; color: var(--ink-body); }
-.conn-pop .conn-act:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); background: var(--tint-2); }
-.conn-pop .conn-act.primary { border-color: transparent; background: var(--ink); color: var(--on-ink); }
-.conn-pop .conn-act.primary:hover:not(:disabled) { background: var(--ink); color: var(--on-ink); opacity: 0.88; }
-.conn-pop .conn-act { font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-weight: 500; }
-.conn-pop .conn-item + .conn-item { margin-top: 8px; }
-.conn-pop .conn-item.quiet { opacity: 0.55; }
-.conn-pop .conn-err { color: var(--ink); }
-.conn-pop .conn-key, .conn-pop .conn-choice { display: flex; gap: 6px; margin: 6px 2px 2px 42px; }
-.conn-pop .conn-key input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 12px var(--font-mono); }
-.conn-pop .conn-key input:focus { outline: none; border-color: var(--line-strong); }
-.conn-pop .conn-choice button { height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink-muted); font: 500 12px var(--font-sans); cursor: pointer; }
-.conn-pop .conn-choice button.on { border-color: transparent; background: var(--ink); color: var(--on-ink); }
+:is(.conn-pop, .stg-conn) .conn-title { margin: 0 2px 8px; font: 500 11.5px/1 var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--ink-muted); }
+:is(.conn-pop, .stg-conn) .conn-row { display: flex; align-items: center; gap: 10px; padding: 2px; }
+:is(.conn-pop, .stg-conn) .conn-mark { width: 30px; height: 30px; border-radius: 8px; line-height: 30px; font-size: 14px; }
+:is(.conn-pop, .stg-conn) .conn-text { flex: 1; min-width: 0; }
+:is(.conn-pop, .stg-conn) .conn-text b { font-size: 13px; }
+:is(.conn-pop, .stg-conn) .conn-text small { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.conn-pop, .stg-conn) .conn-act { flex: none; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; white-space: nowrap; border: 1px solid var(--line); background: transparent; color: var(--ink-body); }
+:is(.conn-pop, .stg-conn) .conn-act:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); background: var(--tint-2); }
+:is(.conn-pop, .stg-conn) .conn-act.primary { border-color: transparent; background: var(--ink); color: var(--on-ink); }
+:is(.conn-pop, .stg-conn) .conn-act.primary:hover:not(:disabled) { background: var(--ink); color: var(--on-ink); opacity: 0.88; }
+:is(.conn-pop, .stg-conn) .conn-act { font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-weight: 500; }
+:is(.conn-pop, .stg-conn) .conn-item + .conn-item { margin-top: 8px; }
+:is(.conn-pop, .stg-conn) .conn-item.quiet { opacity: 0.55; }
+:is(.conn-pop, .stg-conn) .conn-err { color: var(--ink); }
+:is(.conn-pop, .stg-conn) .conn-key, :is(.conn-pop, .stg-conn) .conn-choice { display: flex; gap: 6px; margin: 6px 2px 2px 42px; }
+:is(.conn-pop, .stg-conn) .conn-key input { flex: 1; min-width: 0; height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: 12px var(--font-mono); }
+:is(.conn-pop, .stg-conn) .conn-key input:focus { outline: none; border-color: var(--line-strong); }
+:is(.conn-pop, .stg-conn) .conn-choice button { height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink-muted); font: 500 12px var(--font-sans); cursor: pointer; }
+:is(.conn-pop, .stg-conn) .conn-choice button.on { border-color: transparent; background: var(--ink); color: var(--on-ink); }
 /* More like this: Cosmos or the user's own Pinterest, and Pinterest's boards as a row of chips */
 .cz-src button { padding: 0; margin-right: 8px; border: 0; background: none; font: inherit; color: var(--ink-muted); cursor: pointer; }
 .cz-src button.on { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -709,3 +714,22 @@ body.cz-dragging, body.cz-dragging * { cursor: grabbing !important; }
 .tool-menu .tm-icon { display: grid; place-items: center; width: 16px; color: var(--ink-muted); }
 .tool-menu .tm-icon svg { width: 15px; height: 15px; }
 .tool-menu kbd { margin-left: auto; }
+
+/* The board's right panel tabs (Chat / Annotations), like the Studio's column */
+.fl-phead .fl-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: auto; gap: 2px; padding: 2px; border-radius: 8px; background: var(--fl-hover); }
+.fl-phead .fl-tabs button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--fl-ink-3); font: 500 12px/16px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.fl-phead .fl-tabs button:hover:not(.on) { color: var(--fl-ink); }
+.fl-phead .fl-tabs button.on { background: var(--fl-panel); color: var(--fl-ink); box-shadow: 0 0 0 1px var(--fl-ring) inset; }
+.chat-body .fl-notes { display: grid; gap: 4px; }
+
+/* Left panel: no title, find opens on demand (magnifier by Pages, or ⌘F) */
+.sidebar.fl-structure { padding-top: 8px; }
+.sb-findrow { display: flex; align-items: center; gap: 2px; margin: 0 6px 6px 8px; }
+.sb-findrow .sb-find { flex: 1; min-width: 0; margin: 0; }
+.sb-findrow .fl-ib { width: 28px; height: 28px; flex: none; }
+.sb-filter.set { color: var(--fl-ink); background: var(--fl-hover); }
+.fl-gbtn.fl-gswitch { padding: 0 6px; }
+.fl-gbtn.fl-gswitch svg { width: 14px; height: 14px; color: var(--fl-ink-3); }
+span.fl-gbtn.fl-app { display: inline-flex; align-items: center; gap: 8px; cursor: default; }
+.sb-mini.sb-mini-find { opacity: 1; margin-left: auto; }
+.sb-mini.sb-mini-find + .sb-mini { margin-left: 0; }

@@ -4,13 +4,18 @@ import { Icon } from "./icons";
 import { hold, poke, register } from "./load";
 import { usePreview } from "./previews";
 import { modelOf } from "./make";
-import { useMentionPicker } from "./Mentions";
+import { MentionField, useMentionPicker } from "./Mentions";
 import { Player, clock, playerFor, setSolo, usePlayhead, useScrubKeys, useSolo, useStepped, useUnderPlayhead } from "./Player";
 import { studyBrief } from "./soundStudy";
-import { SOUND_LINE, type Node, type NodeType, type SoundEvent, type Version } from "./types";
+import { SOUND_LINE, type Node, type NodeType, type SoundEvent, type Version, type Wire } from "./types";
 import "./notes.css";
 import { textStyle } from "./textStyle";
+import { WithEdits } from "./pictureEdits";
+import { LayerStack } from "./LayeredPicture";
 import { ColorPicker } from "./ColorPicker";
+import { ContextPort, EmptyMade, NodeLabel, OutPort, type RunHow } from "./NodeChrome";
+import { freshMade, isMade, kindOfTab, madeKind, setRealH, tabOfWire, takesContext, tabsOf, type TabId } from "./ports";
+import { firstTab, freshInputs, isReal, OwnInputs, ReadyView, RerunPill, SoundCard, Tabs, TabView, type Stem, type TabActions, type Wired } from "./NodeTabs";
 
 export const src = (p: string) => (p.startsWith("/") ? p : `/files/${p}`);
 
@@ -29,6 +34,36 @@ export type Handlers = {
   fix: (n: Node) => void;
   /** A made picture: show another of its versions. */
   version: (n: Node, i: number) => void;
+  /** A made node's Run (its prompt band): one run, this and what is wired from it, or four versions. */
+  run?: (n: Node, how: RunHow, prompt: string) => void;
+  /** A real picture or clip with inputs wired into its tabs: make a new one beside it, with them (a picture or a clip). */
+  remake?: (n: Node, kind: "image" | "video") => void;
+  /** A picture's Clip tab, while it has none: a Video node made from it. */
+  makeClip?: (n: Node) => void;
+  /** A shot without facts: Claude fills its film's missing facts (the board's "Fill missing shot facts"). */
+  fillFacts?: (n: Node) => void;
+  /** A stem row dragged out of a Sound tab: a sound node of it on the board, or onto another node's Sound tab. */
+  stemOut?: (from: Node, stem: Stem, at: { x: number; y: number }, onto?: string) => void;
+  /** Double-click on a section's outline or title row: fit it tightly around its cards (no card moves). */
+  fitSection?: (n: Node) => void;
+  /** A Text node's Run: Claude answers its instruction into it. */
+  runText?: (n: Node, instruction: string) => void;
+  /** Round 5: a wire's own settings (where a sound plays in the clip it goes into: at, in, out). */
+  wireSet?: (id: string, patch: Partial<Wire>) => void;
+  /** Round 5: a sound with no prompt: write one from what the sound is. */
+  describeSound?: (n: Node) => void;
+  /** Round 5 (B20): an undecided node's kind or model switched by hand, a wire's role switched, an untouched one dropped. */
+  kindSet?: (id: string, kind: "picture" | "clip" | "sound", model?: string, decided?: boolean, view?: TabId | "own") => void;
+  /** Round 7 (I4): a node touched in its tabs or fields is selected. */
+  select?: (id: string) => void;
+  /** Round 7: the open tab's Run (what the toolbar's Run and ⌘↵ do). */
+  runTab?: (id: string) => void;
+  /** Round 7: ⌘↵ in a prompt field: a guessed kind is decided from the words and its tab shows. */
+  decide?: (id: string, words: string) => void;
+  wireRole?: (id: string, label: string, kind: "picture" | "clip" | "sound" | "text") => void;
+  dropUndecided?: (id: string) => void;
+  /** Round 6 (N7): Claude reads a picture or clip and writes the prompt that would make it again. */
+  writePrompt?: (n: Node) => void;
 };
 
 type Props = {
@@ -39,6 +74,8 @@ type Props = {
   tiny: boolean;
   /** A section: how many cards it holds (on its name, on hover). */
   count?: number;
+  /** A section that holds clips: a film (named so in the UI; the data stays `section`). */
+  film?: boolean;
   selected: boolean;
   handle: boolean;
   editing: boolean;
@@ -55,7 +92,37 @@ type Props = {
   takes: number;
   unknown: string;
   on: Handlers;
+  /** The page is locked: no prompt editing or running. */
+  locked?: boolean;
+  /** Its label is being renamed (Save as asset): an asset name field. */
+  naming?: boolean;
+  /** The wires into its tabs, with what they come from. */
+  wired?: Wired[];
+  /** Round 5: too small on screen for its tabs, handle and label to be of use (B3). */
+  chromeless?: boolean;
+  /** Round 9: under about 250 px wide on screen its tab row shows icons, not names. */
+  narrow?: boolean;
+  /** Round 5: a card in a film's section: a clip of that film, no tabs, handle or toolbar (B5). */
+  inFilm?: boolean;
+  /** Round 5: how far its hover reach may go on each side before it meets a neighbour's ("l,r,t,b" in board units, B4). */
+  reach?: string;
 };
+
+const NO_WIRES: Wired[] = [];
+
+/** The hover reach, held to half the air between it and its nearest neighbour on each side (round 5, B4). */
+/** Whether a point on screen is inside an element's own box. */
+const inside = (el: HTMLElement | null, x: number, y: number) => {
+  const r = el?.getBoundingClientRect();
+  return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+};
+
+function reachStyle(reach: string | undefined, tabbed: boolean): CSSProperties | undefined {
+  if (!reach) return undefined;
+  const [l, r, t, b] = reach.split(",").map(Number);
+  const side = (want: number, room: number) => `calc(-1 * min(${want}px * var(--inv), ${Math.max(0, room)}px))`;
+  return { left: side(16, l), right: side(44, r), top: side(tabbed ? 52 : 16, t), bottom: side(16, b) };
+}
 
 /** One frame of a film, laid over a shot's picture while you step through it. */
 function FrameAt({ film, t }: { film: string; t: number }) {
@@ -101,6 +168,52 @@ export const Item = memo(function Item(p: Props) {
   const stepAt = steppedAt !== null && steppedAt >= shotStart - 0.05 && steppedAt <= shotEnd + 0.05 ? steppedAt : null;
   // The version strip loads its frames the first time the pointer comes over the picture, then stays.
   const [peek, setPeek] = useState(false);
+  // Its tabs: which piece it shows, kept on the node (`view`) so it stays after deselecting. While a wire is drawn
+  // over one of its tabs, that tab shows at once (`peekTab`, from App's wire drag), before the drop keeps it.
+  const [peekTab, setPeekTab] = useState<TabId | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string | null; tab: TabId | null }>).detail;
+      setPeekTab(d.id === node.id ? d.tab : null);
+    };
+    window.addEventListener("shutta:peek-tab", on);
+    return () => window.removeEventListener("shutta:peek-tab", on);
+  }, [node.id]);
+  const tab: TabId | null = peekTab ?? node.view ?? null;
+  const setTab = (t: TabId | null) => on.save(node, { view: t ?? undefined });
+  const wired = p.wired ?? NO_WIRES;
+  const hasTabs = tabsOf(node).length > 0 && !p.editing && !p.inFilm;
+  // a tool at work on it (Remove background...): a shimmer over the card at once (round 5, B11)
+  const [working, setWorking] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; text: string | null }>).detail;
+      if (d.id === node.id) setWorking(d.text);
+    };
+    window.addEventListener("shutta:working", on);
+    return () => window.removeEventListener("shutta:working", on);
+  }, [node.id]);
+  const fresh = hasTabs && freshInputs(node, wired);
+  // what its tab views can do (one object for the tab on show and a made node's own view)
+  const act: TabActions = {
+    makeClip: on.makeClip && !p.locked ? () => on.makeClip!(node) : undefined,
+    fillFacts: on.fillFacts && !p.locked ? () => on.fillFacts!(node) : undefined,
+    savePrompt: p.locked ? undefined : (text) => on.save(node, node.made ? { made: { ...node.made, prompt: text } } : node.say ? { say: { ...node.say, text } } : {}),
+    stemOut: on.stemOut && !p.locked ? (stem, at, onto) => on.stemOut!(node, stem, at, onto) : undefined,
+    setStill: p.locked ? undefined : (t) => on.save(node, { still: t }),
+    wireSet: on.wireSet && !p.locked ? on.wireSet : undefined,
+    describeSound: on.describeSound && !p.locked ? () => on.describeSound!(node) : undefined,
+    kindSet: on.kindSet && !p.locked ? (k, m, d, v) => on.kindSet!(node.id, k, m, d, v) : undefined,
+    select: on.select ? () => on.select!(node.id) : undefined,
+    runTab: on.runTab && !p.locked ? () => on.runTab!(node.id) : undefined,
+    decide: on.decide && !p.locked ? (words) => on.decide!(node.id, words) : undefined,
+    wireRole: on.wireRole && !p.locked ? on.wireRole : undefined,
+    dropUndecided: on.dropUndecided && !p.locked ? () => on.dropUndecided!(node.id) : undefined,
+    writePrompt: on.writePrompt && !p.locked ? () => on.writePrompt!(node) : undefined,
+  };
+  const real = !node.made && isReal(node);
+  // round 6: a real card is remade as a clip when it is one, or when something was wired into its Clip tab
+  const remakeKind = (): "image" | "video" => (node.type === "video" || !!node.shot || wired.some((x) => tabOfWire(node, x.w, x.from) === "clip") ? "video" : "image");
   const grows = node.type === "note" || node.type === "text" || node.type === "generate";
   // in a wall the next card starts under this one, so a card taller than its stored height reports it
   useEffect(() => {
@@ -116,13 +229,46 @@ export const Item = memo(function Item(p: Props) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [p.walled, grows, p.editing, node, on]);
+  // round 7 (I5): notes, Text nodes and a Prompt tab grow with their text up to a cap (2x the width or 480, never less
+  // than the card), then scroll inside; they shrink back. The real height goes to the wires (ports.ts realH).
+  const growCap = Math.max(node.h, Math.min(2 * node.w, 480));
+  const [promptH, setPromptH] = useState<number | null>(null);
+  const promptOpen = hasTabs && tab === "prompt";
+  useEffect(() => {
+    if (!promptOpen) return void setPromptH(null);
+    const pv = root.current?.querySelector<HTMLElement>(":scope > .fl-tabview.tv-prompt .fl-pv");
+    if (!pv) return;
+    const fit = () => {
+      const kids = [...pv.children] as HTMLElement[];
+      const need = Math.ceil(Math.max(0, ...kids.map((c) => c.offsetTop + c.offsetHeight)) + 12);
+      setPromptH(need > node.h + 1 ? Math.min(growCap, need) : null);
+    };
+    const ro = new ResizeObserver(fit);
+    const watch = () => [...pv.children].forEach((c) => ro.observe(c));
+    watch();
+    const mo = new MutationObserver(() => (watch(), fit()));
+    mo.observe(pv, { childList: true, subtree: true, characterData: true });
+    fit();
+    return () => (ro.disconnect(), mo.disconnect());
+  }, [promptOpen, node.h, growCap]);
+  useEffect(() => {
+    const el = root.current;
+    if (!el || (!grows && promptH === null)) return void setRealH(node.id, null);
+    const check = () => setRealH(node.id, Math.abs(el.offsetHeight - node.h) > 1 ? el.offsetHeight : null);
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    check();
+    return () => (ro.disconnect(), setRealH(node.id, null));
+  }, [grows, promptH, node.h, node.id]);
   const style: CSSProperties = {
     left: node.x,
     top: node.y,
     width: node.type === "text" && node.autoWidth ? "max-content" : node.w,
-    ...(grows ? { minHeight: node.h } : { height: node.h }),
+    ...(grows ? { minHeight: node.h } : { height: promptH ?? node.h }),
+    ...(node.type === "note" ? ({ "--grow-min": `${node.h}px`, "--grow-cap": `${growCap}px` } as CSSProperties) : {}),
     ...(node.type === "text" ? { fontSize: node.size ?? 32, ...textStyle(node) } : {}),
-    ...(node.type === "section" && node.fill ? { background: node.fill } : {}),
+    // a section is solid; its colour is laid over its own fill (src/flows.css)
+    ...(node.type === "section" && node.fill ? ({ "--fl-section-fill": node.fill } as CSSProperties) : {}),
     // a note's tint is laid over the card's own colour (src/details.css)
     ...(node.type === "note" && node.fill ? ({ "--note-fill": node.fill } as CSSProperties) : {}),
   };
@@ -133,11 +279,18 @@ export const Item = memo(function Item(p: Props) {
     playing && "playing",
     node.whole && "whole",
     node.wall && "wall",
+    node.ar && "boxed",
     p.editing && "editing",
     node.type === "text" && node.autoWidth && "auto-width",
     p.dim && "dim",
     p.flash && "flash",
     node.skipped && "skipped",
+    isMade(node) && "made",
+    node.name && "named",
+    node.plain && "plain",
+    p.chromeless && "chromeless",
+    p.inFilm && "in-film",
+    hasTabs && !p.chromeless && "framed",
   ]
     .filter(Boolean)
     .join(" ");
@@ -164,9 +317,27 @@ export const Item = memo(function Item(p: Props) {
         {p.editing ? (
           <Editor value={node.title ?? ""} kind="section" hint={node.wall ? "Wall name" : undefined} onDone={(v) => on.save(node, { title: v })} />
         ) : (
-          <div className="section-title" style={p.tiny ? { visibility: "hidden" } : undefined} onPointerDown={(e) => on.down(e, node)} onDoubleClick={dbl}>
-            {node.title || (node.wall ? "Untitled wall" : "Untitled section")}
+          <div
+            className="section-title"
+            style={p.tiny ? { visibility: "hidden" } : undefined}
+            onPointerDown={(e) => on.down(e, node)}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              // round 5 (B6): the title opens the editor (a film's timeline, else renaming); the outline fits it
+              on.edit(node);
+            }}
+          >
+            {node.title || (node.wall ? "Untitled wall" : p.film ? "Untitled film" : "Untitled section")}
             {p.count ? <span className="section-count">{p.count}</span> : null}
+          </div>
+        )}
+        {/* the outline: a band along the border (about 8 px either side); a double-click fits the section to its cards */}
+        {p.editing || p.locked ? null : (
+          <div className="section-edge" onPointerDown={(e) => on.down(e, node)} onDoubleClick={(e) => (e.stopPropagation(), on.fitSection?.(node))}>
+            <i className="se-t" />
+            <i className="se-r" />
+            <i className="se-b" />
+            <i className="se-l" />
           </div>
         )}
         {handles}
@@ -174,30 +345,72 @@ export const Item = memo(function Item(p: Props) {
     );
   }
 
-  const tag = node.name && (node.type === "image" || node.type === "video") ? (
-    <div className="name-tag">
-      @{node.name}
-    </div>
-  ) : null;
+  // an asset's name is in the label row over the card
+  const tag = null;
   const badges =
-    node.liked || node.comments?.length || p.picked ? (
+    node.comments?.length || p.picked ? (
       <div className="badges">
         {p.picked ? <span className="badge pick" title="In the film">{Icon.film}</span> : null}
-        {node.liked ? <span className="badge like">{Icon.heart(true)}</span> : null}
         {node.comments?.length ? (
-          <span className="badge" title={`${node.comments.length} annotation${node.comments.length === 1 ? "" : "s"}`}>
+          <button
+            className="badge note-badge"
+            data-tip={`${node.comments.length} annotation${node.comments.length === 1 ? "" : "s"} on this card: click to read`}
+            aria-label={`${node.comments.length} annotation${node.comments.length === 1 ? "" : "s"}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => (e.stopPropagation(), window.dispatchEvent(new CustomEvent("shutta:annotations", { detail: node.id })))}
+          >
             {Icon.annotation}
             {node.comments.length}
-          </span>
+          </button>
         ) : null}
       </div>
     ) : null;
 
   return (
-    <div ref={root} className={cls} style={style} data-id={node.id} onPointerDown={(e) => on.down(e, node)} onPointerEnter={!peek && (node.versions?.length ?? 0) >= 3 ? () => setPeek(true) : undefined} onDoubleClick={dbl}>
-      {node.type === "note" && !p.editing ? <NoteText text={node.text ?? ""} onChange={(text) => on.save(node, { text })} /> : null}
+    <div
+      ref={root}
+      className={cls}
+      style={style}
+      data-id={node.id}
+      onPointerDown={(e) => {
+        // the reach around a card (its tabs, port and a little air) keeps it hovered; a press there is the board's,
+        // but not inside the card itself (an empty made node has nothing above the reach: round 5, B15)
+        if ((e.target as Element).classList?.contains("fl-reach") && !inside(root.current, e.clientX, e.clientY)) return;
+        on.down(e, node);
+      }}
+      onPointerEnter={() => {
+        if (!peek && (node.versions?.length ?? 0) >= 3) setPeek(true);
+      }}
+      onDoubleClick={(e) => {
+        if ((e.target as Element).classList?.contains("fl-reach") && !inside(root.current, e.clientX, e.clientY)) return;
+        dbl(e);
+      }}
+    >
+      {/* round 9: the frame that closes round a hovered or selected card, its tab row on top (drawn under the picture) */}
+      {hasTabs && !p.chromeless ? (
+        <div className="fl-tabframe" aria-hidden>
+          <i className={`fl-in-dot${wired?.length ? " used" : ""}`} />
+        </div>
+      ) : null}
+      {/* hovering starts near the card too: the card plus its tabs and port plus ~16 px */}
+      {p.editing || node.whole || node.type === "sound" || p.chromeless ? null : <div className={`fl-reach${hasTabs || takesContext(node) ? " tabbed" : ""}`} style={reachStyle(p.reach, hasTabs || takesContext(node))} />}
+      {/* the Flows frame under a made node */}
+      {isMade(node) ? <div className="fl-frame" /> : null}
+      {node.whole || node.type === "sound" ? null : <NodeLabel node={node} tab={hasTabs ? (tab ?? firstTab(node)) : undefined} renaming={p.naming} onRename={(name) => on.save(node, { name: name || undefined })} />}
+      {node.type === "note" && node.plain ? (
+        <PlainText
+          node={node}
+          active={!!p.selected}
+          locked={!!p.locked}
+          onChange={(patch) => on.save(node, patch)}
+          onRun={on.runText && !p.locked ? (instruction) => on.runText!(node, instruction) : undefined}
+        />
+      ) : null}
+      {takesContext(node) && !p.editing ? <ContextPort used={wired.length > 0} /> : null}
+      {node.type === "note" && !node.plain && !p.editing ? <NoteText text={node.text ?? ""} onChange={(text) => on.save(node, { text })} /> : null}
       {node.type === "text" && !p.editing ? <TextBody text={node.text ?? ""} onChange={(text) => on.save(node, { text })} /> : null}
-      {node.made ? (
+      {node.made || (node.versions?.length ?? 0) > 1 ? (
+        // a made picture, or a real one a picture tool gave new versions (round 4): its versions and the switcher
         <MadeMedia node={node} active={p.selected} peek={peek || !!p.selected} on={on} />
       ) : (node.type === "image" || node.type === "video") && (node.status === "queued" || node.status === "running") ? (
         <Pending node={node} />
@@ -215,13 +428,16 @@ export const Item = memo(function Item(p: Props) {
         </div>
       ) : node.type === "image" ? (
         <div className="media" style={{ background: node.bg }}>
-          <Picture path={node.src ?? ""} contain={!!node.bg} />
+          <WithEdits node={node}>
+            <Picture path={node.src ?? ""} contain={!!node.bg} />
+          </WithEdits>
+          {node.layers ? <LayerStack node={node} selected={!!p.selected} locked={!!p.locked} onSave={(patch) => on.save(node, patch)} /> : null}
           {stepAt !== null && shotFilm ? <FrameAt film={shotFilm} t={stepAt} /> : null}
         </div>
       ) : null}
       {node.type === "swatch" ? <Swatch node={node} selected={!!p.selected} editing={!!p.editing} onSave={(patch) => on.save(node, patch)} /> : null}
       {node.type === "doc" ? <DocCard node={node} /> : null}
-      {node.type === "audio" ? <AudioCard node={node} /> : null}
+      {node.type === "audio" ? (node.say && !node.src && !node.status ? <EmptyMade node={node} /> : node.src && node.status !== "running" && node.status !== "queued" && node.status !== "error" ? (!tab || tab === "sound" ? <SoundCard node={node} wired={wired} act={{ stemOut: on.stemOut && !p.locked ? (stem, at, onto) => on.stemOut!(node, stem, at, onto) : undefined }} /> : null) : <AudioCard node={node} />) : null}
       {node.type === "sound" && node.audio ? (
         node.h <= SOUND_LINE + 8 ? (
           <div className="sound-line" title="Double-click to open the film in the Studio: stems, hits and the mix">
@@ -241,7 +457,7 @@ export const Item = memo(function Item(p: Props) {
           <Player film={node.src} cuts={node.cuts ?? []} share bare />
         </RangeMark>
       ) : null}
-      {node.type === "video" && !node.whole && !node.made && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} active={p.selected} /> : null}
+      {node.type === "video" && !node.whole && !node.made && (node.versions?.length ?? 0) < 2 && node.src && node.status !== "error" && node.status !== "queued" && node.status !== "running" ? <Video path={node.src} active={p.selected} /> : null}
       {node.type === "link" && !p.editing ? (
         <div className="link-body">
           <a href={node.url} target="_blank" rel="noreferrer" onPointerDown={(e) => e.stopPropagation()}>
@@ -278,24 +494,43 @@ export const Item = memo(function Item(p: Props) {
       {tag}
       {badges}
       {handles}
-      {p.editing || node.type === "sound" || node.whole
-        ? null
-        : // An unseen strip just outside each edge: the pointer there shows a small ring on that edge; drag from it to connect.
-          (["t", "r", "b", "l"] as const).filter((side) => (p.zones ?? "trbl").includes(side)).map((side) => (
-            <div
-              key={side}
-              className={`wire-zone wz-${side}`}
-              data-tip="Drag to connect  X"
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.preventDefault();
-                on.connect(e, node);
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
-            >
-              <i className="wire-dot" />
-            </div>
-          ))}
+      {hasTabs && tab && (tab !== firstTab(node) || (tab === "clip" && node.type === "image" && (p.selected || !!peekTab))) ? (
+        <TabView
+          node={node}
+          tab={tab}
+          wired={wired}
+          act={act}
+          selected={!!p.selected}
+        />
+      ) : null}
+      {/* a shot card of a film is a clip like any other: selected on its Clip tab, it plays its part */}
+      {hasTabs && !tab && p.selected && node.type === "image" && firstTab(node) === "clip" ? <TabView node={node} tab="clip" wired={wired} act={{}} /> : null}
+      {/* a made node on its own tab: the inputs of that tab at its foot (round 6, N12) */}
+      {hasTabs && node.made && (!tab || tab === firstTab(node)) ? <OwnInputs node={node} wired={wired} act={act} /> : null}
+      {/* round 7 (I3): a made node with nothing made yet says on its own tab whether Run will work, with Generate */}
+      {hasTabs && freshMade(node) && (!tab || tab === firstTab(node)) && !working ? <ReadyView node={node} wired={wired} tab={firstTab(node)} act={act} /> : null}
+      {hasTabs ? (
+        <Tabs
+          node={node}
+          tab={tab ?? firstTab(node)}
+          wired={wired}
+          narrow={!!p.narrow}
+          onTab={(t) => {
+            on.select?.(node.id);
+            // round 7: the open tab is what Run makes; on a node with nothing made yet a kind's tab turns it into that kind
+            const k = kindOfTab(t);
+            if (freshMade(node) && k && k !== madeKind(node) && act.kindSet) return act.kindSet(k, undefined, true, "own");
+            setTab(t === firstTab(node) ? null : t);
+          }}
+        />
+      ) : null}
+      {p.editing || node.type === "sound" || node.whole || p.inFilm ? null : <OutPort node={node} onConnect={on.connect} />}
+      {working ? (
+        <div className="fl-working">
+          <span>{working}</span>
+        </div>
+      ) : null}
+      {fresh && !p.selected && !p.locked ? <RerunPill real={real} onRun={() => (real ? on.remake?.(node, remakeKind()) : on.run?.(node, "one", node.made?.prompt ?? node.say?.text ?? ""))} /> : null}
     </div>
   );
 });
@@ -309,8 +544,10 @@ function MadeMedia({ node, active, peek, on }: { node: Node; active: boolean; pe
   const at = Math.min(node.shown ?? 0, Math.max(0, versions.length - 1));
   const v = versions[at];
   const stop = (e: React.PointerEvent | React.MouseEvent) => e.stopPropagation();
+  if (!versions.length && !node.src) return <EmptyMade node={node} />;
   const body =
-    v && (v.status === "queued" || v.status === "running") ? (
+    // a local AI edit (round 7, P3) keeps its picture on screen while it runs: only the masked area shimmers
+    v && (v.status === "queued" || v.status === "running") && !(v.composite && node.src) ? (
       <Pending node={{ ...node, status: v.status, job: v.job }} />
     ) : v?.status === "error" ? (
       <div className="media failed">
@@ -327,7 +564,13 @@ function MadeMedia({ node, active, peek, on }: { node: Node; active: boolean; pe
     ) : node.type === "video" && node.src ? (
       <Video path={node.src} active={active} />
     ) : (
-      <div className="media">{node.src ? <Picture path={node.src} contain={false} /> : null}</div>
+      <div className="media">
+        {node.src ? (
+          <WithEdits node={node}>
+            <Picture path={node.src} contain={false} />
+          </WithEdits>
+        ) : null}
+      </div>
     );
   return (
     <>
@@ -411,7 +654,10 @@ function AudioCard({ node }: { node: Node }) {
   const [t, setT] = useState(0);
   const [dur, setDur] = useState(0);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-  const kind = node.say?.kind === "voice" ? "Voice" : node.say?.kind === "music" ? "Music" : "Effect";
+  const kind = node.say?.kind === "voice" ? "Voice" : node.say?.kind === "music" ? "Music" : node.say ? "Effect" : "Sound";
+  // a stem taken from a shot plays only its stretch of the film-long stem file (`keep[0]`)
+  const part = node.keep?.[0];
+  const t0 = part?.in ?? 0;
   return (
     <div className={`audio-card${node.status === "running" ? " making" : ""}${node.status === "error" ? " failed" : ""}`}>
       <button
@@ -421,8 +667,10 @@ function AudioCard({ node }: { node: Node }) {
         onClick={() => {
           const el = ref.current;
           if (!el) return;
-          if (el.paused) void el.play();
-          else el.pause();
+          if (el.paused) {
+            if (part && (el.currentTime < part.in || el.currentTime >= part.out - 0.05)) el.currentTime = part.in;
+            void el.play();
+          } else el.pause();
         }}
         title={playing ? "Pause" : "Play"}
       >
@@ -431,10 +679,10 @@ function AudioCard({ node }: { node: Node }) {
       <div className="audio-text">
         <span className="audio-title">{node.caption || node.say?.text}</span>
         <span className="audio-sub">
-          {node.status === "running" ? `Making the ${kind.toLowerCase()}…` : node.status === "error" ? (node.error ?? "Failed") : `${kind} · ${clock(playing || t ? t : dur)}`}
+          {node.status === "running" ? `Making the ${kind.toLowerCase()}…` : node.status === "error" ? (node.error ?? "Failed") : `${kind} · ${clock(playing || t > t0 ? t - t0 : part ? part.out - part.in : dur)}`}
         </span>
         <span className="audio-bar">
-          <span style={{ width: dur ? `${(t / dur) * 100}%` : 0 }} />
+          <span style={{ width: dur ? `${(Math.max(0, t - t0) / (part ? part.out - part.in : dur)) * 100}%` : 0 }} />
         </span>
       </div>
       {node.src ? (
@@ -443,7 +691,11 @@ function AudioCard({ node }: { node: Node }) {
           src={src(node.src)}
           preload="metadata"
           onLoadedMetadata={(e) => setDur(e.currentTarget.duration)}
-          onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            if (part && el.currentTime >= part.out) (el.pause(), (el.currentTime = part.in));
+            setT(el.currentTime);
+          }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => (setPlaying(false), setT(0))}
@@ -772,8 +1024,8 @@ function useStaged(el: React.RefObject<Element | null>, path: string, t?: number
 /** What a card shows before its picture: the blurred preview from the board file, else a soft shimmer. */
 function Waiting({ preview, done }: { preview?: string; done: boolean }) {
   // the blur stays under the picture while it fades in, then goes (it would show around a picture that does not fill)
-  if (preview) return <span className={`media-blur${done ? " gone" : ""}`} style={{ backgroundImage: `url(${preview})` }} aria-hidden />;
-  return done ? null : <span className="media-wait" aria-hidden />;
+  if (preview) return <span className={`media-blur${done ? " gone" : " shimmer shimmer-over"}`} style={{ backgroundImage: `url(${preview})` }} aria-hidden />;
+  return done ? null : <span className="media-wait shimmer" aria-hidden />;
 }
 
 /**
@@ -1407,6 +1659,76 @@ function NoteText({ text, onChange }: { text: string; onChange?: (text: string) 
 }
 
 /** A text card: as written, or with its lists, headings and inline styles when it has any. */
+/**
+ * A Text node (after ElevenLabs Flows): plain text you write straight into it; wired into a picture or clip, it is
+ * that node's prompt. Selected, the text is editable in place; otherwise the card drags like any other.
+ */
+/**
+ * A Text node (after ElevenLabs Flows): write in it; Run (⌘↵, or Run in its toolbar) turns what is written into its
+ * instruction and fills the block with Claude's answer, using what is wired in as context. The instruction stays above
+ * the answer as one small line, editable; Run again answers it again.
+ */
+function PlainText({ node, active, locked, onChange, onRun }: { node: Node; active: boolean; locked: boolean; onChange: (patch: Partial<Node>) => void; onRun?: (instruction: string) => void }) {
+  const text = node.text ?? "";
+  const [v, setV] = useState(text);
+  const [ask, setAsk] = useState(node.ask ?? "");
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setV(text);
+  }, [text]);
+  useEffect(() => setAsk(node.ask ?? ""), [node.ask]);
+  const run = () => {
+    if (!onRun) return;
+    const instruction = node.ask !== undefined ? ask.trim() || v.trim() : v.trim();
+    if (instruction) onRun(instruction);
+  };
+  return (
+    <>
+      {node.ask !== undefined ? (
+        <input
+          className="fl-ask"
+          value={ask}
+          readOnly={locked || !active}
+          placeholder="Instruction"
+          aria-label="Instruction"
+          spellCheck={false}
+          onPointerDown={active ? (e) => e.stopPropagation() : undefined}
+          onChange={(e) => setAsk(e.target.value)}
+          onBlur={() => ask !== node.ask && onChange({ ask })}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") (e.preventDefault(), run());
+            if (e.key === "Escape") e.currentTarget.blur();
+          }}
+        />
+      ) : null}
+      {node.asking ? <span className="fl-asking" /> : null}
+      <MentionField
+        className={`fl-plain${node.ask !== undefined ? " answered" : ""}`}
+        value={v}
+        placeholder={onRun ? "Write your text, or an instruction and Run  ⌘↵" : "Write your text..."}
+        readOnly={locked || !active || !!node.asking}
+        onPointerDown={active ? (e) => e.stopPropagation() : undefined}
+        onFocus={() => (focused.current = true)}
+        onBlur={() => {
+          focused.current = false;
+          if (v !== text) onChange({ text: v });
+        }}
+        onChange={setV}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            if (v !== text && node.ask !== undefined) onChange({ text: v });
+            run();
+          }
+          if (e.key === "Escape") e.currentTarget.blur();
+        }}
+      />
+    </>
+  );
+}
+
 function TextBody({ text, onChange }: { text: string; onChange?: (text: string) => void }) {
   if (!text) return <div className="text-body"><span className="empty">Text</span></div>;
   const lines = text.split("\n");

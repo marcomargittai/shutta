@@ -1,0 +1,836 @@
+/*
+ * The board after ElevenLabs Flows: a dotted board to the window's edges, and everything else floats over it in
+ * blurred groups (top left the app and project, top right zoom and the right panels, bottom the tool pill and the
+ * chat bar). Panels are cards inset from the edges. Nodes carry a label row, ports and, when made here, a prompt band.
+ * Loaded after shell.css, so it wins. The Studio's own look (src/studio/el.css) uses the same values.
+ */
+
+:root[data-theme="dark"] {
+  --fl-bg: #0f0f10;
+  --fl-ink: #ffffff;
+  --fl-ink-2: rgba(255, 255, 255, 0.643);
+  --fl-ink-3: rgba(255, 255, 255, 0.53);
+  --fl-float: rgba(46, 46, 46, 0.9);
+  --fl-float-solid: #2e2e2e;
+  --fl-hover: rgba(255, 255, 255, 0.07);
+  --fl-on: rgba(255, 255, 255, 0.12);
+  --fl-ring: rgba(255, 255, 255, 0.043);
+  --fl-line: rgba(255, 255, 255, 0.08);
+  --fl-card: #1a1a1b;
+  --fl-well: #202022;
+  --fl-field: rgba(255, 255, 255, 0.06);
+  --fl-shadow: 0 4px 16px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --fl-primary: #ffffff;
+  --fl-on-primary: #0f0f10;
+  --fl-select: #ffffff;
+  --fl-picture: oklch(0.41 0.1 250 / 0.74);
+  --fl-video: oklch(0.38 0.13 290 / 0.74);
+  --fl-sound: oklch(0.41 0.1 323 / 0.74);
+  --fl-text: oklch(0.44 0 0 / 0.74);
+  --fl-panel: #0f0f10;
+  --canvas: #0f0f10;
+  --ground: #0f0f10;
+}
+:root, :root[data-theme="light"] {
+  --fl-bg: #f7f7f7;
+  --fl-ink: #000000;
+  --fl-ink-2: rgba(0, 0, 0, 0.62);
+  --fl-ink-3: rgba(0, 0, 0, 0.48);
+  --fl-float: rgba(255, 255, 255, 0.9);
+  --fl-float-solid: #ffffff;
+  --fl-hover: rgba(0, 0, 0, 0.05);
+  --fl-on: rgba(0, 0, 0, 0.08);
+  --fl-ring: rgba(0, 0, 0, 0.07);
+  --fl-line: rgba(0, 0, 0, 0.08);
+  --fl-card: #ffffff;
+  --fl-well: #efefef;
+  --fl-field: rgba(0, 0, 0, 0.04);
+  --fl-shadow: 0 4px 16px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --fl-primary: #0f0f10;
+  --fl-on-primary: #ffffff;
+  --fl-select: #0f0f10;
+  --fl-picture: oklch(0.62 0.1 250 / 0.8);
+  --fl-video: oklch(0.58 0.13 290 / 0.8);
+  --fl-sound: oklch(0.62 0.1 323 / 0.8);
+  --fl-text: oklch(0.6 0 0 / 0.8);
+  --fl-panel: #ffffff;
+  --canvas: #f7f7f7;
+}
+:root[data-theme="light"] { --ground: #ececec; }
+
+body { background: var(--fl-bg); }
+.canvas { background-color: var(--fl-bg); transition: left 0.2s var(--ease), right 0.2s var(--ease), top 0.2s var(--ease), bottom 0.2s var(--ease), border-radius 0.2s; }
+/* Assets open: the board is a card beside it */
+.canvas.inset-card { border-radius: 16px; box-shadow: inset 0 0 0 1px var(--fl-ring); }
+
+/* ---------- Floating groups (top left, top right) ---------- */
+.fl-group {
+  position: fixed; z-index: 12; height: 41px; display: flex; align-items: center; gap: 2px; padding: 0 4px;
+  background: var(--fl-float); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-radius: 12px; box-shadow: var(--fl-shadow); color: var(--fl-ink); font: 500 13px/1 var(--font-sans);
+  -webkit-app-region: no-drag;
+}
+.fl-group.fl-tl { left: 12px; top: 12px; }
+.canvas.inset-card ~ .fl-group.fl-tl, body:has(.canvas.inset-card) .fl-group.fl-tl { left: 24px; top: 24px; }
+.fl-group button { background: none; border: 0; color: inherit; font: inherit; }
+.fl-gbtn { height: 33px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.fl-gbtn:hover:not(:disabled), .fl-gbtn.on { background: var(--fl-hover) !important; }
+.fl-gbtn svg { width: 18px; height: 18px; flex: none; }
+.fl-gbtn.fl-app { text-transform: none; letter-spacing: 0; font: 500 13px var(--font-sans); height: 33px; padding: 0 8px; border: 0; background: none; box-shadow: none; }
+.fl-gbtn.fl-app svg:last-child { width: 14px; height: 14px; color: var(--fl-ink-3); }
+.fl-gname { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.fl-gname.editing { display: inline-flex; align-items: center; padding: 0 4px; }
+/* round 7 (R2): the project's name and its ▾ are one button (opens the projects) */
+.fl-gbtn.fl-gname.fl-gswitch { padding: 0 6px 0 8px; gap: 4px; max-width: 280px; }
+.fl-gname .fl-gname-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fl-gname.editing input { height: 29px; width: 220px; font: 500 13px var(--font-sans); color: var(--fl-ink); background: var(--fl-field); border: 0; border-radius: 7px; padding: 0 8px; outline: none; }
+.fl-gpage { color: var(--fl-ink-2); font-weight: 400; }
+/* round 8: the open film's crumb after the project's name (FilmCrumb in src/studio/Studio.tsx). It grows in from
+   nothing (the group only widens to the right, nothing before it moves) and folds away the same way. */
+.fl-crumb-host { display: contents; }
+.fl-crumb { display: inline-grid; grid-template-columns: 1fr; margin-left: -2px; animation: fl-crumb-in .26s var(--ease) both; }
+.fl-crumb.out { animation: fl-crumb-out .22s var(--ease) both; pointer-events: none; }
+.fl-crumb-in { min-width: 0; overflow: hidden; display: inline-flex; align-items: center; white-space: nowrap; }
+.fl-crumb-sep { flex: none; padding: 0 2px 0 4px; color: var(--fl-ink-3); font-weight: 400; }
+.fl-gbtn.fl-crumb-name { max-width: 300px; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 33px; padding: 0 6px; }
+.fl-crumb-edit { height: 29px; width: 220px; margin: 0 4px; font: 500 13px var(--font-sans); color: var(--fl-ink); background: var(--fl-field); border: 0; border-radius: 7px; padding: 0 8px; outline: none; }
+.fl-group .fl-crumb-x { flex: none; width: 22px; height: 22px; margin: 0 2px 0 0; padding: 0; display: grid; place-items: center; border-radius: 6px; color: var(--fl-ink-3); cursor: pointer; opacity: 0; transition: opacity .12s var(--ease), background .12s; }
+.fl-crumb-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.fl-crumb:hover .fl-crumb-x, .fl-crumb-x:focus-visible { opacity: 1; }
+.fl-group .fl-crumb-x:hover { background: var(--fl-hover); color: var(--fl-ink); }
+@keyframes fl-crumb-in { from { grid-template-columns: 0fr; opacity: 0; } }
+@keyframes fl-crumb-out { to { grid-template-columns: 0fr; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fl-crumb, .fl-crumb.out { animation: none; } }
+/* the board's group stays over the Studio while a film is open (full size and the window over the board too) */
+body.fb-crumb .fl-group.fl-tl { z-index: 905; }
+.fl-gsep { width: 1px; height: 18px; background: var(--fl-line); margin: 0 2px; }
+.fl-gicons { display: inline-flex; gap: 2px; }
+.fl-zoom { font-variant-numeric: tabular-nums; min-width: 66px; justify-content: space-between; }
+.fl-zoom svg { width: 14px !important; height: 14px !important; color: var(--fl-ink-3); }
+.fl-gtxt { height: 33px; padding: 0 12px; border-radius: 8px; cursor: pointer; }
+.fl-gtxt:hover { background: var(--fl-hover) !important; }
+.fl-tr .share-btn { width: auto; height: 33px; padding: 0 14px; border: 0; box-shadow: none; border-radius: 8px; background: var(--fl-primary) !important; color: var(--fl-on-primary) !important; margin-left: 4px; font-weight: 500; }
+.fl-tr .together { position: static; }
+.fl-tr .share-btn:hover { opacity: 0.88; }
+.fl-tr .follow-btn.on { background: var(--fl-on) !important; }
+.fl-tr .fl-people:empty { display: none; }
+.fl-tr .fl-people { display: inline-flex; align-items: center; }
+.fl-tr .topbar-films:empty { display: none; }
+
+/* icon buttons (groups, panel heads) */
+.fl-ib {
+  width: 33px; height: 33px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--fl-ink-2); cursor: pointer; flex: none;
+}
+.fl-ib:hover:not(:disabled) { background: var(--fl-hover); color: var(--fl-ink); }
+.fl-ib.on { background: var(--fl-on); color: var(--fl-ink); }
+.fl-ib svg { width: 18px; height: 18px; }
+.fl-ib .cp-dot { background: var(--fl-ink); }
+
+/* the old chrome this replaces */
+.topbar, .top-where, .top-tools, .ai-btn, .map-zoom, .nav-show { display: none !important; }
+
+/* ---------- Bottom: tool pill and chat bar ---------- */
+.dock.fl-bottom { position: fixed; transform: translateX(-50%); z-index: 12; display: flex; align-items: center; gap: 8px; bottom: 16px; }
+.fl-pill {
+  height: 47px; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-radius: 16px;
+  background: var(--fl-float); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: var(--fl-shadow);
+}
+.fl-tool { width: 36px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--fl-ink-2); cursor: pointer; }
+.fl-tool:hover:not(:disabled) { background: var(--fl-hover); color: var(--fl-ink); }
+.fl-tool.on { background: var(--fl-on) !important; color: var(--fl-ink); }
+.fl-tool svg, .fl-plus svg { width: 18px; height: 18px; }
+.fl-plus {
+  width: 36px; height: 36px; margin-left: 4px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: var(--fl-primary) !important; color: var(--fl-on-primary); cursor: pointer; transition: transform 0.15s var(--ease), opacity 0.12s;
+}
+.fl-plus:hover { opacity: 0.88; }
+.fl-plus.on { transform: rotate(45deg); }
+
+.fl-chat {
+  width: 450px; max-width: calc(100vw - 360px); min-height: 47px; display: flex; align-items: flex-end; gap: 4px; padding: 0 6px 0 12px;
+  border-radius: 16px; background: var(--fl-float); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: var(--fl-shadow);
+  color: var(--fl-ink); animation: fl-bar-in 0.18s var(--ease);
+}
+@keyframes fl-bar-in { from { opacity: 0; transform: translateY(6px); } }
+.fl-chat-ic { display: grid; place-items: center; color: var(--fl-ink-3); flex: none; }
+.fl-chat-ic svg { width: 18px; height: 18px; }
+.fl-chat-field { position: relative; flex: 1; min-width: 0; min-height: 47px; display: flex; align-items: flex-start; }
+.fl-chat-field input, .fl-chat-field .mfield { width: 100%; height: 100%; border: 0; outline: none; background: none; color: var(--fl-ink); font: 14px var(--font-sans); padding: 0 4px; }
+.fl-chat-field .mfield { height: auto; max-height: 194px; box-sizing: border-box; line-height: 21px; padding: 13px 4px; overflow-y: auto; overflow-x: hidden; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
+.fl-chat > .fl-chat-btn, .fl-chat > .fl-chat-send { margin-bottom: 7px; }
+.fl-chat > .fl-chat-ic { align-self: flex-end; height: 47px; }
+.fl-chat > .fl-chat-att { align-self: flex-end; margin: 9px 0; }
+.fl-chat-att.wrap { flex-wrap: wrap; overflow: visible; max-width: 45%; }
+.fl-chip-ext { font: 600 9px var(--font-sans); text-transform: uppercase; color: var(--fl-ink-2); }
+.fl-chat-field .mchip { vertical-align: middle; }
+.fl-chat-hint { position: absolute; left: 0; right: 0; top: 0; padding: 0 4px; line-height: 47px; color: var(--fl-ink-3); font-size: 14px; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: fl-hint 0.4s var(--ease); }
+@keyframes fl-hint { from { opacity: 0; transform: translateY(-30%); } }
+.fl-chat-btn, .fl-chat-send { width: 33px; height: 33px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--fl-ink-2); cursor: pointer; flex: none; }
+.fl-chat-btn:hover:not(:disabled) { background: var(--fl-hover); color: var(--fl-ink); }
+.fl-chat-btn.on { color: var(--fl-ink); background: var(--fl-on); }
+.fl-chat-btn svg, .fl-chat-send svg { width: 18px; height: 18px; }
+.fl-chat-send { border-radius: 50%; background: var(--fl-on) !important; color: var(--fl-ink-3); }
+.fl-chat-send.ready { background: var(--fl-primary) !important; color: var(--fl-on-primary); }
+.fl-chat-att { display: flex; align-items: center; gap: 3px; flex: none; }
+.fl-chat-chip { width: 26px; height: 26px; border-radius: 6px; overflow: hidden; background: var(--fl-well); display: grid; place-items: center; cursor: pointer; flex: none; }
+.fl-chat-chip img { width: 100%; height: 100%; object-fit: cover; }
+.fl-chat-chip svg { width: 14px; height: 14px; color: var(--fl-ink-2); }
+.fl-chat-more { font-size: 11px; color: var(--fl-ink-3); padding: 0 2px; }
+.fl-chat-files { font-size: 12px; color: var(--fl-ink-2); flex: none; padding: 0 4px; }
+
+/* bottom right: settings and shortcuts */
+.fl-corner { position: fixed; z-index: 12; display: flex; gap: 8px; transition: right 0.2s var(--ease); }
+.fl-outline {
+  width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border-radius: 50%;
+  border: 1px solid var(--fl-line) !important; background: var(--fl-float) !important; backdrop-filter: blur(12px);
+  color: var(--fl-ink-2); font: 500 14px var(--font-sans); cursor: pointer;
+}
+.fl-outline:hover, .fl-outline.on { color: var(--fl-ink); background: var(--fl-float-solid) !important; }
+.fl-outline svg { width: 16px; height: 16px; }
+.help { right: 16px; bottom: 68px; background: var(--fl-float-solid); border: 0; box-shadow: var(--fl-shadow), 0 0 0 1px var(--fl-ring); border-radius: 12px; }
+
+/* ---------- Menus (every Pop and right-click menu on the board) ---------- */
+.menu.fl-menu, .ctx-menu.fl-menu {
+  min-width: 220px; padding: 4px; border: 0; border-radius: 10px; background: var(--fl-float); color: var(--fl-ink);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: var(--fl-shadow), 0 0 0 1px var(--fl-ring);
+}
+.fl-menu button { height: 32px; padding: 0 8px; border: 0; border-radius: 6px; gap: 8px; font: 14px var(--font-sans); color: var(--fl-ink); background: none; display: flex; align-items: center; }
+.fl-menu button:hover:not(:disabled), .fl-menu button.hot, .fl-menu button.sel { background: var(--fl-hover); }
+.fl-menu button:disabled { opacity: 0.4; }
+.fl-menu kbd { margin-left: auto; padding-left: 16px; font: 13px var(--font-sans); color: var(--fl-ink-3); }
+.fl-menu .menu-sep { background: var(--fl-line); margin: 4px 4px; }
+.fl-menu .menu-ico, .fl-menu .fl-add-ic { width: 20px; height: 20px; display: grid; place-items: center; color: var(--fl-ink-2); flex: none; }
+.fl-menu .menu-ico svg, .fl-menu .fl-add-ic svg { width: 18px; height: 18px; }
+.fl-menu-head { display: block; padding: 8px 8px 4px; font: 500 12px var(--font-sans); color: var(--fl-ink-3); }
+.fl-menu .fl-ck { margin-left: auto; width: 16px; display: grid; place-items: center; color: var(--fl-ink); }
+.fl-menu .fl-ck svg { width: 15px; height: 15px; }
+.fl-menu-empty { padding: 10px 8px; font-size: 13px; color: var(--fl-ink-3); }
+.fl-menu .fl-add-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.fl-menu .fl-add-sub { margin-left: auto; padding-left: 12px; color: var(--fl-ink-3); font-size: 12.5px; white-space: nowrap; }
+
+/* the Add node menu */
+.fl-add { width: 320px; max-height: min(560px, calc(100vh - 120px)); display: flex; flex-direction: column; }
+.fl-add.compact { width: 260px; }
+.fl-add-search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; margin-bottom: 4px; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink-3); }
+.fl-add-search svg { width: 16px; height: 16px; flex: none; }
+.fl-add-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: none; color: var(--fl-ink); font: 14px var(--font-sans); }
+.fl-chips { display: flex; gap: 4px; padding: 2px 2px 6px; flex-wrap: wrap; }
+.fl-chips button { height: 28px !important; padding: 0 10px !important; border-radius: 999px !important; border: 1px solid var(--fl-line) !important; font-size: 13px !important; color: var(--fl-ink-2) !important; }
+.fl-chips button.on { background: var(--fl-primary) !important; color: var(--fl-on-primary) !important; border-color: transparent !important; }
+.fl-add-list { overflow: auto; min-height: 0; flex: 1; scrollbar-width: thin; }
+.fl-add-ask { display: flex; gap: 6px; padding: 4px; }
+.fl-add-ask input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--fl-field); color: var(--fl-ink); font: 13px var(--font-sans); outline: none; }
+.fl-add-go { background: var(--fl-primary) !important; color: var(--fl-on-primary) !important; padding: 0 12px !important; }
+.fl-add-rowwrap { display: contents; }
+
+/* ---------- Panels: Structure (left), Claude, Details, Assets, Annotations (right) ---------- */
+.sidebar.fl-structure {
+  left: 12px; top: 65px; bottom: 12px; width: var(--nav-w, 260px); z-index: 11; border: 0; border-radius: 16px;
+  background: var(--fl-panel); box-shadow: 0 0 0 1px var(--fl-ring), var(--fl-shadow); color: var(--fl-ink);
+  animation: fl-panel-l 0.24s var(--ease);
+}
+/* round 9: panels slide in and (src/panelExit.ts) out over the same distance, no snap */
+@keyframes fl-panel-l { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes fl-panel-r { from { opacity: 0; transform: translateX(28px); } }
+.fl-phead { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 8px 0 16px; flex: none; }
+.fl-ptitle { flex: 1; font: 500 14px var(--font-sans); color: var(--fl-ink); }
+.fl-phead .fl-ib { width: 30px; height: 30px; }
+.sidebar.fl-structure .sb-row { color: var(--fl-ink-2); }
+.sidebar.fl-structure .sb-row:hover { background: var(--fl-hover); }
+.sidebar.fl-structure .sb-row.on { background: var(--fl-on); color: var(--fl-ink); }
+.sidebar.fl-structure .sb-pane.pages { box-shadow: none; }
+.sidebar.fl-structure .sb-head { color: var(--fl-ink-3); }
+.sidebar.fl-structure .sb-find { margin: 0 8px 6px; }
+
+.canvas .inspector:not(.studio-chat > *), .fl-panel {
+  position: fixed; right: 12px !important; top: 65px; bottom: 12px; width: var(--panel-w, 330px); z-index: 11;
+  border: 0 !important; border-radius: 16px; background: var(--fl-panel); color: var(--fl-ink);
+  box-shadow: 0 0 0 1px var(--fl-ring), var(--fl-shadow); animation: fl-panel-r 0.24s var(--ease); overflow: hidden;
+}
+.canvas .inspector:not(.studio-chat > *) { overflow: auto; }
+.canvas .inspector.chat:not(.studio-chat > *) { overflow: hidden; display: flex; flex-direction: column; }
+.canvas.inset-card .fl-panel { top: 12px; }
+.inspector .ins-tabs.fl-phead { position: sticky; top: 0; z-index: 2; margin: -14px -14px 4px; background: var(--fl-panel); height: 48px; padding: 0 8px 0 16px; border: 0; }
+.inspector.chat .ins-tabs.fl-phead { margin: 0; }
+.inspector.dp .ins-tabs.fl-phead { margin: 0 0 4px; }
+.resizer.panel { position: fixed; top: 80px; bottom: 28px; z-index: 12; }
+
+.fl-panel { display: flex; flex-direction: column; }
+.fl-pbody { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 8px; scrollbar-width: thin; }
+.fl-psearch { display: flex; align-items: center; gap: 6px; margin: 0 8px 8px; height: 34px; padding: 0 8px; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink-3); }
+.fl-psearch input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--fl-ink); font: 13px var(--font-sans); }
+.fl-psearch svg { width: 15px; height: 15px; }
+.fl-crumbs { display: flex; gap: 6px; align-items: center; padding: 0 16px 8px; font-size: 13px; color: var(--fl-ink-3); }
+.fl-crumbs button { padding: 0; border: 0; background: none; color: var(--fl-ink-3); font: inherit; cursor: pointer; }
+.fl-crumbs button:hover, .fl-crumbs .on { color: var(--fl-ink); }
+.fl-folder { width: 100%; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--fl-ink); font: 14px var(--font-sans); cursor: pointer; text-align: left; }
+.fl-folder:hover { background: var(--fl-hover); }
+.fl-folder svg { width: 18px; height: 18px; color: var(--fl-ink-2); flex: none; }
+.fl-folder span:last-child { margin-left: auto; color: var(--fl-ink-3); font-size: 12.5px; }
+.fl-alist { display: flex; flex-direction: column; gap: 2px; }
+.fl-agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.fl-asset { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--fl-ink); font: 13px var(--font-sans); cursor: pointer; text-align: left; }
+.fl-asset:hover { background: var(--fl-hover); }
+.fl-agrid .fl-asset { flex-direction: column; align-items: stretch; padding: 4px; gap: 6px; }
+.fl-athumb { width: 100%; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--fl-well); display: grid; place-items: center; color: var(--fl-ink-3); }
+.fl-athumb.sm { width: 36px; height: 36px; flex: none; }
+.fl-athumb img { width: 100%; height: 100%; object-fit: cover; }
+.fl-athumb svg { width: 16px; height: 16px; }
+.fl-aname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-pfoot { display: flex; justify-content: flex-end; gap: 2px; padding: 6px 8px; box-shadow: inset 0 1px 0 var(--fl-line); flex: none; }
+.fl-pempty { padding: 24px 16px; color: var(--fl-ink-3); font-size: 13px; text-align: center; }
+.fl-note-row { width: 100%; display: flex; gap: 10px; padding: 10px 8px; border: 0; border-radius: 8px; background: none; color: var(--fl-ink); font: 13px/1.45 var(--font-sans); cursor: pointer; text-align: left; }
+.fl-note-row:hover { background: var(--fl-hover); }
+.fl-note-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fl-note-text small { color: var(--fl-ink-3); font-size: 12px; }
+
+/* ---------- Nodes ---------- */
+/* the label row over every card: what it is, and its model or asset name; one size on screen */
+.fl-label {
+  position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: calc(6px * var(--inv)); display: flex; align-items: center; gap: calc(8px * var(--inv));
+  font: 500 calc(12px * var(--inv))/1.2 var(--font-sans); color: var(--fl-ink-2); white-space: nowrap; pointer-events: none;
+  opacity: var(--cap); transition: opacity 0.2s;
+}
+.fl-label-kind { display: inline-flex; align-items: center; gap: calc(5px * var(--inv)); min-width: min-content; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fl-label-kind > span { overflow: hidden; text-overflow: ellipsis; }
+.fl-label-kind svg { width: calc(14px * var(--inv)); height: calc(14px * var(--inv)); flex: none; }
+.fl-label-model { margin-left: auto; color: var(--fl-ink-3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.node.selected > .fl-label, .node:hover > .fl-label { color: var(--fl-ink); }
+/* unhovered and unselected, a node is just its picture (an asset keeps its @name) */
+.node:not(.named):not(:hover):not(.selected) > .fl-label { opacity: 0; }
+.fl-name-in { pointer-events: auto; height: calc(20px * var(--inv)); width: calc(160px * var(--inv)); padding: 0 calc(6px * var(--inv)); border: 0; border-radius: calc(5px * var(--inv)); background: var(--fl-field); color: var(--fl-ink); font: inherit; outline: none; }
+/* sections and notes keep their own titles */
+.node.section > .fl-label, .node.text > .fl-label { display: none; }
+.node.note > .fl-label { margin-bottom: calc(6px * var(--inv)); }
+
+/* cards: Flows' rounder corners and a soft ring */
+.node.note, .node.link { background: var(--fl-card); border: 0; box-shadow: 0 0 0 min(1px, calc(1px * var(--inv))) var(--fl-line); border-radius: min(16px, calc(16px * var(--inv))); }
+.media { border-radius: min(16px, calc(16px * var(--inv))); background: var(--fl-well); box-shadow: none; }
+
+/* a made node: one card from its picture down through the prompt band */
+.node .fl-frame {
+  position: absolute; left: 0; right: 0; top: 0; bottom: 0; border-radius: min(16px, calc(16px * var(--inv)));
+  background: var(--fl-card); box-shadow: 0 0 0 min(1px, calc(1px * var(--inv))) var(--fl-line); pointer-events: none;
+}
+/* the prompt band shows (and the frame reaches under it) only while the node is selected or hovered */
+.node.selected > .fl-frame, .node:hover > .fl-frame, .node:focus-within > .fl-frame { bottom: -64px; }
+.node:not(.selected):not(:hover):not(:focus-within) > .fl-foot { visibility: hidden; }
+.node.banded:not(.made).selected > .fl-frame { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--fl-select); }
+.node.banded:not(.made).selected { outline: none !important; }
+.node.banded:not(.made) > .media { border-radius: min(16px, calc(16px * var(--inv))); }
+.node.banded:not(.made):is(.selected, :hover) > .media { border-radius: min(16px, calc(16px * var(--inv))) min(16px, calc(16px * var(--inv))) 0 0; }
+.node.made:is(.selected, :hover) > .media, .node.made:is(.selected, :hover) > .made-media { border-radius: min(16px, calc(16px * var(--inv))) min(16px, calc(16px * var(--inv))) 0 0; }
+.node.made.selected, .node.made.selected:hover { outline: none !important; }
+.node.made.selected > .fl-frame { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--fl-select); }
+.node.selected:not(.made):not(.section) { outline: calc(2px * var(--inv)) solid var(--fl-select); outline-offset: calc(2px * var(--inv)); border-radius: min(16px, calc(16px * var(--inv))); }
+.canvas.tool-move:not(.grab) .node.made:not(.selected):hover { outline: none; }
+.canvas.tool-move:not(.grab) .node.made:not(.selected):hover > .fl-frame { box-shadow: 0 0 0 calc(1px * var(--inv)) var(--fl-ink-3); }
+
+.fl-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  border-radius: 16px 16px 0 0; background: var(--fl-well); color: var(--fl-ink-3); font: 13px var(--font-sans); pointer-events: none;
+}
+.fl-empty svg { width: 22px; height: 22px; }
+.node.audio > .fl-empty { border-radius: 16px 16px 0 0; }
+
+.fl-foot { position: absolute; left: 0; right: 0; top: 100%; display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 10px 14px; box-sizing: border-box; }
+.fl-prompt {
+  flex: 1; min-width: 0; height: 100%; resize: none; border: 0; outline: none; background: none; padding: 2px 0 0;
+  color: var(--fl-ink); font: 13px/1.4 var(--font-sans); overflow: hidden; cursor: text;
+}
+.fl-prompt::placeholder { color: var(--fl-ink-3); }
+.fl-prompt:focus { overflow: auto; }
+.fl-run { display: inline-flex; align-items: center; flex: none; height: 30px; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); overflow: hidden; align-self: flex-end; }
+.fl-run button { height: 30px; border: 0; background: none !important; color: inherit; font: 500 13px var(--font-sans); cursor: pointer; }
+.fl-run button:hover { opacity: 0.82; }
+.fl-run-main { padding: 0 10px 0 12px; }
+.fl-run i { width: 1px; height: 16px; background: color-mix(in srgb, var(--fl-on-primary) 25%, transparent); }
+.fl-run-more { width: 26px; display: grid; place-items: center; padding: 0; }
+.fl-run-more svg { width: 13px; height: 13px; }
+.node:not(.selected):not(:hover):not(:focus-within) .fl-run { opacity: 0; pointer-events: none; }
+.fl-run { transition: opacity 0.15s; }
+
+/* ports: round, in their kind's colour; inputs on a made node's left edge, one output on every card's right */
+.fl-port {
+  position: absolute; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; z-index: 3;
+  color: #fff; box-shadow: 0 0 0 2px var(--fl-bg); cursor: crosshair; transition: opacity 0.15s, transform 0.15s;
+}
+.fl-port svg { width: 15px; height: 15px; pointer-events: none; }
+.fl-port.pk-picture { background: var(--fl-picture); }
+.fl-port.pk-video { background: var(--fl-video); }
+.fl-port.pk-sound { background: var(--fl-sound); }
+.fl-port.pk-text { background: var(--fl-text); }
+.fl-port:hover { transform: scale(1.12); }
+/* ports and tabs show only on hover, while selected, and while a wire is being drawn (to see where it can go) */
+.fl-port.out { opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.node:hover > .fl-port.out, .node.selected > .fl-port.out { opacity: 1; pointer-events: auto; }
+
+/* ---------- Tabs (round 9): a row of names on top of the card, inside a frame that closes round it ---------- */
+/* --fr: the frame's air round the card; --rh: the row's height over it (TAB_ROW in src/ports.ts, 34 px) */
+.node.framed { --fr: calc(6px * var(--inv)); --rh: calc(34px * var(--inv)); }
+.fl-tabframe {
+  position: absolute; left: calc(-1 * var(--fr)); right: calc(-1 * var(--fr)); top: calc(-1 * var(--rh)); bottom: calc(-1 * var(--fr));
+  border-radius: calc(min(16px, 16px * var(--inv)) + var(--fr)); background: var(--fl-card); pointer-events: none;
+  box-shadow: 0 0 0 min(1px, calc(1px * var(--inv))) var(--fl-ring, var(--fl-line)), 0 calc(10px * var(--inv)) calc(30px * var(--inv)) rgba(0, 0, 0, 0.35);
+  opacity: 0; transition: opacity 0.15s;
+}
+/* the input dot: the middle of the frame's left edge, where wires land */
+.fl-in-dot {
+  position: absolute; left: calc(-5px * var(--inv)); top: calc(50% - 5px * var(--inv) + var(--rh) / 2 - var(--fr) / 2);
+  width: calc(10px * var(--inv)); height: calc(10px * var(--inv)); border-radius: 50%; box-sizing: border-box;
+  border: calc(1.5px * var(--inv)) solid var(--fl-ink-3); background: var(--fl-bg);
+}
+.fl-in-dot.used { background: var(--fl-ink-2); border-color: var(--fl-ink-2); }
+.fl-tabs {
+  position: absolute; z-index: 4; left: 0; right: 0; bottom: 100%; height: var(--rh); padding-bottom: calc(4px * var(--inv)); box-sizing: border-box;
+  display: flex; align-items: center; opacity: 0; pointer-events: none; transition: opacity 0.15s;
+}
+.fl-tabrow { display: flex; align-items: center; gap: calc(2px * var(--inv)); min-width: 0; overflow: hidden; }
+.node:hover > :is(.fl-tabframe, .fl-tabs), .node.selected > :is(.fl-tabframe, .fl-tabs), .canvas:has(.wire-g.draft) .node.framed > :is(.fl-tabframe, .fl-tabs), body.stem-dragging .node.framed > :is(.fl-tabframe, .fl-tabs) { opacity: 1; }
+.node:hover > .fl-tabs, .node.selected > .fl-tabs, .canvas:has(.wire-g.draft) .fl-tabs, body.stem-dragging .fl-tabs { pointer-events: auto; }
+/* the frame carries the hover and selection ring; the card's own outline (and a made card's ring) would sit inside it */
+.node.framed:is(:hover, .selected), .canvas.tool-move:not(.grab) .node.framed:hover { outline: none !important; }
+.node.framed > .fl-frame, .node.framed.selected > .fl-frame, .canvas.tool-move:not(.grab) .node.framed:hover > .fl-frame { box-shadow: none; }
+.node.framed:is(.selected, :hover) > :is(.media, .made-media) { border-radius: min(16px, calc(16px * var(--inv))); }
+.node.framed.selected > .fl-tabframe { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--fl-select), 0 calc(10px * var(--inv)) calc(30px * var(--inv)) rgba(0, 0, 0, 0.35); }
+.fl-tabs .fl-port {
+  position: static; width: auto; height: calc(24px * var(--inv)); padding: 0 calc(8px * var(--inv)); border-radius: calc(7px * var(--inv)); box-shadow: none; border: 0;
+  cursor: pointer; background: transparent; color: var(--fl-ink-3); font: 500 calc(12px * var(--inv))/1 var(--font-sans); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: calc(4px * var(--inv)); transition: background 0.12s, color 0.12s, opacity 0.12s;
+}
+.fl-tabs.narrow .fl-port { width: calc(26px * var(--inv)); padding: 0; justify-content: center; }
+.fl-tabs .fl-port svg { width: calc(14px * var(--inv)); height: calc(14px * var(--inv)); }
+.fl-tabs .fl-port:hover { transform: none; background: var(--fl-hover); color: var(--fl-ink); }
+/* the piece on screen: a quiet light pill, as the site's cards */
+.fl-tabs .fl-port.on, .fl-tabs .fl-port.on:hover { color: var(--fl-ink); background: color-mix(in srgb, var(--fl-ink) 11%, transparent); }
+/* a piece it does not have yet: dimmed, still there to wire into */
+.fl-tabs .fl-port.none { opacity: 0.45; }
+.fl-tabs .fl-port.none:hover { opacity: 0.8; }
+/* something wired in: a small dot after its name */
+.fl-tabs .fl-port.used::after { content: ""; width: calc(4px * var(--inv)); height: calc(4px * var(--inv)); border-radius: 50%; background: currentColor; opacity: 0.8; }
+.fl-tabs.narrow .fl-port.used { position: relative; }
+.fl-tabs.narrow .fl-port.used::after { position: absolute; right: calc(2px * var(--inv)); top: calc(3px * var(--inv)); }
+/* while a wire is drawn: every tab can take it; the one under it lights in its kind's colour */
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port { opacity: 1; }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port:hover { color: #fff; }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port.pk-picture:hover { background: var(--fl-picture); }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port.pk-video:hover { background: var(--fl-video); }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port.pk-sound:hover { background: var(--fl-sound); }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port.pk-text:hover { background: var(--fl-text); }
+
+/* a tab's view, over the picture area */
+.fl-tabview {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 2; overflow: hidden; background: var(--fl-well);
+  border-radius: min(16px, calc(16px * var(--inv))) min(16px, calc(16px * var(--inv))) 0 0; color: var(--fl-ink); font: 12px/1.4 var(--font-sans);
+}
+.node:not(.selected):not(:hover) > .fl-tabview { border-radius: min(16px, calc(16px * var(--inv))); }
+.fl-tv-fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.fl-tv-fill.contain { object-fit: contain; }
+.fl-tv-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--fl-ink-3); text-align: center; padding: 10px; }
+.fl-tv-empty svg { width: 20px; height: 20px; }
+.fl-tv-empty button { margin-top: 2px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 12px var(--font-sans); cursor: pointer; }
+.fl-tv-inputs { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 6px; }
+.fl-tv-in { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.fl-tv-in img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.5), var(--fl-shadow); }
+.fl-tv-in small { font-size: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+.fl-tv-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, 0.18); }
+.fl-tv-bar i { display: block; height: 100%; background: #fff; }
+.fl-tv-mute { position: absolute; right: 8px; bottom: 10px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: rgba(0, 0, 0, 0.45); color: #fff; cursor: pointer; padding: 0; }
+.fl-tv-mute svg { width: 15px; height: 15px; }
+/* sound: the mix, the words, then stems and sounds as rows */
+.fl-snd { position: absolute; inset: 0; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; justify-content: safe center; gap: 4px; scrollbar-width: thin; }
+.fl-snd button { width: 22px; height: 22px; flex: none; border: 0; border-radius: 50%; background: var(--fl-on); color: var(--fl-ink); font-size: 8px; cursor: pointer; padding: 0; display: grid; place-items: center; }
+.fl-snd .on button { background: var(--fl-sound); color: #fff; }
+.fl-snd-mix { display: flex; align-items: center; gap: 8px; height: 40px; flex: none; }
+.fl-snd-mix .fl-wave { flex: 1; height: 36px; }
+.fl-snd-wait { flex: 1; height: 2px; background: var(--fl-line); }
+.fl-snd-row { display: flex; align-items: center; gap: 8px; height: 22px; flex: none; }
+.fl-snd-row .fl-wave { flex: 1; height: 18px; min-width: 0; }
+.fl-snd-name { width: 34%; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fl-ink-2); font-size: 11px; }
+.fl-snd-words { margin: 0 0 2px; color: var(--fl-ink-2); font-size: 11px; font-style: italic; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
+.fl-wave rect { fill: var(--fl-sound); }
+.fl-snd-row .fl-wave rect { fill: var(--fl-ink-3); }
+.fl-snd-row.on .fl-wave rect { fill: var(--fl-sound); }
+.fl-wave-quiet { stroke: var(--fl-ink-3); stroke-width: 0.3; stroke-dasharray: 0.6 0.6; }
+/* prompt: made from it, or read from the film */
+.fl-pv { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; scrollbar-width: thin; }
+.fl-pv-tag { display: inline-block; margin-bottom: 6px; padding: 2px 7px; border-radius: 6px; background: var(--fl-on); color: var(--fl-ink-2); font-size: 11px; font-weight: 500; }
+.fl-pv-tag.real { background: color-mix(in srgb, var(--fl-video) 45%, transparent); color: var(--fl-ink); }
+.fl-pv-text, .fl-pv-in { margin: 0 0 6px; white-space: pre-wrap; }
+.fl-pv-in small { display: block; color: var(--fl-ink-3); font-size: 10px; }
+.fl-pv-facts { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+.fl-pv-facts div { display: flex; gap: 8px; }
+.fl-pv-facts dt { width: 52px; flex: none; color: var(--fl-ink-3); }
+.fl-pv-facts dd { margin: 0; }
+.fl-pv-by { display: block; margin-top: 6px; color: var(--fl-ink-3); font-size: 10px; }
+/* a real shot's band: its deconstruction, read only */
+.fl-prompt-read { white-space: pre-wrap; overflow: auto; color: var(--fl-ink-2); cursor: default; scrollbar-width: none; }
+.fl-foot-tag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 5px; background: color-mix(in srgb, var(--fl-video) 45%, transparent); color: var(--fl-ink); font-size: 10.5px; font-weight: 500; line-height: 17px; }
+.fl-run-main.solo { padding: 0 12px; }
+/* the band takes the caption's place while it shows */
+.node.banded:is(.selected, :hover) > .caption { visibility: hidden; }
+/* new input wired in: Rerun (or Remake), shown even when the node is not selected */
+.fl-rerun {
+  position: absolute; right: 8px; top: 8px; z-index: 3; height: 28px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px 0 8px;
+  border: 0; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 12px var(--font-sans); cursor: pointer; box-shadow: var(--fl-shadow);
+}
+.fl-rerun svg { width: 13px; height: 13px; }
+/* a Text node: plain text written straight into it */
+.node.note.plain { padding: 0; }
+.fl-plain {
+  position: absolute; inset: 0; width: 100%; height: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: none;
+  padding: 12px 14px; color: var(--fl-ink); font: 13px/1.45 var(--font-sans); border-radius: inherit;
+}
+.fl-plain::placeholder { color: var(--fl-ink-3); }
+.fl-plain[readonly], .fl-plain[contenteditable="false"] { cursor: inherit; pointer-events: none; }
+.fl-plain.mfield { overflow: auto; }
+.canvas.tool-hand .fl-port, .canvas.grab .fl-port { pointer-events: none; }
+/* the old edge zones and name tag are gone */
+.node .wire-zone, .node .name-tag { display: none; }
+
+/* ---------- Wires: one neutral colour (round 8), brighter and a touch thicker when a node it touches is hovered or selected ---------- */
+.wire-g { --wk: color-mix(in srgb, var(--fl-ink) 42%, transparent); }
+.wire-g .wire { stroke: var(--wk); stroke-width: calc(1.25px * var(--ww, 1)); opacity: 1; transition: stroke 0.15s, stroke-width 0.15s; }
+.wire-g:hover .wire, .wire-g.lit .wire { stroke: color-mix(in srgb, var(--fl-ink) 92%, transparent); stroke-width: calc(1.75px * var(--ww, 1)); filter: none; }
+.wire-g.on .wire { stroke: var(--fl-select); stroke-width: calc(2px * var(--ww, 1)); }
+.wire-g.draft .wire { stroke: var(--fl-ink); stroke-dasharray: none; }
+.wire-g.ported .wire-from, .wire-g.ported .wire-to, .wire-g.draft .wire-from { display: none; }
+.wire-g .wire-to { fill: var(--wk); }
+.wire-g:hover .wire-to, .wire-g.lit .wire-to { fill: color-mix(in srgb, var(--fl-ink) 92%, transparent); }
+
+/* ---------- The node toolbar, 12 px under the selected node ---------- */
+.fl-toolbar {
+  position: absolute; z-index: 9; transform: translateX(-50%); height: 41px; display: flex; align-items: center; gap: 2px; padding: 0 4px;
+  border-radius: 14px; background: var(--fl-float); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--fl-shadow); color: var(--fl-ink); font: 13px var(--font-sans); white-space: nowrap; animation: fl-tb-in 0.14s var(--ease);
+}
+@keyframes fl-tb-in { from { opacity: 0; transform: translate(-50%, -4px); } }
+.fl-toolbar button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.fl-tb-txt { height: 33px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 8px; }
+.fl-tb-txt svg { width: 14px; height: 14px; color: var(--fl-ink-3); }
+.fl-tb-txt:hover:not(:disabled), .fl-tb-txt.on, .fl-tb-ic:hover:not(:disabled), .fl-tb-ic.on { background: var(--fl-hover) !important; }
+.fl-tb-model { font-weight: 500; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.fl-tb-ic { width: 33px; height: 33px; display: grid; place-items: center; padding: 0; border-radius: 8px; color: var(--fl-ink-2) !important; }
+.fl-tb-ic:hover { color: var(--fl-ink) !important; }
+.fl-tb-ic svg { width: 17px; height: 17px; }
+.fl-tb-sep { width: 1px; height: 18px; background: var(--fl-line); margin: 0 3px; flex: none; }
+.fl-tb-dot { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--fl-line); flex: none; }
+.fl-tb-menu { max-height: min(460px, calc(100vh - 140px)); overflow: auto; }
+.fl-fills { flex-direction: row; min-width: 0; gap: 4px; padding: 6px; }
+.fl-fills button { width: 26px; height: 26px; padding: 0; border-radius: 50%; }
+
+/* the multi-selection bar keeps working, in the same float */
+.canvas > .bar.selbar { background: var(--fl-float); backdrop-filter: blur(12px); border: 0; border-radius: 14px; box-shadow: var(--fl-shadow); }
+
+/* light and dark: the board's own old greys follow the Flows ground */
+/* sections are solid (round 16): their own fill, no dot grid through them; a colour is laid over that */
+:root[data-theme="dark"] { --fl-section: #151516; }
+:root, :root[data-theme="light"] { --fl-section: #fcfcfc; }
+.canvas .node.section { background-color: var(--fl-section); background-image: linear-gradient(var(--fl-section-fill, transparent), var(--fl-section-fill, transparent)); border-color: var(--fl-line); border-radius: min(16px, calc(16px * var(--inv))); }
+.fl-add-list button, .fl-menu > button { width: 100%; }
+body:has(.canvas.inset-card) .sidebar.fl-structure { left: 24px; top: 77px; bottom: 24px; }
+
+/* ---------- Round 4: board nodes ---------- */
+/* the reach: hovering starts near a card (its tabs on the left, its handle on the right, and ~16 px of air) */
+.fl-reach { position: absolute; top: calc(-16px * var(--inv)); bottom: calc(-16px * var(--inv)); left: calc(-16px * var(--inv)); right: calc(-44px * var(--inv)); border-radius: calc(20px * var(--inv)); }
+.fl-reach.tabbed { left: calc(-56px * var(--inv)); }
+.canvas.tool-hand .fl-reach, .canvas.grab .fl-reach, .canvas:has(.marquee) .fl-reach { pointer-events: none; }
+/* the band under made nodes is gone: a made node's frame and pictures keep all four corners */
+.node .fl-frame, .node.selected > .fl-frame, .node:hover > .fl-frame, .node:focus-within > .fl-frame { bottom: 0; }
+.node.made:is(.selected, :hover) > .media, .node.made:is(.selected, :hover) > .made-media { border-radius: min(16px, calc(16px * var(--inv))); }
+/* a tab's view (the Sound tab's waveform and stems) stays inside the rounded card */
+.fl-tabview, .node:not(.selected):not(:hover) > .fl-tabview { border-radius: min(16px, calc(16px * var(--inv))); overflow: hidden; clip-path: inset(0 round min(16px, calc(16px * var(--inv)))); }
+.fl-snd { padding: 10px 12px; }
+.fl-snd-row, .fl-snd-mix { min-width: 0; max-width: 100%; }
+.fl-snd-row.drags { cursor: grab; border-radius: 6px; transition: transform 0.15s var(--ease), background 0.12s, box-shadow 0.15s; }
+.fl-snd-row.drags:hover { background: var(--fl-hover); }
+.fl-snd-row.lifted { transform: scale(0.97); opacity: 0.45; }
+.fl-stem-ghost {
+  position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: 6px 10px 6px 26px; border-radius: 9px; background: var(--fl-float);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: var(--fl-shadow); color: var(--fl-ink); font: 500 12px var(--font-sans);
+  animation: fl-lift 0.16s var(--ease);
+}
+.fl-stem-ghost::before { content: ""; position: absolute; left: 10px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--fl-sound); }
+@keyframes fl-lift { from { opacity: 0; transform: scale(0.85); } }
+body.stem-dragging, body.stem-dragging * { cursor: grabbing !important; }
+.fl-tabs .fl-port.drop-on { background: var(--fl-sound) !important; color: #fff; transform: scale(1.06) !important; }
+
+/* the output handle: a small quiet ring on the middle of the right edge, filled on hover, larger while pulling */
+.fl-port.out { width: 28px; height: 28px; background: none !important; box-shadow: none; transform: scale(var(--inv)); }
+.fl-port.out i { width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--fl-ink-3); background: var(--fl-bg); transition: background 0.12s, border-color 0.12s, transform 0.15s var(--ease); }
+.fl-port.out:hover { transform: scale(var(--inv)); }
+.fl-port.out:hover i { background: var(--fl-ink-2); border-color: var(--fl-ink-2); }
+.fl-port.out.pulling i { transform: scale(1.35); background: var(--fl-ink); border-color: var(--fl-ink); }
+/* a Text node's one input: the same small ring on its left edge */
+.fl-port.in.fl-ctx { left: -28px; top: 50%; margin-top: -14px; width: 28px; height: 28px; background: none; box-shadow: none; opacity: 0; pointer-events: none; transform: scale(var(--inv)); }
+.fl-port.in.fl-ctx i { width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--fl-ink-3); background: var(--fl-bg); }
+.fl-port.in.fl-ctx.used i { background: var(--fl-text); border-color: var(--fl-text); }
+.node:hover > .fl-ctx, .node.selected > .fl-ctx, .canvas:has(.wire-g.draft) .fl-ctx { opacity: 1; pointer-events: auto; }
+.canvas:has(.wire-g.draft) .fl-ctx:hover i { background: var(--fl-ink); border-color: var(--fl-ink); transform: scale(1.3); }
+
+/* wiring: not-allowed over a card's frame or a refusing tab; a refusing tab shakes once */
+.canvas.wire-no, .canvas.wire-no * { cursor: not-allowed !important; }
+.fl-tabs .fl-port.refuse { animation: fl-shake 0.32s; }
+@keyframes fl-shake { 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+.wire-g.draft.no .wire { stroke-dasharray: 4 4; opacity: 0.6; }
+.wire-no-tip { transform-origin: 0 0; width: max-content; padding: 4px 8px; border-radius: 7px; background: var(--fl-float); box-shadow: var(--fl-shadow); color: var(--fl-ink); font: 12px var(--font-sans); white-space: nowrap; }
+
+/* a Text node's instruction, one small line above its answer */
+.fl-ask { position: absolute; left: 10px; right: 10px; top: 8px; height: 22px; border: 0; outline: none; border-radius: 6px; padding: 0 6px; background: var(--fl-hover); color: var(--fl-ink-2); font: 12px var(--font-sans); box-sizing: border-box; }
+.fl-plain.answered { top: 32px; height: calc(100% - 32px); padding-top: 6px; }
+.fl-asking { position: absolute; right: 12px; top: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--fl-ink-3); animation: fl-pulse 1s infinite alternate; }
+@keyframes fl-pulse { to { opacity: 0.25; transform: scale(0.7); } }
+
+/* a made node's prompt, written in its Prompt tab */
+.fl-pv-edit { display: block; width: 100%; min-height: calc(100% - 30px); box-sizing: border-box; resize: none; border: 0; outline: none; background: none; padding: 0; color: var(--fl-ink); font: 13px/1.45 var(--font-sans); }
+.fl-pv-edit::placeholder { color: var(--fl-ink-3); }
+
+/* Run in the node toolbar (the band's Run moved here) */
+.fl-toolbar .fl-tb-run { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; background: var(--fl-primary) !important; color: var(--fl-on-primary) !important; font-weight: 500; }
+.fl-toolbar .fl-tb-run svg { width: 14px; height: 14px; }
+.fl-toolbar .fl-tb-run:hover { opacity: 0.86; }
+
+/* a section's outline: a band along its border (about 8 px either side) that grabs it; double-click fits it */
+.section-edge { position: absolute; inset: 0; pointer-events: none; }
+.section-edge i { position: absolute; pointer-events: auto; cursor: default; }
+.section-edge .se-t { left: 0; right: 0; top: calc(-8px * var(--inv)); height: calc(16px * var(--inv)); }
+.section-edge .se-b { left: 0; right: 0; bottom: calc(-8px * var(--inv)); height: calc(16px * var(--inv)); }
+.section-edge .se-l { top: 0; bottom: 0; left: calc(-8px * var(--inv)); width: calc(16px * var(--inv)); }
+.section-edge .se-r { top: 0; bottom: 0; right: calc(-8px * var(--inv)); width: calc(16px * var(--inv)); }
+.canvas.tool-hand .section-edge i, .canvas.grab .section-edge i { pointer-events: none; }
+
+/* the chat bar's context: what is selected goes with the message, as chips with a thumbnail, its name and an × */
+.fl-chat-att { gap: 4px; min-width: 0; max-width: 50%; overflow: clip; overflow-clip-margin: 18px; flex-shrink: 1; } /* round 8: the glow is not cut to the box, so it follows the chip's own rounded shape */
+.fl-chat-chip2 {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 150px; padding: 0 2px 0 3px; border-radius: 9px; flex: none;
+  background: var(--fl-hover); box-shadow: inset 0 0 0 1px var(--fl-line); animation: fl-chip-in 0.2s var(--ease);
+}
+.fl-chat-chip2 img { width: 24px; height: 24px; border-radius: 6px; object-fit: cover; flex: none; }
+.fl-chip-ic { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: var(--fl-well); color: var(--fl-ink-2); flex: none; }
+.fl-chip-ic svg { width: 14px; height: 14px; }
+.fl-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12px var(--font-sans); color: var(--fl-ink); }
+.fl-chat-chip2 button { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fl-ink-3); cursor: pointer; flex: none; }
+.fl-chat-chip2 button:hover { background: var(--fl-on); color: var(--fl-ink); }
+.fl-chat-chip2 button svg { width: 12px; height: 12px; }
+@keyframes fl-chip-in { from { opacity: 0; transform: translateY(4px) scale(0.92); } }
+.fl-chat-tab { margin-left: 8px; padding: 1px 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--fl-line); font: 10px var(--font-sans); color: var(--fl-ink-3); vertical-align: 1px; }
+
+/* the Select button with its ▾ (Move V, Hand H) */
+.fl-toolpick { display: inline-flex; align-items: center; }
+.fl-tool-more { width: 16px; height: 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--fl-ink-3); cursor: pointer; margin-left: -2px; }
+.fl-tool-more:hover { color: var(--fl-ink); background: var(--fl-hover); }
+.fl-tool-more svg { width: 11px; height: 11px; }
+/* the ghost after the caret: what they typed is invisible under it, the rest is grey; Tab takes it */
+.fl-ghost-typed { color: transparent; white-space: pre; }
+.fl-chat-hint { white-space: pre; }
+.fl-chat-hint.cont { animation: none; white-space: pre-wrap; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; line-height: 21px; padding: 13px 4px; }
+
+/* ---------- Picture and clip tools in the node toolbar (round 4, after CapCut) ---------- */
+.fl-tools-pop { padding: 0 !important; }
+.fl-edit { width: 300px; padding: 10px; display: flex; flex-direction: column; gap: 10px; color: var(--fl-ink); font: 13px var(--font-sans); }
+.fl-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fl-hover); }
+.fl-seg button { height: 28px !important; justify-content: center; border-radius: 7px !important; font-size: 12px !important; color: var(--fl-ink-3) !important; }
+.fl-seg button.on { background: var(--fl-panel, var(--fl-card)) !important; color: var(--fl-ink) !important; box-shadow: 0 0 0 1px var(--fl-line) inset; }
+.fl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.fl-grid button { height: 68px !important; flex-direction: column; justify-content: center; gap: 6px !important; border-radius: 10px !important; font-size: 11.5px !important; text-align: center; line-height: 1.2; padding: 4px !important; }
+.fl-grid button svg { width: 18px; height: 18px; color: var(--fl-ink-2); }
+.fl-area { position: relative; border-radius: 9px; overflow: hidden; background: var(--fl-well); }
+.fl-area img { display: block; width: 100%; max-height: 200px; object-fit: contain; pointer-events: none; }
+.fl-area.picking { cursor: crosshair; }
+.fl-area-pic { position: relative; margin: 0 auto; }
+.fl-area-pic img { width: 100%; height: 100%; max-height: none; object-fit: fill; }
+.fl-area span { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; color: #fff; font-size: 11px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); pointer-events: none; }
+.fl-adj { display: flex; flex-direction: column; gap: 8px; }
+.fl-adj label { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 8px; color: var(--fl-ink-2); font-size: 12px; }
+.fl-adj input[type="range"] { width: 100%; accent-color: var(--fl-ink); }
+.fl-edit-say { height: 32px; border: 0; outline: none; border-radius: 8px; padding: 0 10px; background: var(--fl-hover); color: var(--fl-ink); font: 13px var(--font-sans); }
+.fl-edit-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fl-edit-row small { color: var(--fl-ink-3); font-size: 11px; }
+.fl-edit-row .fl-go { background: var(--fl-primary) !important; color: var(--fl-on-primary) !important; padding: 0 12px !important; font-weight: 500; }
+.fl-edit-row .fl-go:disabled { opacity: 0.4; }
+.fl-expand-prev { position: relative; margin: 4px auto; display: grid; place-items: center; background: repeating-conic-gradient(var(--fl-well) 0 25%, var(--fl-hover) 0 50%) 0 0 / 12px 12px; border-radius: 6px; box-shadow: 0 0 0 1px var(--fl-line); }
+.fl-expand-prev img { display: block; object-fit: cover; box-shadow: 0 0 0 1px var(--fl-ink-3); }
+.fl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fl-chips button { height: 28px !important; padding: 0 10px !important; border-radius: 7px !important; font-size: 12px !important; box-shadow: inset 0 0 0 1px var(--fl-line); }
+.fl-chips button.on { background: var(--fl-on) !important; box-shadow: inset 0 0 0 1px var(--fl-ink-3); }
+.fl-custom { display: flex; align-items: center; gap: 6px; color: var(--fl-ink-3); }
+.fl-custom input { width: 80px; height: 28px; border: 0; border-radius: 7px; padding: 0 8px; background: var(--fl-hover); color: var(--fl-ink); font: 12px var(--font-sans); }
+
+/* ---------- Round 5 (B): board nodes ---------- */
+/* B1: every card's picture, clip, empty state and tab view stays inside the card's rounded corners */
+.node:is(.image, .video, .audio) > :is(.media, .made-media, .fl-empty, .fl-tabview, .fl-working),
+.node:is(.image, .video, .audio) > .media :is(img, video) {
+  border-radius: min(16px, calc(16px * var(--inv))) !important; overflow: hidden; clip-path: inset(0 round min(16px, calc(16px * var(--inv))));
+}
+.node.audio > .fl-empty { border-radius: min(16px, calc(16px * var(--inv))); }
+/* B2: a wire always ends in a small dot where it lands (the tab it fills shows over it on hover) */
+.wire-g .wire-from { display: none; }
+.wire-g.ported .wire-to { display: inline; }
+/* B3: too small on screen to use: no hover chrome at all */
+.node.chromeless > :is(.fl-tabs, .fl-tabframe, .fl-port, .fl-reach, .fl-label) { display: none !important; }
+.node.chromeless.named > .fl-label { display: flex !important; }
+/* B5: a card in a film's section is a clip of that film: no tabs, no handle, no label row */
+.node.in-film > :is(.fl-tabs, .fl-tabframe, .fl-port, .fl-label) { display: none !important; }
+/* B13: one sound UI: rows with their own air and radius, round play buttons with a centred glyph */
+.fl-snd { gap: 2px; padding: 8px; }
+.fl-snd-row, .fl-snd-mix { padding: 0 8px 0 4px; border-radius: 10px; }
+.fl-snd-row { height: 30px; }
+.fl-snd-mix { height: 44px; }
+.fl-snd button.fl-play { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; line-height: 0; }
+.fl-snd button.fl-play svg { width: 10px; height: 10px; display: block; }
+.fl-snd-title { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 0 4px; font: 500 12px var(--font-sans); color: var(--fl-ink); }
+.fl-snd-title small { color: var(--fl-ink-3); font-weight: 400; }
+.node.audio > .fl-tabview.tv-own { background: var(--fl-card); box-shadow: 0 0 0 min(1px, calc(1px * var(--inv))) var(--fl-line) inset; }
+/* B16: the sound's place in the clip: a mini timeline (slide it, trim its ends) */
+.fl-snd-place { position: relative; height: 20px; margin: 2px 8px 4px 4px; border-radius: 6px; background: var(--fl-hover); flex: none; }
+.fl-snd-place b { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--fl-sound) 70%, transparent); cursor: grab; min-width: 6px; }
+.fl-snd-place b i { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.fl-snd-place b i:first-child { left: 0; }
+.fl-snd-place b i:last-child { right: 0; }
+.fl-snd-place small { position: absolute; right: 6px; top: 3px; font-size: 10px; color: var(--fl-ink-3); pointer-events: none; }
+.fl-snd-sub { padding: 4px 4px 0; font-size: 10.5px; color: var(--fl-ink-3); }
+/* B16: a card dragged onto another card: the card it goes into lights up */
+.node.drop-into { outline: calc(2px * var(--inv)) solid var(--fl-select) !important; outline-offset: calc(4px * var(--inv)); }
+/* B11: a tool at work on a card: a shimmer over it at once */
+.fl-working { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; pointer-events: none; background: color-mix(in srgb, var(--fl-bg) 35%, transparent); }
+.fl-working span { padding: 5px 10px; border-radius: 8px; background: var(--fl-float); color: var(--fl-ink); font: 500 calc(12px * min(var(--inv), 3)) var(--font-sans); box-shadow: var(--fl-shadow); }
+.fl-working::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.14) 50%, transparent 70%); background-size: 300% 100%; animation: sk-shine 1.4s ease-in-out infinite; }
+/* B12: the still a clip's picture is, picked with a slider */
+.fl-still { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 9px; background: rgba(0, 0, 0, 0.5); color: #fff; font: 11px var(--font-sans); }
+.fl-still input { flex: 1; min-width: 0; accent-color: #fff; }
+/* B8: the toolbar sits above the card; tools grouped tightly */
+.fl-toolbar .fl-tb-ic { width: 30px; height: 30px; }
+.fl-toolbar .fl-tb-ic svg { width: 16px; height: 16px; }
+.fl-toolbar { gap: 0; }
+/* B17: chips are a small thumbnail; hovering one shows its × */
+.fl-chat-chip2 { position: relative; width: 28px; height: 28px; max-width: none; padding: 0; gap: 0; justify-content: center; border-radius: 7px; background: var(--fl-well); }
+.fl-chat-chip2 img, .fl-chat-chip2 .fl-chip-ic { width: 28px; height: 28px; border-radius: 7px; }
+.fl-chat-chip2 .fl-chip-name { display: none; }
+.fl-chat-chip2 .fl-chip-n { position: absolute; right: -3px; bottom: -3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--fl-primary); color: var(--fl-on-primary); font: 600 9px/14px var(--font-sans); text-align: center; }
+.fl-chat-chip2 button { position: absolute; inset: 0; width: auto !important; height: auto !important; border-radius: 7px !important; background: rgba(0, 0, 0, 0.55) !important; color: #fff !important; opacity: 0; transition: opacity 0.12s; }
+.fl-chat-chip2:hover button { opacity: 1; }
+/* round 6 (N1): a card just added to the chat lights up its chip in the bar for a moment (never the card) */
+.fl-chat-chip2.lit { animation: fl-chat-lit 0.9s var(--ease); border-radius: 7px; }
+@keyframes fl-chat-lit { 0% { box-shadow: 0 0 0 2px var(--fl-select), 0 0 14px color-mix(in srgb, var(--fl-select) 70%, transparent); transform: scale(1.12); } 100% { box-shadow: 0 0 0 2px transparent, 0 0 0 transparent; transform: none; } }
+/* B20: a new node's kind and model, and what flows in from each source, as chips over its prompt */
+.fl-kind-chip, .fl-in-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; max-width: 100%; padding: 0 6px 0 8px; margin: 0 4px 6px 0; border: 0; border-radius: 6px; background: var(--fl-on); color: var(--fl-ink); font: 500 11px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.fl-kind-chip svg, .fl-in-chip svg { width: 11px; height: 11px; color: var(--fl-ink-3); }
+.fl-in-chip { background: var(--fl-hover); color: var(--fl-ink-2); font-weight: 400; }
+.fl-in-chip span { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--fl-ink); }
+.fl-in-chips { display: flex; flex-wrap: wrap; }
+.fl-kind-chip:hover, .fl-in-chip:hover { filter: brightness(1.15); }
+
+/* Skills (src/Skills.tsx): picked skills as small word chips before the field, × on hover; the button lights when any is picked */
+.fl-skill-chips { display: flex; gap: 4px; flex: none; max-width: 40%; overflow: hidden; }
+.fl-skill-chip { height: 26px; display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; border-radius: 8px; background: var(--fl-on); color: var(--fl-ink); font: 500 12px var(--font-sans); white-space: nowrap; }
+.fl-skill-chip button { width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fl-ink-3); cursor: pointer; opacity: 0; }
+.fl-skill-chip:hover button { opacity: 1; }
+.fl-skill-chip button:hover { color: var(--fl-ink); background: var(--fl-hover); }
+.fl-skill-chip button svg { width: 11px; height: 11px; }
+.fl-skills-btn.on { color: var(--fl-ink); }
+.fl-skills-menu { min-width: 240px; }
+.composer .fl-skill-chips { max-width: 50%; }
+/* an Inspiration piece dropped on the chat bar while it is being brought in (src/chatRefs.ts) */
+.fl-chat-chip2.busy img { opacity: 0.5; }
+.fl-chat-chip2.err { box-shadow: inset 0 0 0 1px var(--fl-red, #e5484d); }
+
+/* ---------- Round 6 (N): board nodes ---------- */
+/* N11: the label row (kind and model) sits under the card; a caption moves down under it while it shows */
+.fl-label { bottom: auto; top: 100%; margin-bottom: 0; margin-top: calc(6px * var(--inv)); }
+.node.note > .fl-label { margin-bottom: 0; }
+.node:is(:hover, .selected, .named):has(> .fl-label) > .caption { top: calc(100% + 8px + 20px * var(--inv)); }
+/* N6: a sound node is one card with one corner (the node is the card; its sound view draws no second frame) */
+.node.audio { background: var(--fl-card); border: 0; box-shadow: 0 0 0 min(1px, calc(1px * var(--inv))) var(--fl-line); border-radius: min(16px, calc(16px * var(--inv))); }
+.node.audio > .fl-tabview.tv-own { background: none; box-shadow: none; }
+.node.audio > .fl-frame { box-shadow: none; background: none; }
+.node.audio.made.selected > .fl-frame { box-shadow: 0 0 0 calc(2px * var(--inv)) var(--fl-select); }
+/* N2: the frame picker is a slim line with a small frame number */
+.fl-still { left: 8px; right: 8px; bottom: 6px; gap: 6px; height: 16px; padding: 0 6px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); font: 500 10px/16px var(--font-sans); font-variant-numeric: tabular-nums; }
+.fl-still input { -webkit-appearance: none; appearance: none; height: 2px; border-radius: 1px; background: rgba(255, 255, 255, 0.35); margin: 0; cursor: pointer; }
+.fl-still input::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.fl-still span { min-width: 22px; text-align: right; opacity: 0.85; }
+/* N8: a clip with no sound: its Sound tab is dimmed and closed */
+.fl-tabs .fl-port.none.off, .fl-tabs .fl-port.none.off:hover { opacity: 0.16; background: transparent; cursor: default; }
+.canvas:has(.wire-g.draft) .fl-tabs .fl-port.off { opacity: 1; }
+/* N12: the inputs of a tab at its foot, a clip maker's Start frame and End frame slots (empty ones dashed) */
+.fl-tv-inputs { z-index: 3; align-items: flex-end; }
+.fl-tv-in { padding: 0; border: 0; background: none; cursor: default; font: inherit; }
+button.fl-tv-in { cursor: pointer; }
+.fl-tv-in i { display: block; width: 44px; height: 44px; border-radius: 6px; background: rgba(0, 0, 0, 0.25); }
+.fl-tv-in.empty i { background: rgba(0, 0, 0, 0.2); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45); outline: 1px dashed rgba(255, 255, 255, 0.55); outline-offset: -4px; }
+.canvas:has(.wire-g.draft) .fl-tv-in.empty:hover i { background: color-mix(in srgb, var(--fl-picture) 45%, transparent); }
+.node:not(:hover):not(.selected) > .fl-tv-inputs:not(.fresh) { opacity: 0; transition: opacity 0.15s; }
+
+/* ---------- Round 7 (I): intent, wires and node tabs ---------- */
+/* I7: under a card nothing by default; on hover or while selected one line, its title (no kind word, no icon) */
+.node:not(:hover):not(.selected) > .fl-label:not(:has(.fl-name-in)) { opacity: 0; }
+.node > .fl-label { color: var(--fl-ink-2); font-weight: 400; }
+.fl-label-kind { flex: 0 1 auto; min-width: 0; }
+.fl-label-kind > span { white-space: nowrap; }
+/* the caption line moved into the label: a card in a film's section keeps its own caption as it was */
+.node:not(.in-film) > .caption { display: none; }
+/* I3: a made node's own tab says whether Run will work; Generate is the same Run */
+.node > .fl-ready { z-index: 2; background: var(--fl-well); border-radius: min(16px, calc(16px * var(--inv))); font: 12px/1.4 var(--font-sans); }
+.fl-ready span { max-width: 220px; }
+.fl-ready:not(.on) svg { opacity: 0.6; }
+.fl-ready.on span { color: var(--fl-ink-2); }
+.node.audio > .fl-ready { flex-direction: row; gap: 10px; }
+.node.audio > .fl-ready button { margin-top: 0; }
+/* I2: words wired in, over the field: "From <source>", three lines, a click unfolds */
+.fl-pv-in { cursor: pointer; }
+.fl-pv-in > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; color: var(--fl-ink-2); }
+.fl-pv-in.open > span { display: block; -webkit-line-clamp: unset; }
+/* I5: the field sizes to its words (the card grows with it, src/Item.tsx); notes and Text nodes grow to a cap, then scroll */
+.fl-pv .fl-pv-edit { min-height: 3em; }
+.node.note.plain > .fl-plain { position: relative; inset: auto; height: auto; min-height: var(--grow-min); max-height: var(--grow-cap); overflow-y: auto; }
+.node.note.plain > .fl-plain.answered { top: auto; margin-top: 32px; min-height: calc(var(--grow-min) - 32px); max-height: calc(var(--grow-cap) - 32px); }
+.node.note:not(.plain) > .note-text { max-height: calc(var(--grow-cap) - 28px); overflow-y: auto; scrollbar-width: thin; }
+/* I6: when a card's tabs show or hide, its wire ends glide between the tab and the card's edge */
+.wires.glide .wire, .wires.glide .wire-to, .wires.glide .wire-from { transition: d 0.18s cubic-bezier(0.16, 1, 0.3, 1), cx 0.18s cubic-bezier(0.16, 1, 0.3, 1), cy 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+/* a made sound's title is one line (its prompt lives in the Prompt tab) */
+.fl-snd-title span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a Text node's context port shows only when it is in hand, used, or a wire is being drawn */
+.canvas:not(:has(.wire-g.draft)) .node:not(:hover):not(.selected) > .fl-ctx:not(.used) { opacity: 0; pointer-events: none; }
+
+/* ---------- round 8: drawer handles (src/DrawerHandle.tsx), after ElevenLabs Studio ----------
+   a 12 px strip on a panel's inner edge; its 3 x 36 px bar shows on hover, brighter while held */
+.dh { z-index: 14; width: 12px; display: grid; place-items: center; cursor: col-resize; touch-action: none; pointer-events: auto; -webkit-app-region: no-drag; }
+.dh.shut { cursor: pointer; }
+/* after ElevenLabs Studio (round 9): always there, a slim dark bar centred on the panel's edge line. Hover only lightens
+   it (same size); pressing shortens it (height only), letting go brings it back. */
+.dh > i { display: block; width: 4px; height: 40px; border-radius: 999px; background: color-mix(in srgb, var(--fl-ink) 20%, transparent); transition: background .14s var(--ease), height .16s cubic-bezier(.2, .8, .2, 1); }
+.dh:hover > i { background: color-mix(in srgb, var(--fl-ink) 34%, transparent); }
+.dh:active > i, .dh.drag > i { height: 28px; background: color-mix(in srgb, var(--fl-ink) 40%, transparent); }
+body.dh-dragging, body.dh-dragging * { cursor: col-resize !important; user-select: none !important; }
+/* inside the Studio (full size or the window): over the picture and the panels */
+.studio .dh.st-dh { z-index: 8; }
+.studio .dh.st-dh > i { background: color-mix(in srgb, var(--el-ink, var(--fl-ink)) 20%, transparent); }
+.studio .dh.st-dh:hover > i { background: color-mix(in srgb, var(--el-ink, var(--fl-ink)) 34%, transparent); }
+.studio .dh.st-dh:active > i, .studio .dh.st-dh.drag > i { background: color-mix(in srgb, var(--el-ink, var(--fl-ink)) 40%, transparent); }
+
+/* round 9: a selected card scrolled under a panel or off the window takes its toolbar with it */
+.fl-toolbar.away { opacity: 0; pointer-events: none; transition: opacity .12s var(--ease); }
+.node.framed > .fl-label { margin-top: calc(12px * var(--inv)); }
+
+/* round 9: a separator only between groups: never first, last, or twice in a row */
+.fl-toolbar > .fl-tb-sep:first-child, .fl-toolbar > .fl-tb-sep:last-child, .fl-toolbar > .fl-tb-sep + .fl-tb-sep { display: none; }
+
+/* round 9: the tab row sits as far in from the frame's top as from its side, and the pills are concentric with the frame */
+.fl-tabs { align-items: flex-start; padding: var(--fr) 0 0; }
+.fl-tabs .fl-port, .fl-tabs.narrow .fl-port { height: calc(24px * var(--inv)); width: calc(28px * var(--inv)); border-radius: calc(12px * var(--inv)); }
+/* the input dot shows only while a wire is drawn (or a stem dragged), never on hover: the output ring is what you drag */
+.node .fl-in-dot { opacity: 0; transition: opacity .15s; }
+.canvas:has(.wire-g.draft) .node .fl-in-dot, body.stem-dragging .node .fl-in-dot { opacity: 1; }
+
+/* round 9: the board's floating cards share one thin grey outline (Structure, Claude, Details, the picture editor) */
+.sidebar.fl-structure, .canvas .inspector:not(.studio-chat > *), .fl-panel { box-shadow: 0 0 0 1px var(--fl-line), var(--fl-shadow); }
+
+/* round 9: below its smallest size a panel does not squash its contents: they keep that width and slide out under
+   the edge as the panel closes (DrawerHandle paints the width down to nothing) */
+.canvas .inspector:not(.studio-chat > *) > *, .fl-panel > * { min-width: 260px; }
+.canvas .inspector:not(.studio-chat > *) { overflow-x: hidden; }
+.sidebar.fl-structure.sb-railed > :not(.sb-rail) { min-width: 200px; margin-left: min(0px, var(--nav-w, 260px) - 200px); }
+
+/* round 9: a card held over a chat box: the box lights to say it will take it */
+body.chat-over .fl-chat, body.chat-over .composer-wrap { box-shadow: 0 0 0 2px var(--fl-select) !important; }

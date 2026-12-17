@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
  * A title written "Label  ⌘K" (two spaces) shows the shortcut in grey after the label.
  */
 export function Tooltips() {
-  const [tip, setTip] = useState<{ label: string; key: string; x: number; y: number; below: boolean } | null>(null);
+  const [tip, setTip] = useState<{ label: string; key: string; x: number; y: number; below: boolean; two?: boolean } | null>(null);
   useEffect(() => {
     let timer = 0;
     let target: Element | null = null;
@@ -32,7 +32,9 @@ export function Tooltips() {
         const r = target.getBoundingClientRect();
         const [label, key = ""] = text.split(/ {2,}/);
         const below = r.top < 60;
-        setTip({ label, key, x: r.left + r.width / 2, y: below ? r.bottom + 8 : r.top - 8, below });
+        // in the Studio: the name on the first line, the key on the second (ElevenLabs' tooltips)
+        const two = !!target.closest(".studio, .studio-chat");
+        setTip({ label, key, x: r.left + r.width / 2, y: below ? r.bottom + 8 : r.top - 8, below, two });
       }, 450);
     };
     window.addEventListener("pointerover", over);
@@ -56,7 +58,7 @@ export function Tooltips() {
   }, [tip]);
   if (!tip) return null;
   return (
-    <div ref={el} className={`tip${tip.below ? " below" : ""}`} style={{ left: tip.x + shift, top: tip.y }}>
+    <div ref={el} className={`tip${tip.below ? " below" : ""}${tip.two ? " two" : ""}`} style={{ left: tip.x + shift, top: tip.y }}>
       {tip.label}
       {tip.key ? <kbd>{tip.key}</kbd> : null}
     </div>

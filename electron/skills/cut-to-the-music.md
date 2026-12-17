@@ -1,0 +1,2 @@
+Cut to the music
+Cut on the song's real hits and phrase starts, never on a fixed grid. Read the music stem's hits and the film's sound study first (the manifest's stems and hits, the sound node's audio.study). Hold a shot through the quiet gaps instead of cutting in them. Let a new song build before the first fast cuts. Keep the best moment of each shot on the beat it lands on, and end on the song's last phrase, not mid-bar.

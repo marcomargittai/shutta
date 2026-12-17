@@ -1,0 +1,5 @@
+{
+  "about": "The Pinterest app every copy of Shutta signs in as. Empty appId: each user sets up their own in Connectors. To ship one: create the app at developers.pinterest.com (scopes boards:read and pins:read), add the redirect link http://localhost:3126/api/connectors/pinterest/done, put its App ID in appId, and put tokenUrl: a small service that holds the app secret and forwards Pinterest's token call (never ship the secret).",
+  "appId": "",
+  "tokenUrl": ""
+}

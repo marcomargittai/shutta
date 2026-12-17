@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Connectors } from "./Connectors";
+import type { FindOpts } from "./App";
+import { Connectors, PinterestSetup, type PinState } from "./Connectors";
+import { connectCosmos, useCosmos } from "./cosmosAuth";
+import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
+import "./rail.css";
+import { FI } from "./flowIcons";
 import { clearDropTarget, markDropTargetAt } from "./dropTarget";
 import { Icon } from "./icons";
 import { Pop } from "./Pop";
@@ -22,6 +27,32 @@ import { STRUCTURES, TRASH_DAYS, type BoardInfo, type Node, type Page, type Stru
  */
 
 type Where = "before" | "after" | "inside";
+/** The left rail's tabs (like the Studio's Library / Script / Captions): what the panel card beside it shows. */
+export type LeftTab = "layers" | "explore";
+/** A Cosmos or Pinterest search started from a picture on the board (Find similar): its seed and its small picture. */
+export type Similar = { seed: CosmosSeed; thumb?: string; from: string };
+const NO_SEED: CosmosSeed = { q: "", kind: "all", label: "" };
+const ri = { width: 18, height: 18, viewBox: "0 0 18 18", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+/** The rail's icons, our own drawings at the board's 18 px, 1.5 stroke. */
+const RAIL_IC: Record<LeftTab, ReactNode> = {
+  layers: (
+    <svg {...ri}>
+      <path d="M9 2.8 2.8 6 9 9.2 15.2 6 9 2.8Z" />
+      <path d="m2.8 9 6.2 3.2L15.2 9" />
+      <path d="m2.8 12 6.2 3.2 6.2-3.2" />
+    </svg>
+  ),
+  explore: (
+    <svg {...ri}>
+      <circle cx="9" cy="9" r="6.8" />
+      <path d="m11.9 6.1-1.6 4.2-4.2 1.6 1.6-4.2 4.2-1.6Z" />
+    </svg>
+  ),
+};
+const RAIL: [LeftTab, string][] = [
+  ["layers", "Layers"],
+  ["explore", "Inspiration"],
+];
 type Drag = { kind: "page"; id: string } | { kind: "section"; id: string };
 /** A menu row: its words, what it does (null: shown but off), an icon, and whether it is a destructive one. */
 type MenuItem = { label: string; run: (() => void) | null; icon?: ReactNode; danger?: boolean } | "-";
@@ -55,7 +86,7 @@ function cardName(n: Node, i: number) {
     const t = Number(n.shot.at ?? n.shot.start);
     return `Shot ${no}${Number.isFinite(t) ? ` · ${clock(t)}` : ""}`;
   }
-  const kind: Partial<Record<Node["type"], string>> = { note: "Note", text: "Text", image: "Picture", video: "Film", link: "Link", swatch: "Colour", doc: "Document", audio: "Sound", generate: "Prompt" };
+  const kind: Partial<Record<Node["type"], string>> = { note: "Note", text: "Text", image: "Picture", video: "Clip", link: "Link", swatch: "Colour", doc: "Document", audio: "Sound", generate: "Prompt" };
   return first || (n.name ? `@${n.name}` : "") || n.url || kind[n.type] || n.type;
 }
 const cardIcon = (n: Node) => (n.type === "video" ? Icon.film : n.type === "image" ? Icon.image : n.type === "note" ? Icon.note : n.type === "text" ? Icon.text : n.type === "link" ? Icon.link : n.type === "swatch" ? Icon.swatch : n.type === "doc" ? Icon.page : n.type === "audio" ? Icon.sound : Icon.note);
@@ -69,6 +100,7 @@ function whereOn(e: DragEvent, nest: boolean): Where {
 }
 
 export function Sidebar({
+  open = true,
   board,
   boardName,
   boards,
@@ -105,13 +137,27 @@ export function Sidebar({
   onEndSearch,
   searchRef,
   found,
+  finding,
+  onFinding,
+  findOpts,
+  onFindOpts,
   onHide,
+  onShow,
   cards = [],
   cardThumb,
   onCard,
   onCardOrder,
   onCardOut,
+  tab = "layers",
+  onTab,
+  similar = null,
+  onSimilar,
+  onBring,
+  follow,
+  onFollow,
 }: {
+  /** Structure (the panel under the top left group) is open; the group itself always shows. */
+  open?: boolean;
   board: string;
   boardName: string;
   boards: BoardInfo[];
@@ -158,8 +204,15 @@ export function Sidebar({
   onEndSearch: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
   found: ReactNode;
-  /** Hide this panel (⌘.); a small button over the board brings it back. */
+  /** The find field is open (magnifier by Pages, ⌘F), and what it looks for. */
+  finding: boolean;
+  onFinding: (on: boolean) => void;
+  findOpts: FindOpts;
+  onFindOpts: (o: FindOpts) => void;
+  /** Close Structure (⌘\\ or its ×). */
   onHide?: () => void;
+  /** Open Structure again (⌘\\, the project menu). */
+  onShow?: () => void;
   /** The open page's cards that sit in a section (not sections), for the tree. */
   cards?: Node[];
   /** A tiny picture of a card, as a ready URL. */
@@ -170,7 +223,56 @@ export function Sidebar({
   onCardOrder?: (section: string, ids: string[]) => void;
   /** A card dragged out of its section: moved or copied onto the board or into another section. */
   onCardOut?: (id: string, to: CardTo, copy: boolean) => void;
+  /** The rail's open tab (null: only the rail shows); clicking the open tab again closes the card. */
+  tab?: LeftTab | null;
+  onTab?: (t: LeftTab | null) => void;
+  /** Find similar: what the Cosmos and Pinterest tabs search by (a chip with its picture), null for a plain search. */
+  similar?: Similar | null;
+  onSimilar?: (s: Similar | null) => void;
+  /** Bring picked Cosmos shots or pins onto the board (double-click or Bring); the label names their new section. */
+  onBring?: (ids: string[], label: string) => Promise<unknown>;
+  /** Explore follows the selection (round 5): "Show similar when I select". */
+  follow?: boolean;
+  onFollow?: (on: boolean) => void;
 }) {
+  // Explore's source (round 5: Cosmos and Pinterest are one tab with a switch inside)
+  const [source, setSource] = useState<"cosmos" | "pinterest">(() => (localStorage.getItem("exploreSource") === "pinterest" ? "pinterest" : "cosmos"));
+  useEffect(() => localStorage.setItem("exploreSource", source), [source]);
+  /** Pinterest as the connector reports it (asked when its tab opens). */
+  const [pin, setPin] = useState<PinState | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinErr, setPinErr] = useState("");
+  useEffect(() => {
+    if (tab !== "explore" || source !== "pinterest" || pin) return;
+    void fetch("/api/connectors")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { pinterest?: PinState } | null) => setPin(d?.pinterest ?? { available: false, connected: false, user: null }))
+      .catch(() => setPin({ available: false, connected: false, user: null }));
+  }, [tab, pin, source]);
+  /** Cosmos's sign-in: signed out, the Cosmos tab shows one line and Connect; right after it, who you are, briefly. */
+  const { state: cos, busy: cosBusy } = useCosmos();
+  const [cosJust, setCosJust] = useState<string | null>(null);
+  const connectCos = async () => {
+    const s = await connectCosmos();
+    if (s.connected) {
+      setCosJust(s.user ? `Connected as ${s.user}` : "Connected");
+      setTimeout(() => setCosJust(null), 4000);
+    }
+  };
+  const connectPin = async () => {
+    setPinBusy(true);
+    setPinErr("");
+    try {
+      const r = await fetch("/api/connectors/pinterest", { method: "POST" });
+      const d = (await r.json().catch(() => ({}))) as PinState & { error?: string };
+      if (!r.ok) throw new Error(d.error || "Pinterest did not answer");
+      setPin(d);
+    } catch (e) {
+      setPinErr((e as Error).message);
+    } finally {
+      setPinBusy(false);
+    }
+  };
   const [shut, setShut] = useState<Set<string>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(`shut:${board}`) ?? "[]") as string[]);
@@ -182,6 +284,8 @@ export function Sidebar({
     localStorage.setItem(`shut:${board}`, JSON.stringify([...shut]));
   }, [shut, board]);
   const [rename, setRename] = useState<string | null>(null);
+  /** the projects menu's own row for this project is being renamed (round 7, R2) */
+  const [pmRename, setPmRename] = useState(false);
   const [menu, setMenu] = useState<{ at: At; items: MenuItem[] } | null>(null);
   /** The project switcher's menu, and the "New project" kinds or the project's actions beside it. */
   const [projects, setProjects] = useState<DOMRect | null>(null);
@@ -196,6 +300,14 @@ export function Sidebar({
   const [dragKind, setDragKind] = useState<Drag["kind"] | null>(null);
   const [over, setOver] = useState<{ key: string; where: Where } | null>(null);
   const boardBtn = useRef<HTMLButtonElement>(null);
+  const filterBtn = useRef<HTMLButtonElement>(null);
+  const [filterAt, setFilterAt] = useState<DOMRect | null>(null);
+  // closing the find field closes its menu and puts the kinds back to All
+  useEffect(() => {
+    if (finding || query.trim()) return;
+    setFilterAt(null);
+    onFindOpts({ kind: "all", matchCase: false, whole: false });
+  }, [finding, query]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Sections opened in the tree (closed until clicked), kept per project. */
   const [opened, setOpened] = useState<Set<string>>(() => {
     try {
@@ -539,7 +651,7 @@ export function Sidebar({
             {film ? Icon.film : s.wall ? Icon.wall : Icon.section}
             {thumb ? <img src={thumb} alt="" draggable={false} loading="lazy" decoding="async" onError={(e) => (e.currentTarget.style.display = "none")} /> : null}
           </span>
-          {name(key, s.title || (s.wall ? "Untitled wall" : "Untitled section"), (v) => onSectionRename(s.id, v))}
+          {name(key, s.title || (s.wall ? "Untitled wall" : film ? "Untitled film" : "Untitled section"), (v) => onSectionRename(s.id, v))}
           {s.beat ? <span className={`sb-dot${picked.has(s.id) ? " on" : ""}`} title={`${s.beat} · ${picked.has(s.id) ? "has a pick" : "no pick yet"}`} /> : null}
         </div>
         {open ? children.map((c) => sectionRow(c, depth + 1)) : null}
@@ -568,13 +680,64 @@ export function Sidebar({
   const closeProjects = () => {
     setProjects(null);
     setSide(null);
+    setPmRename(false);
   };
   const rowRect = (e: React.MouseEvent) => (e.currentTarget.closest("button, .pm-row") ?? e.currentTarget).getBoundingClientRect();
 
   const q = query.trim();
+  const needle = findOpts.matchCase ? q : q.toLowerCase();
+  const pageHits = q && (findOpts.kind === "all" || findOpts.kind === "pages") ? pages.filter((p) => (findOpts.matchCase ? p.name : p.name.toLowerCase()).includes(needle)) : [];
+  const page = pages.find((p) => p.id === pageId);
   return (
+    <>
+    {/* top left, after ElevenLabs Flows: the app and its projects, then this project's name (click to rename) */}
+    <div className="fl-group fl-tl" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <span className="fl-gbtn fl-app">
+        {FI.app}
+        <span>Shutta</span>
+      </span>
+      <span className="fl-gsep" />
+      {rename === "board" ? (
+        <span className="fl-gname editing">
+          <Rename
+            value={boardName}
+            onDone={(v) => {
+              setRename(null);
+              if (v && v !== boardName) onRenameBoard(v);
+            }}
+          />
+        </span>
+      ) : (
+        // round 7 (R2): the name and its ▾ are one button that opens the projects (rename is in there, on this project's row)
+        <button
+          ref={boardBtn}
+          className={`fl-gbtn fl-gname fl-gswitch${projects ? " on" : ""}`}
+          title="Projects"
+          aria-haspopup="menu"
+          aria-expanded={!!projects}
+          onClick={(e) => {
+            // a film open in the Studio or edit mode (its crumb follows): the project's name leaves it (round 8)
+            if (document.querySelector(".fl-crumb-host .fl-crumb:not(.out)")) return void window.dispatchEvent(new Event("shutta:leave-film"));
+            if (projects) closeProjects();
+            else setProjects(e.currentTarget.getBoundingClientRect());
+          }}
+          onContextMenu={(e) => openMenu(e, actions)}
+        >
+          <span className="fl-gname-t">{boardName}</span>
+          {FI.caret}
+        </button>
+      )}
+      {!open && pages.length > 1 && page ? (
+        <button className="fl-gbtn fl-gpage" title="Pages: show Structure  ⌘\\" onClick={onShow}>
+          {page.name}
+        </button>
+      ) : null}
+      {/* the open film's crumb (" / THE CALL, video 1"): the Studio draws it here, so the group never moves (round 8) */}
+      <span className="fl-crumb-host" />
+    </div>
+    {open ? (
     <aside
-      className="sidebar"
+      className={`sidebar fl-structure sb-railed${tab ? ` tab-${tab}` : " no-panel"}`}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
       onDragOver={(e) => e.stopPropagation()}
@@ -583,76 +746,151 @@ export function Sidebar({
         e.stopPropagation();
       }}
     >
-      <div className="sb-top">
-        {rename === "board" ? (
-          <div className="sb-board">
-            <span className="sb-av">{initial(boardName)}</span>
-            <Rename
-              value={boardName}
-              onDone={(v) => {
-                setRename(null);
-                if (v && v !== boardName) onRenameBoard(v);
+      <nav className="sb-rail" aria-label="Panels">
+        {RAIL.map(([k, n]) => (
+          <button key={k} className={`sb-rail-b${tab === k ? " on" : ""}`} aria-pressed={tab === k} aria-label={n} onClick={() => onTab?.(tab === k ? null : k)}>
+            <span className="sb-rail-ic">{RAIL_IC[k]}</span>
+            <span className="sb-rail-l">{n}</span>
+          </button>
+        ))}
+        {/* Settings: Storage and add-ons (src/Storage.tsx; App.tsx opens it on shutta:storage, as the Mac menu's ⌘, does) */}
+        {guest ? null : (
+          <button className="sb-rail-b sb-rail-foot" data-tip="Settings · ⌘," aria-label="Settings" onClick={() => window.dispatchEvent(new Event("shutta:storage"))}>
+            <span className="sb-rail-ic">{FI.gear}</span>
+            <span className="sb-rail-l">Settings</span>
+          </button>
+        )}
+      </nav>
+      {tab === "explore" ? (
+        <div className="sb-card sb-browse">
+          <div className="sb-explore-head">
+            <div className="sb-seg" role="tablist">
+              {(["cosmos", "pinterest"] as const).map((k) => (
+                <button key={k} role="tab" aria-selected={source === k} className={source === k ? "on" : ""} onClick={() => setSource(k)}>
+                  {k === "cosmos" ? "Cosmos" : "Pinterest"}
+                </button>
+              ))}
+            </div>
+            <label className="sb-follow" data-tip="Selecting a picture or clip searches for ones like it here">
+              <input type="checkbox" checked={!!follow} onChange={(e) => onFollow?.(e.target.checked)} />
+              <span>Show similar when I select</span>
+            </label>
+          </div>
+          {source === "cosmos" && cos && !cos.connected ? (
+            <div className="sb-cos-line">
+              <span>Sign in to search Cosmos by picture</span>
+              <button className="sb-cos-b" disabled={cosBusy} onClick={() => void connectCos()}>
+                {cosBusy ? "Signing in…" : "Connect"}
+              </button>
+            </div>
+          ) : source === "cosmos" && cosJust ? (
+            <div className="sb-cos-line done">
+              <span>{cosJust}</span>
+            </div>
+          ) : null}
+          {source === "pinterest" && !pin ? null : source === "pinterest" && !pin?.available ? (
+            <div className="sb-connect">
+              <p>Bring your own boards and pins here. Pinterest needs a one-time setup.</p>
+              <PinterestSetup pin={pin} onState={setPin} />
+            </div>
+          ) : source === "pinterest" && !pin?.connected ? (
+            <div className="sb-connect">
+              <p>Browse your own boards and pins here.</p>
+              {pin?.available ? (
+                <button className="sb-connect-b" disabled={pinBusy} onClick={() => void connectPin()}>
+                  {pinBusy ? "Signing in…" : "Connect"}
+                </button>
+              ) : null}
+              {pinErr ? <p className="sb-connect-err">{pinErr}</p> : null}
+            </div>
+          ) : (
+            <CosmosPanel
+              key={`${source}:${similar?.from ?? ""}`}
+              bare
+              only={source}
+              seed={similar?.seed ?? NO_SEED}
+              chip={similar ? { thumb: similar.thumb, label: similar.seed.label, onClear: () => onSimilar?.(null) } : undefined}
+              onClose={() => onTab?.(null)}
+              onBring={onBring ? (ids) => onBring(ids, similar ? `like ${similar.seed.label}` : source === "pinterest" ? "From Pinterest" : "From Cosmos") : undefined}
+            />
+          )}
+        </div>
+      ) : null}
+      {tab === "layers" ? (
+      <div className="sb-card">
+      {finding || q ? (
+        <div className="sb-findrow">
+          <div className={`sb-find${q ? " busy" : ""}`} onClick={() => searchRef.current?.focus()}>
+            {Icon.search}
+            <input
+              ref={searchRef}
+              autoFocus
+              value={query}
+              placeholder="Find..."
+              aria-label="Find on this page"
+              spellCheck={false}
+              onChange={(e) => onQuery(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  onEndSearch();
+                  onFinding(false);
+                  return;
+                }
+                onQueryKey(e);
               }}
             />
           </div>
-        ) : (
           <button
-            ref={boardBtn}
-            className={`sb-board${projects ? " on" : ""}`}
-            title="Projects (right-click for this project's actions)"
-            onDoubleClick={() => setRename("board")}
-            onClick={(e) => (projects ? closeProjects() : setProjects(e.currentTarget.getBoundingClientRect()))}
-            onContextMenu={(e) => openMenu(e, actions)}
+            ref={filterBtn}
+            className={`fl-ib sb-filter${filterAt ? " on" : ""}${findOpts.kind !== "all" || findOpts.matchCase || findOpts.whole ? " set" : ""}`}
+            data-tip="What to find"
+            aria-label="What to find"
+            onClick={(e) => setFilterAt(filterAt ? null : e.currentTarget.getBoundingClientRect())}
           >
-            <span className="sb-av">{initial(boardName)}</span>
-            <span className="sb-name">{boardName}</span>
-            <span className="sb-caret">{Icon.chevron}</span>
+            {FI.filter}
           </button>
-        )}
-        {onHide ? (
-          <button className="icon nav-toggle sb-hide" title="Hide panel  ⌘." aria-label="Hide the left panel" onClick={onHide}>
-            {Icon.sidebar}
+          <button className="fl-ib" data-tip="Close  Esc" aria-label="Close find" onClick={() => (onEndSearch(), onFinding(false))}>
+            {FI.close}
           </button>
-        ) : null}
-      </div>
-
-      <div className={`sb-find${q ? " busy" : ""}`} onClick={() => searchRef.current?.focus()}>
-        {Icon.search}
-        <input
-          ref={searchRef}
-          value={query}
-          placeholder="Search"
-          aria-label="Search this page"
-          spellCheck={false}
-          onChange={(e) => onQuery(e.target.value)}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            if (e.key === "Escape") {
-              e.preventDefault();
-              onEndSearch();
-              e.currentTarget.blur();
-              return;
-            }
-            onQueryKey(e);
-          }}
-        />
-        {q ? (
-          <button className="sb-clear" title="Clear  Esc" aria-label="Clear the search" onClick={(e) => (e.stopPropagation(), onEndSearch())}>
-            {Icon.close}
-          </button>
-        ) : (
-          <kbd>⌘F</kbd>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {q ? (
-        <div className="sb-found">{found}</div>
+        <div className="sb-found">
+          {pageHits.length ? (
+            <div className="sb-found-list">
+              {pageHits.map((p) => (
+                <button key={p.id} className="sb-hit" onClick={() => onPage(p.id)}>
+                  <span className="sb-thumb">{Icon.note}</span>
+                  <span className="sb-hit-text">
+                    <span>{p.name}</span>
+                    <small>Page</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {findOpts.kind === "pages" ? null : found}
+        </div>
       ) : (
         <>
           <div className={`sb-pane pages${pagesOpen ? "" : " shut"}`}>
             <div className="sb-head" onClick={() => toggle("g:pages")}>
               <span className={`sb-chev${pagesOpen ? " open" : ""}`}>{Icon.chevron}</span>
               <span className="sb-name">Pages</span>
+              <button
+                className="sb-mini sb-mini-find"
+                title="Find  ⌘F"
+                aria-label="Find"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onFinding(true);
+                }}
+              >
+                {Icon.search}
+              </button>
               <button
                 className="sb-mini"
                 title="New page"
@@ -710,7 +948,41 @@ export function Sidebar({
           </button>
         </div>
       ) : null}
-
+      </div>
+      ) : null}
+    </aside>
+    ) : null}
+      {filterAt ? (
+        <Pop at={filterAt} align="end" onClose={() => setFilterAt(null)} keep=".sb-filter" className="menu sb-menu sb-filter-menu">
+          {(
+            [
+              ["all", "All"],
+              ["pages", "Pages"],
+              ["sections", "Sections and films"],
+              ["clips", "Clips and shots"],
+              ["pictures", "Pictures"],
+              ["notes", "Notes and text"],
+              ["prompts", "Prompts"],
+              ["sound", "Sound and words"],
+              ["links", "Links and documents"],
+            ] as const
+          ).map(([k, n]) => (
+            <button key={k} className={findOpts.kind === k ? "check" : undefined} onClick={() => onFindOpts({ ...findOpts, kind: k })}>
+              <span className="sb-mname">{n}</span>
+              {findOpts.kind === k ? <span className="ck">{"\u2713"}</span> : null}
+            </button>
+          ))}
+          <span className="menu-sep" />
+          <button className={findOpts.matchCase ? "check" : undefined} onClick={() => onFindOpts({ ...findOpts, matchCase: !findOpts.matchCase })}>
+            <span className="sb-mname">Match case</span>
+            {findOpts.matchCase ? <span className="ck">{"\u2713"}</span> : null}
+          </button>
+          <button className={findOpts.whole ? "check" : undefined} onClick={() => onFindOpts({ ...findOpts, whole: !findOpts.whole })}>
+            <span className="sb-mname">Whole words</span>
+            {findOpts.whole ? <span className="ck">{"\u2713"}</span> : null}
+          </button>
+        </Pop>
+      ) : null}
       {trashAt ? (
         <Pop at={trashAt} side="above" onClose={() => setTrashAt(null)} keep=".sb-trash" className="menu sb-menu sb-trash-menu">
           {[...trash].reverse().map((t) => (
@@ -730,18 +1002,37 @@ export function Sidebar({
       ) : null}
 
       {projects ? (
-        <Pop at={projects} onClose={closeProjects} keep=".sb-board" className="menu sb-menu pm">
+        <Pop at={projects} onClose={closeProjects} keep=".fl-gswitch" className="menu sb-menu pm">
           <div className="pm-list">
             {boards.map((b) => {
               const here = b.id === board;
               return (
                 <div key={b.id} className={`pm-row${here ? " here" : ""}`}>
-                  <button className={here ? "check" : undefined} onClick={() => (here ? closeProjects() : (closeProjects(), onBoard(b.id)))}>
-                    <span className="sb-av sm">{initial(b.name)}</span>
-                    <span className="sb-mname">{b.name}</span>
-                    {here ? <span className="ck">{"\u2713"}</span> : null}
-                  </button>
-                  {here ? (
+                  {here && pmRename ? (
+                    <span className="pm-rename">
+                      <span className="sb-av sm">{initial(b.name)}</span>
+                      <Rename
+                        value={boardName}
+                        onDone={(v) => {
+                          setPmRename(false);
+                          if (v && v !== boardName) onRenameBoard(v);
+                        }}
+                      />
+                    </span>
+                  ) : (
+                    // this project's row: clicking its name again renames it in place
+                    <button className={here ? "check" : undefined} title={here ? "Rename" : undefined} onClick={() => (here ? (setSide(null), setPmRename(true)) : (closeProjects(), onBoard(b.id)))}>
+                      <span className="sb-av sm">{initial(b.name)}</span>
+                      <span className="sb-mname">{b.name}</span>
+                      {here ? <span className="ck">{"\u2713"}</span> : null}
+                    </button>
+                  )}
+                  {here && !pmRename ? (
+                    <button className="pm-more pm-pen" title="Rename" aria-label="Rename this project" onClick={() => (setSide(null), setPmRename(true))}>
+                      {Icon.compose}
+                    </button>
+                  ) : null}
+                  {here && !pmRename ? (
                     <button
                       className={`pm-more${side?.kind === "actions" ? " on" : ""}`}
                       title="This project's actions"
@@ -772,6 +1063,11 @@ export function Sidebar({
                   {Icon.chevron}
                 </button>
               </div>
+              <button className="pm-quiet" onClick={() => (closeProjects(), open ? onHide?.() : onShow?.())}>
+                <span className="sb-micon">{FI.tree}</span>
+                <span className="sb-mname">{open ? "Hide Structure" : "Show Structure"}</span>
+                <kbd>{"⌘\\"}</kbd>
+              </button>
               <button className="pm-quiet" onClick={() => (closeProjects(), onJoinProject?.())}>
                 <span className="sb-micon">{Icon.share}</span>
                 <span className="sb-mname">Join a shared project…</span>
@@ -845,7 +1141,7 @@ export function Sidebar({
             document.body,
           )
         : null}
-    </aside>
+    </>
   );
 }
 

@@ -41,6 +41,13 @@ export function usePreview(src: string | undefined): string | undefined {
   return instant.get(src) === b ? b : picture(b);
 }
 
+/** The same picture outside React (S1: edit mode's ghosts fly with it while a card's own picture is not in yet). */
+export function previewOf(src: string | undefined): string | undefined {
+  const b = src ? (instant.get(src) ?? map[src]) : undefined;
+  if (!b || !src) return undefined;
+  return instant.get(src) === b ? b : picture(b);
+}
+
 function picture(b64: string): string | undefined {
   const done = urls.get(b64);
   if (done) return done;

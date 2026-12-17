@@ -97,13 +97,41 @@ async function reference(data, ref) {
   if (ref.generation && !isHiggsfieldTake(ref.generation)) return { type: "generation", generation_id: ref.generation };
   // a Higgsfield take goes inline, from its downloaded file
   const rel = ref.generation ? await madeHere(data, ref.generation) : String(ref.path ?? "");
-  const full = path.resolve(rel.startsWith("/") ? path.join(data, "public", rel) : path.join(data, rel));
+  let full = path.resolve(rel.startsWith("/") ? path.join(data, "public", rel) : path.join(data, rel));
   if (!full.startsWith(data)) throw new Error("A reference is outside the data folder.");
+  // a wire carries the piece of its source its input asked for (round 4): a clip's frame, a stretch of a film, its sound
+  if (ref.cut && !ref.generation) full = await cutOf(full, ref.cut);
   const info = await stat(full);
   if (info.size > 25 * 1024 * 1024) throw new Error(`${path.basename(full)} is over 25 MB, too big to use as a reference.`);
   const mime = MIME[path.extname(full).toLowerCase()];
   if (!mime) throw new Error(`${path.basename(full)} is not a picture, clip or sound the generator can use.`);
   return { type: "inline_base64", content_base64: (await readFile(full)).toString("base64"), mime_type: mime };
+}
+
+/**
+ * The piece of a film a wire carries, cut by ffmpeg into a temporary file: `as` picture (the frame at `from`), clip
+ * (`from` to `to`, picture and sound) or sound (`from` to `to`, sound only).
+ */
+async function cutOf(full, cut) {
+  const os = await import("node:os");
+  const from = Math.max(0, Number(cut.from) || 0);
+  const to = Number(cut.to);
+  const len = Number.isFinite(to) && to > from ? ["-t", (to - from).toFixed(3)] : [];
+  const out = path.join(os.tmpdir(), `shutta-ref-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${cut.as === "picture" ? "jpg" : cut.as === "sound" ? "mp3" : "mp4"}`);
+  const args =
+    cut.as === "picture"
+      ? ["-ss", from.toFixed(3), "-i", full, "-frames:v", "1", "-q:v", "3", out]
+      : cut.as === "sound"
+        ? ["-ss", from.toFixed(3), "-i", full, ...len, "-vn", "-c:a", "libmp3lame", "-q:a", "4", out]
+        : ["-ss", from.toFixed(3), "-i", full, ...len, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", out];
+  await new Promise((resolve, reject) => {
+    const p = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...args], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH ?? ""}` } });
+    let err = "";
+    p.stderr.on("data", (c) => (err += c));
+    p.on("error", reject);
+    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err.trim().split("\n").pop() || "Could not cut the reference."))));
+  });
+  return out;
 }
 
 /** The data-relative file of a take made earlier, by its id. */
@@ -125,8 +153,53 @@ async function madeHere(data, id) {
 let acceptedNow = null;
 let acceptedAt = 0;
 let acceptedAsking = null;
-export const acceptedKnown = () => acceptedNow;
-export function accepted() {
+
+/**
+ * A model family ElevenLabs refuses on this key until someone approves it ("ByteDance models are disabled by default
+ * and require explicit approval before use"). It is not in the refusal for an unknown model, so the board learns it
+ * from the refusal itself: the family (the first word of the model id) is left out of `accepted()` for 12 hours,
+ * remembered across restarts in <userData>/blocked-models.json, and tried again after that.
+ */
+const BLOCK_HOURS = 12;
+let blockedNow = null;
+const blockedFile = async () => path.join((await import("electron")).app.getPath("userData"), "blocked-models.json");
+async function loadBlocked() {
+  if (blockedNow) return blockedNow;
+  try {
+    blockedNow = JSON.parse(await readFile(await blockedFile(), "utf8"));
+  } catch {
+    blockedNow = {};
+  }
+  return blockedNow;
+}
+export const refusedForKey = (status, body) => {
+  const detail = body?.detail?.message ?? body?.detail?.status ?? body?.detail ?? body?.message ?? "";
+  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
+  return /disabled by default|requires? explicit approval|request access/i.test(text);
+};
+export async function blockFamily(modelId, now = Date.now()) {
+  const family = String(modelId).split("-")[0].toLowerCase();
+  const all = await loadBlocked();
+  all[family] = now;
+  try {
+    await writeFile(await blockedFile(), JSON.stringify(all, null, 2));
+  } catch {}
+  return family;
+}
+function without(list, blocked, now = Date.now()) {
+  const dead = new Set(Object.entries(blocked).filter(([, at]) => now - at < BLOCK_HOURS * 3600 * 1000).map(([f]) => f));
+  return (list ?? []).filter((id) => !dead.has(String(id).split("-")[0].toLowerCase()));
+}
+function usable(out) {
+  if (!out || !blockedNow) return out;
+  return { image: without(out.image, blockedNow), video: without(out.video, blockedNow) };
+}
+export const acceptedKnown = () => usable(acceptedNow);
+export async function accepted() {
+  await loadBlocked();
+  return usable(await acceptedRaw());
+}
+function acceptedRaw() {
   if (FAKE) return Promise.resolve(null);
   if (acceptedNow && Date.now() - acceptedAt < 6 * 3600 * 1000) return Promise.resolve(acceptedNow);
   acceptedAsking ??= (async () => {
@@ -255,7 +328,7 @@ export async function start(data, job) {
   if (!key) throw Object.assign(new Error("Add your ElevenLabs API key first."), { code: "key" });
   const takes = await accepted().catch(() => null);
   const kindOf = job.kind === "video" ? "video" : "image";
-  if (takes?.[kindOf] && !takes[kindOf].includes(job.model_id)) throw new Error(`ElevenLabs no longer offers the model ${job.model_id}. Pick another model.`);
+  if (takes?.[kindOf] && !takes[kindOf].includes(job.model_id)) throw new Error(`${job.model_id} is not available on this ElevenLabs key right now (dropped, or needs approval). Pick another model.`);
   const body = { model_id: job.model_id, prompt: job.prompt, ...(job.params ?? {}) };
   for (const ref of job.refs ?? []) {
     const r = await reference(data, ref);
@@ -275,9 +348,11 @@ export async function start(data, job) {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
       if (ids.length) break; // keep the takes that did start
+      if (refusedForKey(r.status, d)) await blockFamily(job.model_id).catch(() => {});
       throw Object.assign(new Error(explain(r.status, d)), { code: r.status });
     }
     ids.push(d.id);
+    takeModel.set(d.id, job.model_id);
   }
   balanceCache = null;
   if (alone && before) void measureStart(priceKey(job), ids, before);
@@ -285,6 +360,7 @@ export async function start(data, job) {
 }
 
 const downloading = new Map();
+const takeModel = new Map(); // take id -> model id, so a refusal that comes back through status() can block the family
 
 /** Where a job stands. Finished files are downloaded once; failed ones say why. */
 export async function status(data, board, kind, id) {
@@ -310,6 +386,7 @@ export async function status(data, board, kind, id) {
   if (d.status === "failed") {
     const why = { moderated: "The generator refused this prompt (moderation).", timeout: "The generator timed out.", invalid_parameters: "A setting was not valid for this model." }[d.failure_reason];
     void measureDone(id, "error");
+    if (refusedForKey(200, { message: d.error_message }) && takeModel.get(id)) await blockFamily(takeModel.get(id)).catch(() => {});
     return { id, status: "error", error: why ?? d.error_message ?? d.failure_reason ?? "The take failed." };
   }
   if (d.status !== "completed" || !d.content_url) return { id, status: d.status === "pending" ? "pending" : "generating" };

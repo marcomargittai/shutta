@@ -13,14 +13,22 @@
 // Never board content: only what the user typed, the app and macOS version, the plan, and the board's name when ticked.
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Where feedback goes (put the URL between the quotes for a build). Empty: keep it on this Mac. */
-export const FEEDBACK_URL = process.env.SHUTTA_FEEDBACK_URL ?? "";
+/** The Cloudflare Worker's address, written by backend/feedback-worker/deploy.sh (absent until it is deployed). */
+function shipped() {
+  try {
+    return JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "feedback-endpoint.json"), "utf8")).url ?? "";
+  } catch {
+    return "";
+  }
+}
+export const FEEDBACK_URL = process.env.SHUTTA_FEEDBACK_URL ?? shipped();
 /** The anon key that goes with a Supabase FEEDBACK_URL (insert only, see above; between the quotes too). */
 export const FEEDBACK_KEY = process.env.SHUTTA_FEEDBACK_KEY ?? "";
 /** The storage bucket screenshots go to (Supabase only). */
@@ -71,24 +79,60 @@ async function screenshot() {
 
 const isSupabase = (u) => /\/rest\/v1\//.test(u);
 
-/** Send one saved item. Throws when it did not arrive. */
-async function deliver(item, png) {
+const MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+const MAX_IMAGES = 6;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** Decode the pictures the user added: data URLs of PNG, JPEG, WebP or GIF, at most 6, each at most ~8 MB. */
+function decodeImages(list) {
+  const out = [];
+  for (const u of Array.isArray(list) ? list.slice(0, MAX_IMAGES) : []) {
+    const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(typeof u === "string" ? u : "");
+    if (!m) throw Object.assign(new Error("Only PNG, JPEG, WebP or GIF pictures."), { status: 400 });
+    const buf = Buffer.from(m[2], "base64");
+    if (buf.length > MAX_IMAGE_BYTES) throw Object.assign(new Error("A picture is too big (8 MB at most)."), { status: 400 });
+    out.push({ ext: m[1] === "jpeg" ? "jpg" : m[1], buf });
+  }
+  return out;
+}
+
+/** Send one saved item. `files`: [{ name, buf }] pictures next to it. Throws when it did not arrive. */
+async function deliver(item, files) {
   const headers = { "Content-Type": "application/json" };
   if (FEEDBACK_KEY) Object.assign(headers, { apikey: FEEDBACK_KEY, Authorization: `Bearer ${FEEDBACK_KEY}` });
-  let shot = null;
-  if (png && isSupabase(FEEDBACK_URL)) {
-    // Upload first; the row then points at it. A shot that is already there (a retry) is fine.
-    const at = `${item.id}.png`;
-    const up = await fetch(new URL(`/storage/v1/object/${SHOT_BUCKET}/${at}`, FEEDBACK_URL), {
+  const up = async ({ name, buf }) => {
+    // Upload first; the row then points at it. A file that is already there (a retry) is fine.
+    const res = await fetch(new URL(`/storage/v1/object/${SHOT_BUCKET}/${name}`, FEEDBACK_URL), {
       method: "POST",
-      headers: { ...headers, "Content-Type": "image/png", "x-upsert": "false" },
-      body: png,
-      signal: AbortSignal.timeout(30000),
+      headers: { ...headers, "Content-Type": MIME[name.split(".").pop()] ?? "application/octet-stream", "x-upsert": "false" },
+      body: buf,
+      signal: AbortSignal.timeout(60000),
     });
-    const again = !up.ok && /duplicate|already exists/i.test(await up.text().catch(() => ""));
-    if (up.ok || up.status === 409 || again) shot = `${SHOT_BUCKET}/${at}`;
+    const again = !res.ok && /duplicate|already exists/i.test(await res.text().catch(() => ""));
+    return res.ok || res.status === 409 || again ? `${SHOT_BUCKET}/${name}` : null;
+  };
+  let shot = null;
+  const images = [];
+  if (isSupabase(FEEDBACK_URL)) {
+    for (const f of files) {
+      const at = await up(f).catch(() => null);
+      if (!at) continue;
+      if (f.name === `${item.id}.png`) shot = at;
+      else images.push(at);
+    }
   }
-  const row = { id: item.id, created_at: item.created_at, text: item.text, email: item.email, app_version: item.app_version, os: item.os, plan: item.plan, board: item.board, screenshot: shot };
+  const row = { id: item.id, created_at: item.created_at, text: item.text, email: item.email, app_version: item.app_version, os: item.os, plan: item.plan, board: item.board, screenshot: shot, images };
+  if (!isSupabase(FEEDBACK_URL)) {
+    // the Cloudflare Worker (backend/feedback-worker): one post, pictures inside it
+    const res = await fetch(FEEDBACK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-shutta": "shutta" },
+      body: JSON.stringify({ ...row, screenshot: undefined, images: undefined, files: files.map((f) => ({ name: f.name, type: MIME[f.name.split(".").pop()] ?? "image/png", data: f.buf.toString("base64") })) }),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (!res.ok) throw new Error(`Feedback server answered ${res.status}`);
+    return;
+  }
   const res = await fetch(FEEDBACK_URL, {
     method: "POST",
     headers: { ...headers, ...(isSupabase(FEEDBACK_URL) ? { Prefer: "return=minimal" } : {}) },
@@ -112,12 +156,13 @@ export function flushOutbox() {
     for (const f of files) {
       try {
         const item = JSON.parse(await readFile(path.join(outbox, f), "utf8"));
-        const shotFile = path.join(outbox, `${item.id}.png`);
-        const png = existsSync(shotFile) ? await readFile(shotFile) : null;
-        await deliver(item, png);
+        const names = [...(item.screenshot ? [`${item.id}.png`] : []), ...(Array.isArray(item.images) ? item.images : [])].filter((n) => existsSync(path.join(outbox, n)));
+        const files = [];
+        for (const name of names) files.push({ name, buf: await readFile(path.join(outbox, name)) });
+        await deliver(item, files);
         await mkdir(sent, { recursive: true });
+        for (const name of names) await rename(path.join(outbox, name), path.join(sent, name));
         await rename(path.join(outbox, f), path.join(sent, f));
-        if (png) await rename(shotFile, path.join(sent, `${item.id}.png`));
       } catch (err) {
         console.error("Feedback not sent yet:", err?.message ?? err);
         break; // offline or down: the rest waits for the next start
@@ -130,7 +175,7 @@ export function flushOutbox() {
 }
 
 /**
- * Save one item and try to send it. `input`: { text, email?, screenshot?: boolean, board?: name (only when ticked) }.
+ * Save one item and try to send it. `input`: { text, email?, screenshot?: boolean, images?: data URLs (max 6), board?: name (only when ticked) }.
  * `plan`: the plan name when the app knows one. Answers { id, sent: "queued" | "local" }.
  */
 export async function addFeedback(input, { plan } = {}) {
@@ -148,7 +193,9 @@ export async function addFeedback(input, { plan } = {}) {
     plan: typeof plan === "string" && plan ? plan.slice(0, 60) : null,
     board: typeof input?.board === "string" && input.board ? input.board.slice(0, 120) : null,
     screenshot: false,
+    images: [],
   };
+  const pics = decodeImages(input?.images);
   const outbox = path.join(await home(), "outbox");
   await mkdir(outbox, { recursive: true });
   if (input?.screenshot) {
@@ -158,6 +205,11 @@ export async function addFeedback(input, { plan } = {}) {
       item.screenshot = true;
     }
   }
+  for (const [n, p] of pics.entries()) {
+    const name = `${item.id}-${n + 1}.${p.ext}`;
+    await writeFile(path.join(outbox, name), p.buf);
+    item.images.push(name);
+  }
   // temp file + rename, like the boards: the outbox never holds half an item
   const file = path.join(outbox, `${item.id}.json`);
   await writeFile(`${file}.tmp`, JSON.stringify(item, null, 2));
@@ -165,4 +217,19 @@ export async function addFeedback(input, { plan } = {}) {
   // a send already under way may have listed the outbox before this item: go again after it
   void (flushing ?? Promise.resolve()).then(() => flushOutbox()).catch(() => {});
   return { id: item.id, sent: FEEDBACK_URL ? "queued" : "local" };
+}
+
+/** What is waiting or sent on this Mac, newest first: { id, created_at, text, images, sent }. For triage by hand. */
+export async function listFeedback() {
+  const dir = await home();
+  const out = [];
+  for (const [sub, sent] of [["outbox", false], ["sent", true]]) {
+    for (const f of (await readdir(path.join(dir, sub)).catch(() => [])).filter((n) => n.endsWith(".json"))) {
+      try {
+        const it = JSON.parse(await readFile(path.join(dir, sub, f), "utf8"));
+        out.push({ id: it.id, created_at: it.created_at, text: it.text, images: (it.images?.length ?? 0) + (it.screenshot ? 1 : 0), sent });
+      } catch {}
+    }
+  }
+  return out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 }

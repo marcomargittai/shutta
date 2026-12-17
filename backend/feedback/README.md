@@ -5,15 +5,19 @@ Ready to deploy, not deployed. Until it is, the app keeps every piece of feedbac
 
 ## How it fits together
 
-1. In the app: the speech bubble at the end of the zoom row (bottom left) opens one text box. Optional, off by
-   default: a screenshot of the window, the project's name, an email. Send.
+1. In the app: the speech bubble in the top right corner (board and Studio) opens one text box, already focused.
+   A screenshot of the window is attached by default (a small thumbnail, remove it with the x). Drop, paste or pick
+   up to 6 more pictures (PNG, JPEG, WebP, GIF, 8 MB each). Behind "More": the project's name and an email, both
+   optional. Cmd+Return sends.
 2. `POST /api/feedback` (`electron/server.mjs`, this Mac only, never for invited guests) adds the app version, the
    macOS version and the plan (when the app has a `/api/plan`). Never board content.
 3. `electron/feedback.mjs` saves the item to `<userData>/feedback/outbox/<id>.json` (`<userData>` is
-   `~/Library/Application Support/Film Board`), plus `<id>.png` for a screenshot, then posts it to `FEEDBACK_URL`.
+   `~/Library/Application Support/Film Board`), plus `<id>.png` for the window screenshot and `<id>-<n>.<ext>` for each added picture, then posts it to `FEEDBACK_URL`.
    Sent items move to `feedback/sent/`. Anything that did not arrive stays in the outbox and is sent on the next start.
    An empty `FEEDBACK_URL` keeps everything local.
-4. Supabase stores it: the `feedback` table and the private `feedback-shots` bucket (`schema.sql`).
+4. Supabase stores it: the `feedback` table and the private `feedback-shots` bucket (`schema.sql`). The row lists the pictures in an `images` column (paths in that bucket).
+   Already have the table from before? Run the `alter table ... add column images` line in `schema.sql`.
+   Without Supabase, `GET /api/feedback` on the running app lists what is on this Mac (id, time, text, picture count, sent or not).
 5. `node scripts/triage-feedback.mjs` (Marco, by hand or on a schedule) asks Claude to sort new items into bug, idea,
    question or praise, write a one-line summary, and merge duplicates (a duplicate adds a vote to the earlier item).
    It writes `feedback-report.md`: bugs first with steps and the likely file in this repo, then ideas by votes
@@ -45,11 +49,11 @@ database, not by keeping it secret:
 
 - Row level security is on for `feedback`, with one policy: the `anon` role may INSERT. There is no SELECT, UPDATE or
   DELETE policy, so with the anon key nobody can read a single row (not even their own), change or delete one.
-- Column grants: `anon` may only set `id, created_at, text, email, app_version, os, plan, board, screenshot`. The
+- Column grants: `anon` may only set `id, created_at, text, email, app_version, os, plan, board, screenshot, images`. The
   triage columns (`kind, status, votes, duplicate_of, summary, triage`) only the service role can write, and the
   policy also rejects an insert that tries to set them.
 - Sizes are capped by CHECK constraints (text 5000 characters, and so on).
-- Screenshots: the `feedback-shots` bucket is private, PNG only, 5 MB at most; `anon` may upload and nothing else.
+- Screenshots: the `feedback-shots` bucket is private, PNG, JPEG, WebP or GIF, 8 MB at most each; `anon` may upload and nothing else.
 
 The worst the key allows is sending junk feedback. If that ever happens, rotate the anon key in Supabase and ship the
 new one, or add rate limiting in front (an Edge Function). The service role key bypasses all of this, which is why

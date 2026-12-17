@@ -1,0 +1,35 @@
+/* Script > This cut, and Captions > Caption files (src/studio/Words.tsx). ElevenLabs look: flat, hairlines, .043 raises. */
+.studio.el .wd-root { display: flex; flex-direction: column; gap: 12px; }
+.studio.el .wd-cut { display: flex; flex-direction: column; gap: 10px; }
+.studio.el .wd-bar { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.studio.el .wd-bar .st-sp { flex: 1; }
+.studio.el .wd-sum { font: 500 12px/16px Inter, system-ui, sans-serif; color: var(--el-ink-2); }
+.studio.el .wd-text { outline: none; display: flex; flex-direction: column; gap: 10px; border-radius: 8px; }
+.studio.el .wd-para { margin: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 6px; align-items: baseline; }
+.studio.el .wd-time { padding: 0; border: 0; background: none; text-align: left; font: 500 10px/1.9 ui-monospace, monospace; color: var(--el-ink-3); cursor: pointer; }
+.studio.el .wd-time:hover { color: var(--el-ink); }
+.studio.el .wd-flow { font-size: 14px; line-height: 1.7; color: var(--el-ink); user-select: none; -webkit-user-select: none; }
+.studio.el .wd { border-radius: 4px; cursor: pointer; padding: 1px 0; }
+.studio.el .wd:hover { background: var(--el-raise-2); }
+.studio.el .wd.on { background: rgba(60, 131, 246, .32); box-shadow: 0 0 0 2px rgba(60, 131, 246, .32); }
+.studio.el .wd.now { text-decoration: underline; text-decoration-color: var(--el-ink-3); text-underline-offset: 3px; }
+.studio.el .wd.cut { text-decoration: line-through; color: var(--el-ink-3); cursor: default; }
+.studio.el .wd.go { background: rgba(250, 204, 20, .22); box-shadow: 0 0 0 2px rgba(250, 204, 20, .22); text-decoration: line-through; }
+.studio.el .wd-gap { display: inline-block; padding: 0 6px; margin: 0 2px; border-radius: 6px; font: 500 10px/16px Inter, system-ui, sans-serif; background: rgba(250, 204, 20, .22); color: var(--el-ink-2); }
+.studio.el .wd-files { display: flex; gap: 6px; flex-wrap: wrap; }
+.studio.el .wd-menu-wrap { position: relative; }
+.studio.el .wd-menu { position: absolute; z-index: 20; top: 36px; left: 0; min-width: 120px; padding: 4px; border-radius: 10px; background: rgba(46, 46, 46, .94); backdrop-filter: blur(12px); border: 1px solid var(--el-line-2); display: flex; flex-direction: column; }
+.studio.el .wd-menu button { height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--el-ink); font: 400 14px/20px Inter, system-ui, sans-serif; text-align: left; cursor: pointer; }
+.studio.el .wd-menu button:hover { background: rgba(255, 255, 255, .08); }
+.studio.el .wd-caps { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.studio.el .wd-cap { display: grid; grid-template-columns: 56px minmax(0, 1fr) 18px; gap: 8px; align-items: start; padding: 6px 4px; border-radius: 8px; }
+.studio.el .wd-cap:hover, .studio.el .wd-cap:focus-within { background: var(--el-raise); }
+.studio.el .wd-cap-t { display: flex; flex-direction: column; gap: 2px; }
+.studio.el .wd-cap-t input { width: 100%; padding: 0; border: 0; background: none; font: 500 10px/14px ui-monospace, monospace; color: var(--el-ink-3); outline: none; }
+.studio.el .wd-cap-t input:focus { color: var(--el-ink); }
+.studio.el .wd-cap-text { font-size: 14px; line-height: 1.45; color: var(--el-ink); outline: none; border-radius: 4px; white-space: pre-wrap; word-break: break-word; cursor: text; }
+.studio.el .wd-cap-text:focus { box-shadow: 0 0 0 1.5px var(--el-line-2); }
+.studio.el .wd-cap-x { width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--el-ink-3); cursor: pointer; opacity: 0; }
+.studio.el .wd-cap:hover .wd-cap-x { opacity: 1; }
+.studio.el .wd-cap-x:hover { color: var(--el-ink); }
+.studio.el .wd-cap-x svg { width: 13px; height: 13px; }

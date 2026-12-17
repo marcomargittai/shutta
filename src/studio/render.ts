@@ -8,11 +8,13 @@ import { breakdown, fastUrl } from "./media";
 import { fileUrl, FPS, mainOf, type Edit } from "./model";
 import { loadFont, Picture, textCanvas, type Layer } from "./gl";
 import { plan } from "./scene";
+import { smoothAt } from "./smart";
+import { fixAt, fixesReady, layerOf, quickNeeds } from "./fixes";
 
 type Cut = Pick<Edit, "length" | "tracks" | "clips" | "size"> & { main?: string };
 
 export const needsRender = (e: Cut) =>
-  e.clips.some((c) => c.kind === "text" || (c.kind !== "audio" && (c.grade || c.fx || c.tf || c.tf2 || c.alpha || (c.speed && c.speed !== 1) || c.xin)));
+  e.clips.some((c) => c.kind === "text" || (c.kind !== "audio" && (c.off || c.grade || c.fx || c.tf || c.tf2 || c.alpha || (c.speed && c.speed !== 1) || c.xin || c.curve || c.keys || c.opacity != null || quickNeeds(c))));
 
 /** Export settings (the Export menu; electron/studio-export.mjs exportEdit). */
 export type ExportOptions = { format?: "mp4" | "mov" | "m4a" | "wav"; side?: 720 | 1080 | 2160; quality?: "high" | "standard" | "small"; from?: number; to?: number };
@@ -41,6 +43,8 @@ export function sizeOf(e: Cut): [number, number] {
 
 export async function exportCut(board: string, name: string, cut: Cut, progress: (f: number) => void = () => {}, signal?: AbortSignal, options: ExportOptions = {}): Promise<{ src: string }> {
   const edit = { ...cut, length: cut.length };
+  // reversed, stabilized, noise-reduced clips: their processed copies first (src/studio/fixes.ts)
+  await fixesReady(edit, signal);
   const soundOnly = options.format === "m4a" || options.format === "wav";
   if (soundOnly || !needsRender(edit)) {
     // ffmpeg does it all on the server; its own progress is not known here, so the bar creeps until it answers
@@ -137,7 +141,7 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
       const layers: Layer[] = [];
       for (const s of plan(edit as Edit, t, mainOf(edit as Edit))) {
         const c = s.c;
-        const base = { opacity: s.opacity, grade: c.grade, fx: c.fx, tf: s.tf };
+        const base = { opacity: s.opacity, grade: c.grade, fx: c.fx, tf: s.tf, ...layerOf(c) };
         if (s.white) layers.push({ src: white, sw: 2, sh: 2, opacity: s.opacity, key: "white" });
         else if (c.kind === "text") {
           if (c.text?.font) await loadFont(c.text.font);
@@ -148,8 +152,11 @@ export async function exportCut(board: string, name: string, cut: Cut, progress:
           if (im.naturalWidth) layers.push({ ...base, src: im, sw: im.naturalWidth, sh: im.naturalHeight, key: `still:${c.src}` });
         } else if (c.kind === "video") {
           // the full-quality film, or its light copy if this Mac cannot play the original here
-          const el = await video(c.src, `${s.key}|${c.src}`).catch(() => (c.alpha ? Promise.reject(new Error(`Could not read the cut-out of ${c.name}`)) : video(breakdown(c.film).manifest?.proxy ?? c.src, `${s.key}|proxy|${c.film}`)));
-          await seek(el, s.want);
+          // smooth slow motion plays its own copy (src/studio/smart.ts)
+          const sm = c.alpha ? null : smoothAt(c, s.want);
+          const fz = sm || c.alpha ? null : fixAt(c, s.want);
+          const el = sm ? await video(sm.file, `${s.key}|${sm.file}`) : fz ? await video(fz.file, `${s.key}|${fz.file}`) : await video(c.src, `${s.key}|${c.src}`).catch(() => (c.alpha ? Promise.reject(new Error(`Could not read the cut-out of ${c.name}`)) : video(breakdown(c.film).manifest?.proxy ?? c.src, `${s.key}|proxy|${c.film}`)));
+          await seek(el, sm ? sm.t : fz ? fz.t : s.want);
           layers.push({ ...base, src: el, sw: el.videoWidth, sh: el.videoHeight, key: `${s.key}|${c.src}` });
         }
       }

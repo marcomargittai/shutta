@@ -446,3 +446,97 @@ async function runCursorTurn(opts) {
   await writeChat(data, board, chat);
   send({ type: "done" });
 }
+
+/**
+ * A Text node's Run (after ElevenLabs Flows' text node): one short answer to an instruction, with what is wired into
+ * the node as context (text, shot facts, pictures by their data-relative paths, which Claude may Read). No session,
+ * no board edits, no chat history: Read only, the answer as plain text.
+ */
+export async function answerOnce({ data, instruction, context = "", pictures = [], signal }) {
+  const bin = await findClaude();
+  if (!bin) throw new Error("Claude Code was not found. Install the Claude desktop app, or Claude Code.");
+  const pics = pictures.filter((p) => typeof p === "string" && !p.includes("..")).map((p) => `- ${p.replace(/^\//, "public/")}`);
+  const prompt = [
+    instruction,
+    context ? `\n<context>\n${context}\n</context>` : "",
+    pics.length ? `\nPictures wired in (files in this folder, read them if they help):\n${pics.join("\n")}` : "",
+  ].join("");
+  const system =
+    "You fill a text block on a film board. Answer the instruction directly with only the text asked for: no preamble, no headings unless asked, no markdown fences, no em dashes. Keep it short unless asked for length.";
+  const args = ["-p", "--input-format", "text", "--output-format", "text", "--tools", "Read", "--allowedTools", "Read", "--strict-mcp-config", "--setting-sources", "project", "--append-system-prompt", system, "--model", "claude-sonnet-5-5"];
+  return await new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd: data, env: toolEnv() });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => (out += c));
+    child.stderr.on("data", (c) => (err += c));
+    signal?.addEventListener("abort", () => child.kill("SIGINT"));
+    const timer = setTimeout(() => child.kill("SIGINT"), 120000);
+    child.on("error", (e) => (clearTimeout(timer), reject(e)));
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0 && out.trim()) resolve(out.trim());
+      else reject(new Error((err || out).trim().split("\n").pop() || "Claude did not answer."));
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+/**
+ * The chat bar's proposals (round 4): a fast one-shot on the small model, no tools, built from what the selected
+ * nodes show (their facts, prompts, words, stems, what Apple Vision sees). Without `typed`: up to four short
+ * requests the user might send, most useful first. With `typed`: only the rest of their sentence. Plain lines back.
+ */
+const suggested = new Map();
+export async function suggestOnce({ data, context, typed = "", signal }) {
+  const key = `${context}\u0000${typed}`;
+  if (suggested.has(key)) return suggested.get(key);
+  const bin = await findClaude();
+  if (!bin) throw new Error("Claude Code was not found.");
+  const system = typed
+    ? "You complete what a filmmaker is typing to an assistant on a film board, about the selected things described. Reply with ONLY the words that continue their text (no repeat of what they typed, no quotes), at most 12 words, one line."
+    : "You propose what a filmmaker could ask an assistant on a film board to do next with the selected things described. Ground each in what the thing shows (subject, framing, light, sound) and what it lacks (no sound split yet: offer to isolate or split a named sound; no prompt yet: offer to break it down). Concrete, at most 10 words each, imperative, no punctuation at the end, no em dashes. Reply with 4 lines, most useful first, nothing else.";
+  const prompt = typed ? `Selected:\n${context}\n\nThey have typed: ${typed}` : `Selected:\n${context}`;
+  const args = ["-p", "--input-format", "text", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--append-system-prompt", system, "--model", "claude-haiku-5-5"];
+  const out = await new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd: data, env: toolEnv() });
+    let text = "";
+    child.stdout.on("data", (c) => (text += c));
+    signal?.addEventListener("abort", () => child.kill("SIGINT"));
+    const timer = setTimeout(() => child.kill("SIGINT"), 30000);
+    child.on("error", (e) => (clearTimeout(timer), reject(e)));
+    child.on("close", (code) => (clearTimeout(timer), code === 0 && text.trim() ? resolve(text.trim()) : reject(new Error("No suggestion"))));
+    child.stdin.end(prompt);
+  });
+  const lines = String(out)
+    .split("\n")
+    .map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/^["“]|["”]$/g, "").trim())
+    .filter(Boolean)
+    .slice(0, typed ? 1 : 4);
+  suggested.set(key, lines);
+  if (suggested.size > 200) suggested.delete(suggested.keys().next().value);
+  return lines;
+}
+
+/**
+ * What a new node's words ask it to become (round 5, B20): picture, clip or sound, one word from the small model.
+ * Clip only when the words clearly ask for motion or video (clips cost far more). Called only when the fast path
+ * (keywords, src/ports.ts intentOf) says nothing; any failure is a picture.
+ */
+export async function intentOnce({ data, text }) {
+  const bin = await findClaude();
+  if (!bin) return "picture";
+  const system = "A filmmaker typed what a new card on a film board should become. Answer with one word: picture, clip or sound. Say clip ONLY when the words clearly ask for motion, a video or a camera move; sound only when they ask for a sound, voice or music. Anything else: picture.";
+  const args = ["-p", "--input-format", "text", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--setting-sources", "project", "--append-system-prompt", system, "--model", "claude-haiku-5-5"];
+  const out = await new Promise((resolve) => {
+    const child = spawn(bin, args, { cwd: data, env: toolEnv() });
+    let t = "";
+    child.stdout.on("data", (c) => (t += c));
+    const timer = setTimeout(() => child.kill("SIGINT"), 12000);
+    child.on("error", () => (clearTimeout(timer), resolve("")));
+    child.on("close", () => (clearTimeout(timer), resolve(t)));
+    child.stdin.end(String(text).slice(0, 600));
+  });
+  const w = String(out).toLowerCase().match(/\b(picture|clip|sound)\b/)?.[1];
+  return w ?? "picture";
+}

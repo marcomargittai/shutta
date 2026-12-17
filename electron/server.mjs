@@ -43,7 +43,7 @@
 //   GET  /api/events                 Server-Sent Events: "changed" { path } for every JSON change on disk, and
 //                                     "focus" { board, page?, nodes?, studio?, label? } (Follow Claude)
 //   POST /api/focus  { board, page?, nodes?, studio?, label? }  windows that follow Claude go there (this Mac only)
-//   POST /api/feedback { text, email?, screenshot?, board? }  saved to <userData>/feedback/outbox, then sent (electron/feedback.mjs; this Mac only)
+//   POST /api/feedback { text, email?, screenshot?, images?: data URLs, board? }, GET lists them  saved to <userData>/feedback/outbox, then sent (electron/feedback.mjs; this Mac only)
 //   GET/POST /api/support         the "support Shutta" card's state (electron/support.mjs; this Mac only)
 //   GET  /api/plan[?check=1]  { tier: free|pro, email?, renews?, error? } (electron/license.mjs; this Mac only). POST { key } activates,
 //                    DELETE removes. Free: one project; a new board file or an invite answers 402 { need: "pro" }.
@@ -59,6 +59,8 @@ import { followTakes } from "./follow.mjs";
 import { supportState, supportUpdate } from "./support.mjs";
 import { agentStatus, clearChat, readChat, resumeChat, runTurn, summary } from "./agent.mjs";
 import { bringPins, connectorsApi } from "./connectors.mjs";
+import { storageAct, storageState } from "./storage.mjs";
+import { listSkills, newSkill } from "./skills.mjs";
 import { idsFor, refOfId, setIdsHome } from "./ids.mjs";
 import { isolateJob, isolateStatus, removeToken, setIsolateHome, setToken, startIsolate } from "./isolate.mjs";
 import { accepted as acceptedModels, balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
@@ -70,7 +72,7 @@ import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
 import { lookAt } from "./look.mjs";
 import { previewAll, previewBoard } from "./previews.mjs";
 import { addFootage, footageStatus, uploadFootage } from "./footage.mjs";
-import { addFeedback, flushOutbox } from "./feedback.mjs";
+import { addFeedback, flushOutbox, listFeedback } from "./feedback.mjs";
 import { candidates, listing, nameOf, publicHttp, splitPick, videosOnPage } from "./page-videos.mjs";
 import { activate as activateLicense, deactivate as deactivateLicense, plan, startLicense, validate as validateLicense } from "./license.mjs";
 import { startUpdates, update as updateNotice } from "./updates.mjs";
@@ -148,11 +150,22 @@ export async function sendFile(req, res, full) {
   res.setHeader("Content-Type", types[path.extname(full).toLowerCase()] ?? "application/octet-stream");
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Cache-Control", "no-cache");
+  // round 8 (F1): a validator, so a page that already has the file (a sprite, peaks, a small copy) is answered
+  // "not changed" instead of being sent it again on every open; a changed file has a new size or time
+  const tag = `W/"${s.size.toString(36)}-${Math.floor(s.mtimeMs).toString(36)}"`;
+  res.setHeader("ETag", tag);
+  res.setHeader("Last-Modified", new Date(Math.floor(s.mtimeMs / 1000) * 1000).toUTCString());
   // the Studio reads video from this Mac's other local name into WebGL, which needs the file to say it may
   const origin = String(req.headers.origin ?? "");
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
+  }
+  const asked = String(req.headers["if-none-match"] ?? "");
+  if (asked && asked.split(/\s*,\s*/).includes(tag) && (req.method === "GET" || req.method === "HEAD")) {
+    res.statusCode = 304;
+    res.end();
+    return true;
   }
   const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? "");
   if (range && (range[1] || range[2])) {
@@ -544,6 +557,8 @@ async function cosmosBring(data, board, ids) {
  * way cosmos.so does, instead of the signed-out (popular) ranking. Read when the file changes.
  */
 let cosmosAuth = { at: 0, value: null };
+/** Pictures already sent to Cosmos for a search by picture: file, date and frame -> its Cosmos link. */
+const cosmosPictures = new Map();
 async function cosmosSignIn() {
   const file = path.join(os.homedir(), ".config", "cosmos-mcp", "config.json");
   const s = await stat(file).catch(() => null);
@@ -777,9 +792,11 @@ export async function capture(data, board, link, { guest = false } = {}) {
   return { sound, title: String(info.title ?? slug), url: link, slug, film: `${rel}.mp4`, frames, w, h, duration };
 }
 
-export async function startServer({ data, port, makeUi, reveal, openFile, agent, copy, share, join, cosmos, openUrl }) {
-  await mkdir(path.join(data, "boards"), { recursive: true });
-  await mkdir(path.join(data, "media"), { recursive: true });
+export async function startServer({ data, port, makeUi, reveal, openFile, agent, copy, share, join, cosmos, openUrl, trashItem, clearWeb, mark = () => {} }) {
+  // ~/Documents syncs with iCloud, and a folder there can hang while iCloud is busy: never let that block the start.
+  const soon = (work, ms) => Promise.race([work, new Promise((r) => setTimeout(r, ms))]);
+  mark("server: folders");
+  await soon(Promise.all([mkdir(path.join(data, "boards"), { recursive: true }), mkdir(path.join(data, "media"), { recursive: true })]).catch((e) => mark(`server: folders failed: ${e.message}`)), 5000);
   setIdsHome(data);
   startLicense();
   startUpdates();
@@ -800,6 +817,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
     for (const w of [...waiters]) w.check();
   };
   const timers = new Map();
+  mark("server: watching the data folder");
   const watcher = watch(data, { recursive: true }, (_event, file) => {
     if (!file || !file.endsWith(".json")) return;
     const rel = file.split(path.sep).join("/");
@@ -905,6 +923,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       emit("focus", out, f.board);
       return reply(200, { ok: true });
     }
+    if (url.pathname === "/api/feedback" && req.method === "GET" && !guest) return reply(200, await listFeedback());
     if (url.pathname === "/api/feedback" && req.method === "POST" && !guest) {
       // The plan, when the app has a /api/plan (ignored when it does not). Never board content.
       const port = req.socket.localPort;
@@ -940,8 +959,46 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
     }
     if (url.pathname === "/api/cosmos-find" && !guest) {
       const sp = url.searchParams;
+      // by a picture on the board (round 8, G2): signed in to Cosmos only; the picture goes to Cosmos once (kept by
+      // file, date and frame), then its Cosmos link is the search. The answer's `term` is that link, for more pages.
+      if (sp.get("pic")) {
+        const c = cosmos?.();
+        if (!c?.status().connected) return reply(412, { error: "Connect Cosmos to search by picture." });
+        const src = String(sp.get("pic"));
+        const full = src.startsWith("/") ? inside(path.join(data, "public"), src.slice(1)) : inside(data, src);
+        if (!full) return reply(400, { error: "pic" });
+        const t = sp.has("t") ? Number(sp.get("t")) : NaN;
+        try {
+          const st = await stat(full);
+          const keyOf = `${full}|${st.mtimeMs}|${Number.isFinite(t) ? t : ""}`;
+          let term = cosmosPictures.get(keyOf);
+          if (!term) {
+            const small = (await thumb(full, 960, Number.isFinite(t) ? t : undefined)) ?? full;
+            if (!/\.(jpe?g|png)$/i.test(small)) return reply(415, { error: "Not a picture Cosmos can read" });
+            term = await c.sendPicture(await readFile(small), /\.png$/i.test(small) ? "image/png" : "image/jpeg");
+            cosmosPictures.set(keyOf, term);
+          }
+          return reply(200, { ...(await cosmosFind({ q: term, kind: sp.get("kind"), cursor: sp.get("cursor") })), term });
+        } catch (err) {
+          return reply(err.status ?? 502, { error: String(err.message ?? err) });
+        }
+      }
       if (!sp.get("id") && !sp.get("q")) return reply(400, { error: "id or q" });
       return reply(200, await cosmosFind({ id: sp.get("id"), q: sp.get("q"), kind: sp.get("kind"), cursor: sp.get("cursor") }));
+    }
+    // How alike candidate thumbnails look to a picture (electron/likeness.mjs, Apple Vision feature prints on this Mac):
+    // "More like this" puts word-found results in order by look. POST { src, t?, urls } -> { d: [{ url, d }] }.
+    if (url.pathname === "/api/likeness" && req.method === "POST" && !guest) {
+      const { src, t, urls } = JSON.parse((await body(req)).toString("utf8") || "{}");
+      const s = String(src ?? "");
+      const full = s.startsWith("/") ? inside(path.join(data, "public"), s.slice(1)) : inside(data, s);
+      if (!full || !Array.isArray(urls)) return reply(400, { error: "src" });
+      try {
+        const { likeness } = await import("./likeness.mjs");
+        return reply(200, { d: await likeness(full, Number.isFinite(Number(t)) && t != null ? Number(t) : undefined, urls) });
+      } catch (err) {
+        return reply(200, { d: [], error: String(err.message ?? err) });
+      }
     }
     // What a picture or a film's frame shows, in a few words (electron/look.mjs, Apple Vision on this Mac): the words
     // "More like this" searches Cosmos with when a shot has none of its own.
@@ -956,6 +1013,19 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         return reply(200, { words: [], error: String(err.message ?? err) });
       }
     }
+    // A clip's frame rate and whether it has any sound (electron/probe.mjs, round 6): the board's frame slider steps
+    // one real frame, and a clip with no sound shows no Sound tab.
+    if (url.pathname === "/api/probe") {
+      const src = String(url.searchParams.get("src") ?? "");
+      const full = src.startsWith("/") ? inside(path.join(data, "public"), src.slice(1)) : inside(data, src);
+      if (!full) return reply(400, { error: "src" });
+      try {
+        const { probeMedia } = await import("./probe.mjs");
+        return reply(200, await probeMedia(full, toolEnv()));
+      } catch (err) {
+        return reply(200, { fps: 0, duration: 0, audio: true, silent: false, error: String(err.message ?? err) });
+      }
+    }
     if (url.pathname === "/api/cosmos-bring" && req.method === "POST" && !guest) {
       const { ids } = JSON.parse((await body(req)).toString("utf8"));
       const b = url.searchParams.get("board") ?? "drops";
@@ -965,6 +1035,31 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       return reply(200, [...(await cosmosBring(data, b, list.filter((x) => !pins.includes(x)))), ...(pins.length ? await bringPins(pins, (items) => bringMedia(data, b, items)) : [])]);
     }
     if (url.pathname.startsWith("/api/connectors") && !guest) return connectorsApi(req, res, url, { reply, body, port });
+    // Settings > Storage and add-ons (electron/storage.mjs): what lives in Shutta and how much room it takes.
+    if (url.pathname === "/api/storage" && req.method === "GET" && !guest) {
+      return reply(200, await storageState(data));
+    }
+    // the keys on their own: quick, so Connectors shows at once while the rest is measured
+    if (url.pathname === "/api/storage/keys" && req.method === "GET" && !guest) {
+      const [eleven, iso] = await Promise.all([getKey().then((k) => !!k).catch(() => false), isolateStatus().catch(() => null)]);
+      return reply(200, { elevenlabs: eleven, huggingface: !!iso?.token });
+    }
+    if (url.pathname.startsWith("/api/storage/") && req.method === "POST" && !guest) {
+      const kind = url.pathname.slice("/api/storage/".length);
+      try {
+        const { id } = JSON.parse((await body(req)).toString("utf8") || "{}");
+        if (!trashItem && kind === "trash") return reply(400, { error: "The Trash is not reachable from here." });
+        return reply(200, await storageAct(kind, id, { trash: (p) => trashItem(p), clearWeb: async () => clearWeb?.(), reveal: (p) => reveal?.(p) }));
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/skills" && req.method === "GET" && !guest) return reply(200, await listSkills(data));
+    if (url.pathname === "/api/skills/new" && req.method === "POST" && !guest) {
+      const made = await newSkill(data);
+      openFile?.(made.full);
+      return reply(200, { id: made.id, path: made.path });
+    }
     if (url.pathname === "/api/link-title" && !guest) {
       // a pasted or dropped link's own name (og:title, else <title>), for its card
       const link = String(url.searchParams.get("url") ?? "");
@@ -1088,6 +1183,113 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
           send({ type: "error", error: String(err.message ?? err) });
         }
         return res.end();
+      }
+    }
+    // The picture tools' Remove background and Separate layers: Apple Vision's subject lift, on this Mac
+    if (url.pathname === "/api/piece" && req.method === "POST" && !guest) {
+      // Download what a card's open tab shows (round 5): its picture (a clip's still), its clip (a shot's stretch), its
+      // sound, or its prompt as text, into ~/Downloads, shown in Finder. { src, as: picture|clip|sound|text, from, to, text, name }
+      try {
+        const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+        const as = String(q.as ?? "");
+        const name = String(q.name || "Shutta").replace(/[^\w .-]+/g, "-").slice(0, 60).trim() || "Shutta";
+        const dl = path.join(os.homedir(), "Downloads");
+        await mkdir(dl, { recursive: true });
+        let n = 0;
+        const free = async (ext) => {
+          for (;;) {
+            const f = path.join(dl, `${name}${n ? ` ${n}` : ""}.${ext}`);
+            if (!(await stat(f).catch(() => null))) return f;
+            n++;
+          }
+        };
+        let out;
+        if (as === "text") {
+          out = await free("txt");
+          await writeFile(out, String(q.text ?? ""));
+        } else {
+          const src = inside(data, String(q.src ?? ""));
+          if (!src || !(await exists(src))) return reply(404, { error: "That file is not there." });
+          const from = Math.max(0, Number(q.from) || 0);
+          const to = Number(q.to);
+          const len = Number.isFinite(to) && to > from ? ["-t", (to - from).toFixed(3)] : [];
+          const film = /\.(mp4|mov|m4v|webm)$/i.test(src);
+          const whole = !len.length && !from && (as === "clip" || (as === "picture" && !film) || (as === "sound" && !film));
+          if (whole) {
+            out = await free(path.extname(src).slice(1) || "bin");
+            await copyFile(src, out);
+          } else {
+            out = await free(as === "picture" ? "png" : as === "sound" ? "m4a" : "mp4");
+            const args = as === "picture" ? ["-ss", String(from), "-i", src, "-frames:v", "1", out] : as === "sound" ? ["-ss", String(from), "-i", src, ...len, "-vn", "-c:a", "aac", "-b:a", "192k", out] : ["-ss", String(from), "-i", src, ...len, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", out];
+            await new Promise((ok, no) => execFile("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args], { env: toolEnv() }, (err) => (err ? no(err) : ok())));
+          }
+        }
+        reveal?.(out);
+        return reply(200, { path: out });
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/lift" && req.method === "POST" && !guest) {
+      try {
+        const { lift } = await import("./lift.mjs");
+        const { board, src, each, t, masks } = JSON.parse((await body(req)).toString("utf8"));
+        // a clip's still (round 5): `t` is the moment in the film whose frame is cut out; `masks` (round 6, smart
+        // select): one black and white mask per object instead
+        return reply(200, { srcs: await lift(data, String(board ?? "drops"), String(src ?? ""), masks ? "masks" : !!each, t === undefined ? undefined : Number(t)) });
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
+    }
+    // Separate layers (round 7, P4, electron/separate.mjs): { board, src, masks? } -> the `layers` a node keeps
+    if (url.pathname === "/api/layers" && req.method === "POST" && !guest) {
+      try {
+        const { separate } = await import("./separate.mjs");
+        const { board, src, masks } = JSON.parse((await body(req)).toString("utf8"));
+        return reply(200, await separate(data, String(board ?? "drops"), String(src ?? ""), Array.isArray(masks) ? masks : undefined));
+      } catch (err) {
+        return reply(400, { error: String(err.message ?? err) });
+      }
+    }
+    // A trackpad tick for the picture editor's sliders (round 6, electron/haptic.mjs)
+    if (url.pathname === "/api/haptic" && req.method === "POST" && !guest) {
+      const { haptic } = await import("./haptic.mjs");
+      const { pattern } = JSON.parse((await body(req)).toString("utf8") || "{}");
+      return reply(200, { ok: await haptic(String(pattern ?? "")) });
+    }
+    // The chat bar's proposals: a fast one-shot on the small model, from what the selection shows (or the rest of a typed sentence)
+    // A new node's kind from its words (round 5): picture, clip or sound, on the small model
+    if (url.pathname === "/api/intent" && req.method === "POST" && !guest) {
+      try {
+        const { intentOnce } = await import("./agent.mjs");
+        const { text } = JSON.parse((await body(req)).toString("utf8"));
+        return reply(200, { kind: await intentOnce({ data, text: String(text ?? "") }) });
+      } catch (err) {
+        return reply(200, { kind: "picture", error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/suggest" && req.method === "POST" && !guest) {
+      try {
+        const { suggestOnce } = await import("./agent.mjs");
+        const { context, typed } = JSON.parse((await body(req)).toString("utf8"));
+        const stop = new AbortController();
+        req.on("close", () => !res.writableEnded && stop.abort());
+        return reply(200, { lines: await suggestOnce({ data, context: String(context ?? "").slice(0, 4000), typed: String(typed ?? "").slice(0, 400), signal: stop.signal }) });
+      } catch (err) {
+        return reply(200, { lines: [], error: String(err.message ?? err) });
+      }
+    }
+    // A Text node's Run: one short answer to its instruction, with what is wired into it as context (no board edits)
+    if (url.pathname === "/api/text-run" && req.method === "POST" && !guest) {
+      try {
+        const { answerOnce } = await import("./agent.mjs");
+        const { instruction, context, pictures } = JSON.parse((await body(req)).toString("utf8"));
+        if (!String(instruction ?? "").trim()) return reply(400, { error: "Write an instruction first." });
+        const stop = new AbortController();
+        req.on("close", () => !res.writableEnded && stop.abort());
+        return reply(200, { text: await answerOnce({ data, instruction: String(instruction), context: String(context ?? ""), pictures: Array.isArray(pictures) ? pictures : [], signal: stop.signal }) });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
       }
     }
     if (url.pathname === "/api/agent/login/code" && req.method === "POST" && !guest) {
@@ -1248,7 +1450,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       if (guest && !film.startsWith(`media/${guest.board}/`)) return reply(403, { error: "Not part of this invite" });
       if (!(await exists(full))) return reply(404, { error: "That film is not there." });
       try {
-        return reply(200, req.method === "POST" ? await startBreakdown(data, full) : await breakdownStatus(data, full));
+        return reply(200, req.method === "POST" ? await startBreakdown(data, full, { now: true }) : await breakdownStatus(data, full));
       } catch (err) {
         return reply(err.status ?? 500, { error: String(err.message ?? err), ...(err.needs ? { needs: err.needs } : {}) });
       }
@@ -1284,6 +1486,59 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         await writeFile(tmp, JSON.stringify(m, null, 2));
         await rename(tmp, file);
         return reply(200, { ok: true, lines: m.lines });
+      } catch (err) {
+        return reply(500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname === "/api/studio/captions-file" && req.method === "POST") {
+      // Captions of a cut as a file (.srt .vtt .ass .lrc, written by the Studio): { name, format, content } -> <data>/export/<name>.<format>
+      const { name, format, content } = JSON.parse((await body(req)).toString("utf8"));
+      if (!["srt", "vtt", "ass", "lrc"].includes(format) || typeof content !== "string") return reply(400, { error: "Which format?" });
+      if (guest) return reply(403, { error: "Not part of this invite" });
+      const dir = path.join(data, "export");
+      await mkdir(dir, { recursive: true });
+      const file = path.join(dir, `${String(name || "captions").replace(/[^\w.\- ]+/g, "-").slice(0, 80)}.${format}`);
+      await writeFile(file, content);
+      return reply(200, { path: path.relative(data, file).split(path.sep).join("/") });
+    }
+    if (url.pathname === "/api/studio/lyrics" && req.method === "POST") {
+      // The sung words of a film: Whisper on its music stem (else the film), kept in <film>-studio/lyrics.json. { film, again? } -> { lines, words }
+      const { film, again } = JSON.parse((await body(req)).toString("utf8"));
+      const full = inside(data, String(film ?? ""));
+      if (!full || !existsSync(full)) return reply(400, { error: "Which film?" });
+      if (guest && !String(film).startsWith(`media/${guest.board}/`)) return reply(403, { error: "Not part of this invite" });
+      const studio = full.replace(/\.[^./]+$/, "") + "-studio";
+      const cache = path.join(studio, "lyrics.json");
+      try {
+        if (!again && (await exists(cache))) return reply(200, JSON.parse(await readFile(cache, "utf8")));
+        let src = full;
+        let stem = "";
+        try {
+          const m = JSON.parse(await readFile(path.join(studio, "manifest.json"), "utf8"));
+          const s = (m.stems ?? []).find((x) => x.id === "music" && !x.silent);
+          const f = s && inside(studio, s.src);
+          if (f && existsSync(f)) (src = f), (stem = "music");
+        } catch {}
+        const dir = path.join(tmpdir(), `film-board-lyrics-${Date.now()}`);
+        await mkdir(dir, { recursive: true });
+        try {
+          await run(whisperBin() ?? "whisper", [src, "--model", process.env.FILM_BOARD_WHISPER || "base", "--output_format", "json", "--word_timestamps", "True", "--output_dir", dir, "--fp16", "False", "--verbose", "False"]);
+          const out = JSON.parse(await readFile(path.join(dir, `${path.basename(src, path.extname(src))}.json`), "utf8"));
+          const lines = [], words = [];
+          // sung words are less sure than speech: a looser filter than the words stage's
+          for (const seg of out.segments ?? []) {
+            if (seg.no_speech_prob > 0.85 || seg.avg_logprob < -1.4) continue;
+            const text = String(seg.text ?? "").trim();
+            if (text) lines.push({ start: +Number(seg.start).toFixed(2), end: +Number(seg.end).toFixed(2), text });
+            for (const w of seg.words ?? []) words.push({ t: +Number(w.start).toFixed(2), d: +(w.end - w.start).toFixed(2), text: String(w.word).trim() });
+          }
+          const got = { stem, lines, words };
+          await mkdir(studio, { recursive: true });
+          await writeFile(cache, JSON.stringify(got));
+          return reply(200, got);
+        } finally {
+          await import("node:fs/promises").then((fs) => fs.rm(dir, { recursive: true, force: true }));
+        }
       } catch (err) {
         return reply(500, { error: String(err.message ?? err) });
       }
@@ -1343,6 +1598,35 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
           return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name, { ...(q.options ?? {}), signal: stop.signal }));
         }
         return reply(404, { error: "No such step" });
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if (url.pathname.startsWith("/api/studio/smart/") && req.method === "POST" && !guest) {
+      // The Studio's smart tools (electron/smart.mjs): track { film, in, dur, box?, fps? } -> { points } (Apple Vision);
+      // excerpt { film, in, dur } -> { src } (a stretch as its own mp4, for Edit with AI); smooth { film, in, dur (source
+      // seconds), speed, start? } -> { state, src?, progress? } (smooth slow motion, made in the background).
+      try {
+        const step = url.pathname.slice("/api/studio/smart/".length);
+        const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+        const film = inside(data, String(q.film ?? ""));
+        if (!film || !/\.(mp4|mov|m4v|webm)$/i.test(film)) return reply(400, { error: "Which film? (a path in the data folder)" });
+        if (!(await exists(film))) return reply(404, { error: "That film is not there." });
+        const smart = await import("./smart.mjs");
+        if (step === "track") return reply(200, { points: await smart.track(film, q.in, q.dur, { box: q.box, fps: q.fps }) });
+        if (step === "excerpt") return reply(200, { src: await smart.excerpt(data, film, q.in, q.dur) });
+        if (step === "smooth") return reply(200, await smart.smooth(data, film, q.in, q.dur, q.speed, !!q.start));
+        return reply(404, { error: "No such tool" });
+      } catch (err) {
+        return reply(err.status ?? 500, { error: String(err.message ?? err) });
+      }
+    }
+    if ((url.pathname === "/api/studio/fix" || url.pathname === "/api/studio/freeze") && req.method === "POST" && !guest) {
+      // Quick fixes made by ffmpeg (electron/quickfix.mjs): a processed copy of a stretch of a clip, or a held frame.
+      try {
+        const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+        const { startFix, freezeFrame } = await import("./quickfix.mjs");
+        return reply(200, url.pathname.endsWith("/fix") ? await startFix(data, q) : await freezeFrame(data, q));
       } catch (err) {
         return reply(err.status ?? 500, { error: String(err.message ?? err) });
       }
@@ -1421,7 +1705,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
             for (const [k, v] of Object.entries({ film: r.film, stem: r.stem, in: r.in, dur: r.dur, name: r.name, kind: sound ? "audio" : undefined })) if (o[k] == null && v != null) o[k] = v;
             delete o.ref;
           }
-          await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t), peaks });
+          await applyOps(e, ops, manifestOf, { stats: (src, t) => frameStats(data, src, t), peaks, freeze: (src, t) => import("./quickfix.mjs").then((q) => q.freezeFrame(data, { src, t })) });
           e.history = [...(e.history ?? []), { at: Date.now(), by: by === "you" || by === "board" ? by : "claude", label: String(label || ops.map((o) => o.op).join(", ")).slice(0, 140) }].slice(-200);
           const full = fileOf(id);
           await mkdir(dir, { recursive: true });
@@ -1477,6 +1761,8 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
     };
     // Sent as X-Board-Version: proxies (the sharing tunnel) rewrite ETag headers into weak ones.
     if (url.pathname === "/api/file" && req.method === "GET") {
+      // missing is its own answer (404): a Studio cut that cannot be read for now must not be taken for a new one
+      if (!existsSync(full)) return reply(404, { error: "No such file" });
       res.setHeader("X-Board-Version", await version());
       return reply(200, JSON.parse(await readFile(full, "utf8")));
     }
@@ -1635,8 +1921,10 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
     }
   });
 
+  mark("server: page");
   handleUi = await makeUi(server);
 
+  mark(`server: listening on ${port || "any port"}`);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.requestTimeout = 0; // breaking a film down can take minutes
@@ -1660,6 +1948,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       stopPreviews();
       stopFollowing();
       stopBreakdowns();
+      void import("./smart.mjs").then((m) => m.stopSmart()).catch(() => {});
       watcher.close();
       for (const res of clients) res.end();
       server.close();

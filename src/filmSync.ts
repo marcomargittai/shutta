@@ -3,7 +3,9 @@
  * main-line clips cut from those parts of their films. Board to cut: cards in a new order reorder the cut; a card
  * dropped in from another film goes into the cut; a card taken out (asked first) takes its clips out. Cut to board:
  * the cards line up in the cut's order, a clip from a shot with a card elsewhere on the board brings a copy of it, and
- * cards whose clips are no longer in the cut wait at the end, dimmed ("not in the cut").
+ * cards whose clips are no longer in the cut wait at the end, dimmed ("not in the cut"), except a card that came into
+ * the section only because of the cut (a copy it brought, `cutCopy`, or a shot of another film): that one goes with its
+ * clip, and comes back with it.
  */
 import type { Node } from "./types";
 
@@ -50,7 +52,7 @@ const overlapOf = (c: Clip, n: Node, film = filmOfCard(n)) => {
   return f >= 0.25 || o >= 0.25 ? Math.max(f, 0.01) : 0;
 };
 /** The card this clip shows best. */
-const bestCard = (c: Clip, list: Node[]) => {
+export const bestCard = (c: Clip, list: Node[]) => {
   let best: Node | undefined,
     bo = 0;
   for (const n of list) {
@@ -115,7 +117,7 @@ export async function cutFollowsBoard(board: string, cut: { id: string; film: st
  * The cut changed (in the Studio, or by Claude): the section's cards follow. Returns the board's nodes changed, or
  * null when nothing needs to; `dim` is the set of cards no longer in the cut.
  */
-export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, uid: (k: string) => string, thumbOf?: (c: Clip) => string | undefined): { nodes: Node[]; order: string[]; dim: Set<string>; changed: boolean } | null {
+export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, uid: (k: string) => string, thumbOf?: (c: Clip) => string | undefined): { nodes: Node[]; order: string[]; dim: Set<string>; drop: Set<string>; changed: boolean } | null {
   const ms = mainClips(e);
   if (!ms.length) return null;
   const order: string[] = [];
@@ -128,23 +130,32 @@ export function boardFollowsCut(all: Node[], sec: Node, cards: Node[], e: Cut, u
       const own = new Set(cards.map((n) => n.id.replace(/-shot-\d+$/, "")));
       const src = bestCard(c, all.filter((n) => n.type === "image" && !!n.shot && !!n.in && n.in !== sec.id && !own.has(n.id.replace(/-shot-\d+$/, "")) && !/^image-/.test(n.id)));
       if (src) {
-        card = { ...src, id: uid("image"), in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, liked: undefined, comments: undefined } as Node;
+        card = { ...src, id: uid("image"), in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, liked: undefined, comments: undefined, cutCopy: true } as Node;
         add.push(card);
       } else {
         // a clip with no card anywhere (a film never broken down on the board): a new card from its own frame
         const pic = thumbOf?.(c);
         const like = cards[0];
         if (pic) {
-          card = { id: uid("image"), type: "image", page: sec.page, in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, w: like?.w ?? 240, h: like?.h ?? 427, src: pic, shot: { film: c.film, start: c.in, seconds: c.dur } } as Node;
+          card = { id: uid("image"), type: "image", page: sec.page, in: sec.id, x: sec.x + sec.w - 10, y: sec.y + sec.h - 10, w: like?.w ?? 240, h: like?.h ?? 427, src: pic, shot: { film: c.film, start: c.in, seconds: c.dur }, cutCopy: true } as Node;
           add.push(card);
         }
       }
     }
     if (card && !order.includes(card.id)) order.push(card.id);
   }
-  const dim = new Set(cards.filter((n) => !order.includes(n.id)).map((n) => n.id));
+  // E9: a card the cut brought (a copy, or a shot of another film made into a card here) leaves with its clip; the
+  // film's own shot cards wait at the end, dimmed
+  // (the film: a film's section's whole film, else the film the section's own cut starts from; older copies carry no
+  // mark, so a made-up card of another film counts as brought)
+  const own = all.find((n) => n.whole && n.in === sec.id)?.src ?? e.film;
+  const brought = (n: Node) => !!n.cutCopy || (/^image-/.test(n.id) && !!filmOfCard(n) && filmOfCard(n) !== own && !n.shot?.still);
+  const out = cards.filter((n) => !order.includes(n.id));
+  const drop = new Set(out.filter(brought).map((n) => n.id));
+  const dim = new Set(out.filter((n) => !drop.has(n.id)).map((n) => n.id));
   const nowOrder = cards.map((n) => n.id).filter((x) => order.includes(x));
   const full = [...order, ...cards.filter((n) => dim.has(n.id)).map((n) => n.id)];
-  const same = !add.length && cards.map((n) => n.id).join() === full.join() && nowOrder.length === order.length;
-  return { nodes: add.length ? [...all, ...add] : all, order: full, dim, changed: !same };
+  const same = !add.length && !drop.size && cards.map((n) => n.id).join() === full.join() && nowOrder.length === order.length;
+  const kept = drop.size ? all.filter((n) => !drop.has(n.id)) : all;
+  return { nodes: add.length ? [...kept, ...add] : kept, order: full, dim, drop, changed: !same };
 }

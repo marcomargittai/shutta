@@ -1,0 +1,29 @@
+/* the card about a hovered timeline clip (ClipHover.tsx) */
+.st-hovercard {
+  position: fixed; z-index: 40; pointer-events: none; padding: 10px 12px; border-radius: 10px;
+  background: var(--el-menu, rgba(46, 46, 46, .94)); backdrop-filter: blur(16px); box-shadow: 0 0 0 1px var(--el-line, rgba(127,127,127,.2)), 0 8px 24px rgba(0, 0, 0, .2);
+  color: var(--el-ink, #fff); font: 400 12px/17px Inter, system-ui, sans-serif; animation: st-hc-in .12s ease-out both;
+}
+.st-hovercard b { display: block; font-weight: 500; font-size: 13px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-hc-row { display: grid; grid-template-columns: 82px 1fr; gap: 8px; }
+.st-hc-row > span:first-child { color: var(--el-ink-2, rgba(255,255,255,.64)); }
+.st-hc-long { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+@keyframes st-hc-in { from { opacity: 0; transform: translateY(3px); } }
+/* the eye on a hovered clip or picture lane (M11) */
+.st-eye { pointer-events: auto;
+  position: fixed; z-index: 31; width: 20px; height: 20px; padding: 2px; border: 0; border-radius: 6px; cursor: pointer;
+  display: grid; place-items: center; background: rgba(0, 0, 0, .55); color: #fff; backdrop-filter: blur(6px);
+}
+.st-eye svg { width: 15px; height: 15px; }
+.st-eye:hover { background: rgba(0, 0, 0, .75); }
+.st-eye.off { background: var(--el-ink, #fff); color: var(--el-bg, #000); }
+/* clips dragged off the timeline over the board (outGhost.ts) */
+.st-outghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; display: flex; gap: 4px; will-change: transform; }
+.st-og-card {
+  width: 120px; height: 68px; border-radius: 6px; background: #222 center / cover no-repeat; opacity: .92;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .25), 0 10px 26px rgba(0, 0, 0, .3); color: #fff; font: 500 11px/14px Inter, system-ui, sans-serif;
+  padding: 6px; overflow: hidden; display: flex; align-items: flex-end;
+}
+.st-og-card.sound { height: 30px; align-items: center; background: #3a2f45; }
+.st-og-card.text { align-items: center; justify-content: center; text-align: center; }
+.st-og-more { align-self: center; color: #fff; font: 500 12px Inter, system-ui, sans-serif; text-shadow: 0 1px 4px #000; }

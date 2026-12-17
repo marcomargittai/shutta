@@ -1,0 +1,9 @@
+name = "shutta-feedback"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# filled in by `wrangler kv namespace create FEEDBACK` (see README.md)
+[[kv_namespaces]]
+binding = "FEEDBACK"
+id = "7c62e4b424ec4ed7b3f297b9637c6300"

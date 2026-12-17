@@ -8,6 +8,7 @@ import { readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises
 import path from "node:path";
 import { toolEnv } from "./tools.mjs";
 import { status as takeStatus } from "./generate.mjs";
+import { compositeLocal } from "./retouch.mjs";
 
 /** Width and height of a finished image or clip (ffprobe), or null. */
 function size(file) {
@@ -31,6 +32,8 @@ function running(board, tick) {
   for (const n of board.nodes ?? []) {
     for (const v of n.versions ?? []) if (v.status === "running" && due(v.job)) out.push({ kind: v.job.kind, id: v.job.id });
     if ((n.status === "running" || n.status === "queued") && due(n.job)) out.push({ kind: n.job.kind, id: n.job.id });
+    // a layered picture's Fill with AI (round 7, P4)
+    if (due(n.layers?.job)) out.push({ kind: n.layers.job.kind, id: n.layers.job.id });
   }
   return out;
 }
@@ -41,8 +44,16 @@ function fill(board, done, sizes) {
   let changed = false;
   const clips = []; // clips that just got their first file: { id, from: the still they were made from }
   board.nodes = board.nodes.map((n) => {
+    // Fill with AI on a layered picture (round 7, P4): the filled gap becomes its background
+    const lf = n.layers?.job?.id ? byId.get(n.layers.job.id) : undefined;
+    if (lf) {
+      changed = true;
+      const { job: _j, error: _e, ...layers } = n.layers;
+      n = { ...n, layers: lf.status === "error" ? { ...layers, error: lf.error ?? "The fill failed." } : { ...layers, bg: lf.src, fill: "ai" } };
+    }
     if (n.versions?.some((v) => byId.has(v.job?.id))) {
       changed = true;
+      let local = -1;
       const versions = n.versions.map((v) => {
         const x = v.status === "running" ? byId.get(v.job?.id) : undefined;
         if (!x) return v;
@@ -51,10 +62,13 @@ function fill(board, done, sizes) {
           return { ...rest, status: "error", error: x.error ?? "This version failed." };
         }
         const s = sizes.get(x.id);
+        if (v.composite) local = n.versions.indexOf(v);
         return { src: x.src, generation: x.id, ...(v.prompt ? { prompt: v.prompt } : {}), ...(s ? { w: s.w, h: s.h } : {}) };
       });
-      // The version on screen follows: if nothing is showing yet, show the first that finished.
+      // The version on screen follows: if nothing is showing yet, show the first that finished. A local edit (it kept
+      // the original on screen while it ran) shows itself once it is back.
       let shown = n.shown ?? 0;
+      if (local >= 0 && versions[local]?.src) shown = local;
       if (!versions[shown]?.src && !n.src) {
         const first = versions.findIndex((v) => v.src);
         if (first >= 0) shown = first;
@@ -103,6 +117,19 @@ export function followTakes(data) {
         const results = await Promise.all(list.slice(0, 40).map(({ kind, id: job }) => takeStatus(data, id, kind, job.replace(/[^\w-]+/g, "")).catch(() => null)));
         const done = results.filter((x) => x && (x.status === "completed" || x.status === "error"));
         if (!done.length) continue;
+        // a local edit (round 6, Retouch and smart select): only its masked area goes back onto the original
+        const local = new Map();
+        for (const n of board.nodes ?? []) for (const v of n.versions ?? []) if (v.composite && v.job?.id) local.set(v.job.id, v.composite);
+        for (const n of board.nodes ?? []) if (n.layers?.job?.id) local.set(n.layers.job.id, { base: n.layers.bg, mask: n.layers.gap });
+        for (const x of done) {
+          const c = x.status === "completed" && x.src ? local.get(x.id) : undefined;
+          if (!c) continue;
+          try {
+            x.src = await compositeLocal(data, c, x.src);
+          } catch (err) {
+            console.error("putting a local edit back:", err);
+          }
+        }
         const sizes = new Map();
         for (const x of done) if (x.src) sizes.set(x.id, await size(path.join(data, x.src)));
         // Read again right before writing, so a save made meanwhile is kept; if the file changes while we write,

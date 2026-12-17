@@ -13,10 +13,12 @@
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { toolEnv } from "./tools.mjs";
+import { soundFix } from "./quickfix.mjs";
+import { keyGain, srcAt, warped, warpSound } from "./warp.mjs";
 
 const env = toolEnv();
 const SHAPES = { smooth: "qsin", linear: "tri", exp: "exp", log: "log", s: "esin" };
@@ -45,6 +47,49 @@ async function probe(file) {
   const rot = Math.abs(Number(v?.side_data_list?.find((d) => "rotation" in d)?.rotation ?? 0));
   if (rot % 180 === 90) [w, h] = [h, w];
   return { w, h, audio: !!p.streams?.some((s) => s.codec_type === "audio") };
+}
+
+/**
+ * A warped sound clip (warp.mjs: speed curve, kept pitch, keyed volume) made into a float WAV of its own, the clip's
+ * length; the clip is changed to play it from 0 at speed 1. Returns the file (removed after the export).
+ */
+async function bakeSound(c) {
+  const sr = 48000;
+  const a = srcAt(c, 0),
+    b = srcAt(c, c.dur);
+  const t0 = Math.max(0, Math.min(a, b) - 0.2);
+  const len = Math.abs(b - a) + 0.5;
+  const raw = await new Promise((resolve, reject) =>
+    execFile("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f3(t0), "-t", f3(len), "-i", c.file, "-vn", "-ac", "2", "-ar", String(sr), "-f", "f32le", "-"], { env, encoding: "buffer", maxBuffer: 1024 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
+  );
+  const all = new Float32Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 4));
+  const n = all.length >> 1;
+  const chs = [new Float32Array(n), new Float32Array(n)];
+  for (let i = 0; i < n; i++) (chs[0][i] = all[2 * i]), (chs[1][i] = all[2 * i + 1]);
+  const kept = warped(c) ? warpSound(chs, sr, c, t0) : [chs[0].subarray(Math.round((c.in - t0) * sr)), chs[1].subarray(Math.round((c.in - t0) * sr))].map((x) => x.slice(0, Math.round(c.dur * sr)));
+  // keyed volume: the keys are the clip's gain
+  const out = keyGain(kept, sr, c, 1);
+  const frames = out[0].length;
+  const wav = Buffer.alloc(44 + frames * 8);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + frames * 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(3, 20); // IEEE float
+  wav.writeUInt16LE(2, 22);
+  wav.writeUInt32LE(sr, 24);
+  wav.writeUInt32LE(sr * 8, 28);
+  wav.writeUInt16LE(8, 32);
+  wav.writeUInt16LE(32, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(frames * 8, 40);
+  for (let i = 0; i < frames; i++) (wav.writeFloatLE(out[0][i], 44 + i * 8), wav.writeFloatLE(out[1][i], 48 + i * 8));
+  const file = path.join(tmpdir(), `shutta-warp-${Math.random().toString(36).slice(2, 10)}.wav`);
+  await writeFile(file, wav);
+  c.file = file;
+  c.in = 0;
+  c.speed = 1;
+  return file;
 }
 
 /** A speed for sound, as the Studio plays it (faster is higher, like tape), with a trailing comma; nothing at 1. */
@@ -144,16 +189,20 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   const clips = [];
   for (const c of edit.clips) {
     const t = tracks.get(String(c.track)) ?? { mute: false, gain: 1, order: 999 };
-    if (t.mute) continue;
+    // a muted track, or a clip turned off (its eye): left out
+    if (t.mute || c.off) continue;
     // the picture came rendered: only the sound is read here. Text cards exist only in a rendered picture.
     if ((picture && c.kind !== "audio") || c.kind === "text") continue;
     const dur = num(c.dur);
     if (dur <= 0) continue;
-    const file = resolve(c.src);
+    let file = resolve(c.src);
     if (!file) throw bad(`Clip ${c.id ?? "?"}: its file is not there (${c.src})`);
+    // a sound's processed copy (noise reduced, reversed: electron/quickfix.mjs), the same stretch of it
+    const fixed = c.kind === "audio" ? await soundFix(data, c) : null;
+    if (fixed) file = fixed.file;
     const kind = ["video", "still", "audio"].includes(c.kind) ? c.kind : "video";
     const speed = num(c.speed, 1) > 0 ? num(c.speed, 1) : 1;
-    clips.push({ ...c, kind, file, dur, speed, in: Math.max(0, num(c.in)), start: Math.max(0, num(c.start)), gain: num(c.gain, 1) * num(t.gain, 1), order: t.order, fadeIn: Math.max(0, num(c.fadeIn)), fadeOut: Math.max(0, num(c.fadeOut)) });
+    clips.push({ ...c, kind, file, dur, speed, in: fixed ? fixed.in : Math.max(0, num(c.in)), start: Math.max(0, num(c.start)), gain: (c.keys?.gain?.length ? 1 : num(c.gain, 1)) * num(t.gain, 1), order: t.order, fadeIn: Math.max(0, num(c.fadeIn)), fadeOut: Math.max(0, num(c.fadeOut)) });
   }
   const length = num(edit.length) > 0 ? num(edit.length) : Math.max(0, ...clips.map((c) => c.start + c.dur));
   if (!(length > 0)) throw bad("The edit is empty");
@@ -162,6 +211,15 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   const pictures = live.filter((c) => c.kind !== "audio");
   const sounds = live.filter((c) => c.kind === "audio");
   for (const c of sounds) if (!(await probe(c.file)).audio) throw bad(`Clip ${c.id ?? "?"}: ${c.src} has no sound`);
+  // a speed curve, kept pitch or keyed volume: the clip's sound is made anew as it plays (warp.mjs, as the viewer makes
+  // it) into a file of its own that then plays from its start at its own speed
+  const baked = [];
+  try {
+    for (const c of sounds) if (warped(c) || c.keys?.gain?.length) baked.push(await bakeSound(c));
+  } catch (err) {
+    await Promise.all(baked.map((f) => rm(f, { force: true })));
+    throw err;
+  }
   if (!pictures.length && !sounds.length && !picture) throw bad("Nothing to render: every clip is muted or empty");
   const soundOnly = (!pictures.length && !picture) || format === "m4a" || format === "wav";
 
@@ -275,6 +333,8 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
     await rm(tmp, { force: true });
     if (opts.signal?.aborted) throw bad("Export stopped", 499);
     throw new Error(`The render failed: ${err.message}`);
+  } finally {
+    await Promise.all(baked.map((f) => rm(f, { force: true })));
   }
   return { src: rel, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
 }

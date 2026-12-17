@@ -66,6 +66,10 @@ function run(args, away) {
   });
 }
 
+/** A cut-out (a VP9 WebM with alpha, round 5): its small copies keep the alpha, as PNGs. */
+const cutout = (full) => /[\\/]cutouts[\\/][^\\/]+\.webm$/i.test(full);
+const extOf = (full) => (/\.png$/i.test(full) || cutout(full) ? "png" : "jpg");
+
 const keyed = (full, s, w, at, ext) => {
   const key = createHash("sha1").update(`${full}|${s.size}|${Math.floor(s.mtimeMs)}|${w}|${at}`).digest("hex");
   return path.join(dir, key.slice(0, 2), `${key}.${ext}`);
@@ -79,7 +83,7 @@ export async function cachedThumb(full, wanted, t) {
   if (!s?.isFile()) return null;
   const w = SIZES.find((x) => x >= wanted) ?? SIZES.at(-1);
   const at = FILM.test(full) ? Math.max(0, Number.isFinite(t) ? Math.round(t * 10) / 10 : 0.1) : 0;
-  const out = keyed(full, s, w, at, /\.png$/i.test(full) ? "png" : "jpg");
+  const out = keyed(full, s, w, at, extOf(full));
   return (await stat(out).catch(() => null)) ? out : null;
 }
 
@@ -99,7 +103,7 @@ export async function thumb(full, wanted, t) {
   const film = FILM.test(full);
   const at = film ? Math.max(0, Number.isFinite(t) ? Math.round(t * 10) / 10 : 0.1) : 0;
   // a PNG may see through (logos): it stays a PNG
-  const ext = /\.png$/i.test(full) ? "png" : "jpg";
+  const ext = extOf(full);
   const out = keyed(full, s, w, at, ext);
   if (await stat(out).catch(() => null)) return out;
   if (Date.now() - (failed.get(out) ?? 0) < 300000) return null;
@@ -130,7 +134,7 @@ export async function thumb(full, wanted, t) {
       // never larger than the original; even sizes for the encoder
       const scale = (x) => `scale='min(${x},iw)':-2:flags=bicubic`;
       const q = ext === "jpg" ? ["-q:v", "4"] : [];
-      const args = [...(film ? ["-ss", String(at)] : []), "-i", full];
+      const args = [...(film ? ["-ss", String(at)] : []), ...(cutout(full) ? ["-c:v", "libvpx-vp9"] : []), "-i", full];
       if (tmpLow) args.push("-filter_complex", `[0:v]split=2[a][b];[a]${scale(w)}[o];[b]${scale(LOW)}[l]`, "-map", "[o]", "-frames:v", "1", ...q, "-y", tmp, "-map", "[l]", "-frames:v", "1", ...q, "-y", tmpLow);
       else args.push("-frames:v", "1", "-vf", scale(w), ...q, "-y", tmp);
       try {
