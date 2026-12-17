@@ -15,7 +15,7 @@ The app moved past the old story (take films apart, then make your own). Its cor
 - Headline: **Your board is your film.**
 - Subline: Put your shots, clips and references on one canvas. Double-click a section and it plays as a film, with the timeline right under it. Draw on anything and Claude does the rest.
 - The one button and the trust row, as before.
-- Under it: the real recording (media/app/board-to-film.mp4): board, double-click, the cards fly into a timeline and it plays, Esc, they fly home. Three pills under it light up with the recording: Shots on the board / Double-click: it is a film / Esc: cards fly home.
+- Under it: a coded scene, not a recording (home.js, .hs), in four stages with tabs that jump to any stage, the open one filling as its stage plays: Paste a link (links from everywhere flick through the field, each lighting its chip: Pinterest, Cosmos, Instagram, TikTok, LinkedIn, X, Vimeo, your files, then YouTube; the film it found, "Finding the cuts") / Every shot and sound (cuts found along the film, the shots fly into the Night ride section, the sound splits into voice, music and effects, "A hit on every cut") / Double-click: it plays (the section becomes the playing film, its shots fly into a timeline) / Esc: back to the board. The real recordings stay in the sections below.
 
 **One canvas** ("From the first idea to the final cut, in one place.")
 1. Collect everything for one film. (board still, full width)
