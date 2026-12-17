@@ -1,0 +1,78 @@
+/* Make a clip (src/studio/Make.tsx): the entry in a clip's details, the panel, and the panel full screen. Theme variables only. */
+
+.mk-rows { display: grid; gap: 2px; padding-bottom: 10px; }
+.mk-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; border: 0; border-radius: var(--r-s, 6px); background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.mk-row:hover { background: var(--surface-3); }
+.mk-row > svg { width: 14px; height: 14px; color: var(--ink-faint); flex: none; }
+.mk-row-pic { width: 34px; height: 34px; border-radius: var(--r-s, 6px); background: var(--surface-3); display: grid; place-items: center; overflow: hidden; flex: none; color: var(--ink-muted); }
+.mk-row-pic svg { width: 18px; height: 18px; }
+.mk-row-pic img { width: 100%; height: 100%; object-fit: cover; }
+.mk-row-t { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mk-row-t b { font: 500 12.5px/1.2 var(--font-sans, Inter, sans-serif); }
+.mk-row-t small { font-size: 11px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.mk-host { display: contents; }
+.mk { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); min-height: 100%; min-width: 0; }
+.mk-body > *, .mk-form > * { min-width: 0; }
+.mk-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 14px; background: inherit; border-bottom: 1px solid var(--line); }
+.mk-title { font: 600 12.5px/1 var(--font-sans, Inter, sans-serif); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-sub { flex: 1; font-size: 11.5px; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
+.mk-head .st-ib svg { width: 15px; height: 15px; }
+.mk-body { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+
+.mk-asset { display: grid; gap: 10px; }
+.mk-big { position: relative; aspect-ratio: 16 / 9; max-height: 52vh; justify-self: center; width: auto; max-width: 100%; border-radius: var(--r-m, 8px); overflow: hidden; background: var(--media-black, #000); display: grid; place-items: center; }
+.mk-big video, .mk-big img { width: 100%; height: 100%; object-fit: contain; }
+.mk-big img { opacity: .45; }
+.mk-state { position: absolute; left: 10px; bottom: 10px; right: 10px; font: 500 11.5px/1.3 var(--font-mono, ui-monospace, monospace); color: var(--on-media, #fff); }
+.mk-vers { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.mk-v { position: relative; flex: none; width: 64px; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--r-s, 6px); overflow: hidden; background: var(--surface-3); cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); }
+.mk-v.on { box-shadow: 0 0 0 2px var(--ink); }
+.mk-v img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mk-v > span { position: absolute; inset: 0; display: grid; place-items: center; font: 500 10.5px/1 var(--font-mono, ui-monospace, monospace); color: var(--ink-muted); }
+.mk-v.wait { background: repeating-linear-gradient(135deg, var(--surface-3) 0 6px, var(--surface-2) 6px 12px); }
+.mk-v.err > span { color: var(--danger); }
+.mk-v i { position: absolute; right: 3px; bottom: 2px; font: 500 9.5px/1 var(--font-mono, ui-monospace, monospace); font-style: normal; color: var(--on-media, #fff); text-shadow: 0 0 3px rgba(0, 0, 0, .6); }
+.mk-said { margin: 0; font-size: 12px; line-height: 1.45; color: var(--ink-body); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mk-acts .st-pill { height: 28px; padding: 0 12px; }
+.mk-sp { flex: 1; }
+
+.mk-form { display: grid; gap: 10px; }
+.mk-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; }
+.mk-slot { position: relative; display: grid; gap: 4px; }
+.mk-slot.off { opacity: .4; }
+.mk-slot-pic { aspect-ratio: 1; width: 100%; padding: 0; border: 1px dashed var(--line-strong); border-radius: var(--r-s, 6px); background: var(--surface); color: var(--ink-faint); display: grid; place-items: center; overflow: hidden; cursor: pointer; }
+.mk-slot.full .mk-slot-pic { border-style: solid; border-color: var(--line); }
+.mk-slot-pic:hover { border-color: var(--ink-muted); color: var(--ink-muted); }
+.mk-slot-pic svg { width: 16px; height: 16px; }
+.mk-slot-pic img { width: 100%; height: 100%; object-fit: cover; }
+.mk-slot-l { font-size: 10.5px; color: var(--ink-muted); text-align: center; white-space: nowrap; }
+.mk-slot-x { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 999px; background: var(--scrim, rgba(0, 0, 0, .5)); color: var(--on-media, #fff); display: none; place-items: center; cursor: pointer; }
+.mk-slot:hover .mk-slot-x { display: grid; }
+.mk-slot-x svg { width: 10px; height: 10px; }
+.mk-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; max-height: 200px; overflow-y: auto; padding: 8px; border-radius: var(--r-m, 8px); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.mk-pick-i { aspect-ratio: 1; padding: 0; border: 0; border-radius: var(--r-s, 6px); overflow: hidden; background: var(--surface-3); cursor: pointer; }
+.mk-pick-i:hover { box-shadow: 0 0 0 2px var(--ink); }
+.mk-pick-i img { width: 100%; height: 100%; object-fit: cover; }
+.mk-quiet { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: var(--ink-muted); }
+.mk-prompt { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-s, 6px); background: var(--surface); color: var(--ink); font: 13px/1.45 var(--font-sans, Inter, sans-serif); }
+.mk-prompt:focus { outline: none; border-color: var(--line-strong); }
+.mk-model { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink-muted); }
+.mk-model select { flex: 1; min-width: 0; width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--r-s, 6px); background: var(--surface); color: var(--ink); font: 12.5px var(--font-sans, Inter, sans-serif); }
+.mk-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.mk-chip { position: relative; display: flex; align-items: center; justify-content: center; height: 28px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--r-s, 6px); background: var(--surface); color: var(--ink-body); font: 500 11.5px/1 var(--font-sans, Inter, sans-serif); cursor: pointer; white-space: nowrap; overflow: hidden; }
+.mk-chip:hover { border-color: var(--line-strong); }
+.mk-chip.on { color: var(--ink); background: var(--surface-3); }
+.mk-chip select { appearance: none; -webkit-appearance: none; width: 100%; height: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: center; text-align-last: center; cursor: pointer; }
+.mk-go { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* full screen over the Studio: the preview large, the versions as a grid, the form beside them */
+.mk.full { position: absolute; inset: 0; z-index: 60; background: var(--surface-2); grid-template-rows: auto minmax(0, 1fr); }
+.mk.full .mk-body { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; gap: 24px; padding: 20px 24px; overflow: auto; }
+.mk.full .mk-body > .mk-form:only-child { grid-column: 1 / -1; max-width: 560px; justify-self: center; width: 100%; }
+.mk.full .mk-big { aspect-ratio: auto; height: min(62vh, 720px); }
+.mk.full .mk-vers { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; overflow: visible; }
+.mk.full .mk-v { width: 100%; }
+.mk-chip select { padding: 0; }
+.mk.full .mk-body > .mk-asset:only-child { grid-column: 1 / -1; }

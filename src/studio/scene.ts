@@ -3,12 +3,13 @@
  * picture clip (bottom layer first) with the time in its source and how strongly it shows. Main-line transitions
  * play out at the head of the incoming clip, the outgoing clip running on past its out point.
  */
-import { end, speedOf, type Clip, type Edit } from "./model";
+import { end, type Clip, type Edit } from "./model";
 import { tfAt, type Transform } from "./gl";
 import { breakdown } from "./media";
+import { resolveAt, srcAt } from "../../electron/warp.mjs";
 
 type Word = { t: number; d: number; text: string };
-type Chunk = { a: number; b: number; text: string };
+type Chunk = { a: number; b: number; text: string; /** each word's start */ ts: number[] };
 const chunked = new WeakMap<Word[], Map<number, Chunk[]>>();
 /** A film's words in groups of at most n: a group also ends at a sentence end, a comma or a pause. */
 function chunks(words: Word[], n: number): Chunk[] {
@@ -21,7 +22,7 @@ function chunks(words: Word[], n: number): Chunk[] {
   const flush = () => {
     if (!cur.length) return;
     const last = cur[cur.length - 1];
-    out.push({ a: cur[0].t, b: last.t + last.d, text: cur.map((w) => w.text.trim()).join(" ") });
+    out.push({ a: cur[0].t, b: last.t + last.d, text: cur.map((w) => w.text.trim()).join(" "), ts: cur.map((w) => w.t) });
     cur = [];
   };
   words.forEach((w, i) => {
@@ -56,7 +57,7 @@ export function caption(e: Edit, t: number, main?: string): (Clip & { key: strin
   if (own && ((own.gain ?? 1) < 0.3 || muted)) return null;
   const words = breakdown(c.film).manifest?.words as Word[] | undefined;
   if (!words?.length) return null;
-  const st = c.in + (t - c.start) * speedOf(c);
+  const st = srcAt(c, t - c.start);
   const list = chunks(words, Math.max(1, cap.words ?? 2));
   const k = list.findIndex((x) => x.a <= st && x.b > st);
   if (k < 0) return null;
@@ -67,6 +68,9 @@ export function caption(e: Edit, t: number, main?: string): (Clip & { key: strin
   const fix = cap.fix?.[key];
   const value = fix?.text ?? said;
   if (!value.trim()) return null; // a caption cleared by hand stays off
+  // the word being said, for a look that highlights it (only while the words are as heard, or as many)
+  let hlAt = -1;
+  if (cap.look?.hl && value.split(" ").length === ch.ts.length) for (let i = 0; i < ch.ts.length; i++) if (ch.ts[i] <= st + 1e-3) hlAt = i;
   return {
     key,
     said,
@@ -79,7 +83,7 @@ export function caption(e: Edit, t: number, main?: string): (Clip & { key: strin
     in: 0,
     start: t,
     dur: 1,
-    text: { value, size: 5.2, weight: 700, y: 0.72, caps: false, ...cap.look, ...(fix?.y != null ? { y: fix.y } : {}) },
+    text: { value, size: 5.2, weight: 700, y: 0.72, caps: false, ...cap.look, ...(hlAt >= 0 ? { hlAt } : {}), ...(fix?.y != null ? { y: fix.y } : {}) },
   } as Clip & { key: string; said: string };
 }
 
@@ -95,13 +99,17 @@ export function plan(e: Edit, t: number, main?: string): Shot[] {
   // bottom first: the last picture track is drawn first, the first one on top
   for (let ti = vids.length - 1; ti >= 0; ti--) {
     const tr = vids[ti];
-    const cs = e.clips.filter((c) => c.track === tr.id && c.kind !== "audio").sort((a, b) => a.start - b.start);
+    const cs = e.clips.filter((c) => c.track === tr.id && c.kind !== "audio" && !c.off).sort((a, b) => a.start - b.start);
     const i = cs.findIndex((c) => c.start <= t + 1e-6 && end(c) > t + 1e-6);
     if (i < 0) continue;
     const c = cs[i];
     const u = t - c.start;
     const slot = (n: number) => `${tr.id}:${n % 2}`;
-    const shot = (x: Clip, at: number, opacity: number, k: number): Shot => ({ c: x, want: x.in + at * speedOf(x), opacity, key: slot(k), tf: tfAt(x.tf, x.tf2, Math.min(1, Math.max(0, at / x.dur))) });
+    // keyframes: the clip as it is at this moment (its frame, colour, dials, opacity); a speed curve: where in its source
+    const shot = (x: Clip, at: number, opacity: number, k: number): Shot => {
+      const r = resolveAt(x, at);
+      return { c: r, want: srcAt(x, at), opacity: opacity * Math.max(0, Math.min(1, r.opacity ?? 1)), key: slot(k), tf: tfAt(r.tf, r.tf2, Math.min(1, Math.max(0, at / x.dur))) };
+    };
     const fade = env(c, u);
     const x = tr.id === main ? c.xin : undefined;
     const prev = cs[i - 1];

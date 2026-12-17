@@ -23,7 +23,8 @@ import { toolEnv } from "./tools.mjs";
 import { fileURLToPath } from "node:url";
 
 const VERSION = 1; // keep in step with VERSION in breakdown.py
-const QUICK = ["probe", "proxy", "sprite", "shots", "peaks"];
+// round 8 (F1): waveform and thumbnails first (seconds), then the light copy, then the shots; keep in step with breakdown.py
+const QUICK = ["probe", "peaks", "sprite", "proxy", "shots"];
 const SLOW = ["stems", "hits", "beats", "words", "sfx", "moves"];
 const ORDER = [...QUICK, ...SLOW];
 // Rough share of the total time per stage, for one overall progress figure.
@@ -136,7 +137,7 @@ function etaOf(j) {
   const p = j.progress ?? 0;
   const spent = (Date.now() - j.stageAt) / 1000;
   const eta = p >= 0.03 && spent >= 1.5 ? Math.max(1, Math.round((spent * (1 - p)) / p)) : null;
-  return { eta, picture: j.stage === "probe" ? null : j.stage === "proxy" ? eta : 0 };
+  return { eta, picture: j.stage === "proxy" ? eta : QUICK.indexOf(j.stage) > QUICK.indexOf("proxy") || SLOW.includes(j.stage) ? 0 : null };
 }
 
 /** How many jobs run or wait before this film's first job. */
@@ -155,12 +156,18 @@ function where(film) {
  * Start breaking `film` (absolute path) down, or nothing if it is done or under way. Returns its status.
  * `data` is the data folder (for relative paths in the answer).
  */
-export async function start(data, film) {
+export async function start(data, film, { now = false } = {}) {
   // needs: the page offers to install them (electron/sound-setup.mjs) instead of only showing this
   if (!python || !existsSync(python)) throw Object.assign(new Error("The sound tools are not set up on this Mac."), { needs: "sound-tools", status: 424 });
   if (!(await stat(film).catch(() => null))) throw new Error("No such film");
   const m = await readManifest(film);
   const ok = await fresh(film, m);
+  // round 8 (F1): a film the page asks for now (it is on screen) jumps the queue: its quick job goes first, ahead of
+  // the films warmed in the background at start (prepareEditFilms), which otherwise kept it "waiting for another film"
+  if (now && current?.film !== film) {
+    const i = queue.findIndex((q) => q.film === film && q.phase === "quick");
+    if (i > 0) queue.unshift(...queue.splice(i, 1));
+  }
   if (where(film) || (ok && has(m))) return status(data, film, m);
   const j = job(film);
   j.error = null;
@@ -168,7 +175,7 @@ export async function start(data, film) {
   j.progress = 0;
   // Quick work goes before the first queued slow job; slow work to the back.
   const firstSlow = queue.findIndex((q) => q.phase === "slow");
-  if (!(ok && has(m, QUICK))) queue.splice(firstSlow < 0 ? queue.length : firstSlow, 0, { film, phase: "quick" });
+  if (!(ok && has(m, QUICK))) queue.splice(now ? 0 : firstSlow < 0 ? queue.length : firstSlow, 0, { film, phase: "quick" });
   queue.push({ film, phase: "slow" });
   pump();
   return status(data, film);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "./copy";
 import { onPresence, type Person } from "./live";
+import { FI } from "./flowIcons";
 import { Pop } from "./Pop";
 import type { Node } from "./types";
 
@@ -228,7 +229,7 @@ export function Welcome({ guest, boardName, onDone, onNew, onJoin }: { guest: bo
   return (
     <div className="welcome">
       <div className="welcome-card" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="welcome-mark">▦</div>
+        <div className="welcome-mark" aria-label="Shutta">{FI.app}</div>
         <h1>{guest ? `You are invited to ${boardName}` : "Welcome to Shutta"}</h1>
         <p>{guest ? "Your name shows next to your cursor, so the others know who is who." : "Break films down, plan yours shot by shot, make it with AI. Your name shows when you work with others."}</p>
         <input autoFocus placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && !joining && done()} />
@@ -276,6 +277,16 @@ export function Welcome({ guest, boardName, onDone, onNew, onJoin }: { guest: bo
               </button>
             </div>
           </>
+        )}
+        {/* first start only: who makes it and how early it is, quietly, under everything else */}
+        {guest ? null : (
+          <p className="welcome-note">
+            Shutta is made by one person and is still an early alpha, so some things will not work yet. Tell me with Feedback at the top right, or change it yourself: it is{" "}
+            <a href="https://github.com/marcomargittai/shutta" target="_blank" rel="noreferrer">
+              open source
+            </a>
+            .
+          </p>
         )}
       </div>
     </div>

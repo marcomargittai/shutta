@@ -50,7 +50,7 @@ async function loadAll() {
   if (remote) return rest("feedback?select=*&order=created_at.asc&limit=5000");
   const state = JSON.parse(await readFile(path.join(localDir, "triage.json"), "utf8").catch(() => "{}"));
   const items = [];
-  for (const sub of ["sent", "outbox"]) {
+  for (const sub of ["inbox", "sent", "outbox"]) {
     const dir = path.join(localDir, sub);
     for (const f of (await readdir(dir).catch(() => [])).filter((f) => f.endsWith(".json"))) {
       const it = JSON.parse(await readFile(path.join(dir, f), "utf8"));

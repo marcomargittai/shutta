@@ -297,7 +297,7 @@ export type CardProposal = {
 
 export type BoardEdits = {
   add?: { type: "note" | "section" | "text" | "link" | "image" | "video"; target?: string; page?: string; title?: string; text?: string; url?: string; src?: string; name?: string; caption?: string; beat?: Node["beat"]; seconds?: number; x?: number; y?: number; w?: number; h?: number; size?: number; ref?: string }[];
-  update?: ({ id: string; shot?: Record<string, string | number>; into?: string; motion?: string } & Partial<Pick<Node, "title" | "text" | "caption" | "name" | "beat" | "seconds" | "liked" | "skipped" | "pick" | "prompt" | "x" | "y" | "w" | "h" | "page" | "url" | "size" | "src">>)[];
+  update?: ({ id: string; shot?: Record<string, string | number>; into?: string; motion?: string; edits?: unknown[] } & Partial<Pick<Node, "title" | "text" | "caption" | "name" | "beat" | "seconds" | "liked" | "skipped" | "pick" | "prompt" | "x" | "y" | "w" | "h" | "page" | "url" | "size" | "src">>)[];
   remove?: string[];
   /** Copies of nodes (a section with everything in it), optionally somewhere else. */
   copy?: { id: string; x?: number; y?: number; page?: string; into?: string; ref?: string }[];
@@ -311,7 +311,7 @@ export type BoardEdits = {
 };
 
 /** Claude's proposals: the last ```film-board block of a finished reply. The text without it is what the chat shows. */
-export type MakeProposal = { from?: string[]; prompt: string; model?: string; kind?: "image" | "video"; params?: Record<string, string | number | boolean>; count?: number; target?: string; title?: string };
+export type MakeProposal = { from?: string[]; prompt: string; model?: string; kind?: "image" | "video"; params?: Record<string, string | number | boolean>; count?: number; target?: string; title?: string; /** made from a drawing in the Studio: lands on a lane of that cut over at..at+dur, made from `frame` (src/draw/follow.ts) */ layer?: import("./draw/follow").LayerSpec };
 export type AgainProposal = { id: string; prompt?: string };
 
 export type SoundProposal = { kind: "voice" | "effect" | "music"; text: string; seconds?: number; voice?: string; target?: string; title?: string };

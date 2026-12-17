@@ -1,0 +1,2 @@
+Trailer from a breakdown
+Make a short trailer cut from the broken-down film the user points at (its shot cards and shot facts). Open on a strong image without words, build with shots that rise in energy, put the best line of dialogue just before the peak, then a title moment and a hard out. Aim for 20 to 30 s unless told otherwise. Use the film's own sound for the lines and its music stem under it; cut on the music's hits. Make it as a new cut of that film; do not change its existing cuts.

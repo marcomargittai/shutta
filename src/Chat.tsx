@@ -75,7 +75,13 @@ export function Chat({
   onAnswer,
   onFocusBox,
   selection = [],
+  empty,
+  body,
 }: {
+  /** What an empty conversation shows instead of the board's line and ideas (beside the Studio). */
+  empty?: React.ReactNode;
+  /** Something else in the panel's place under its header (the Studio's Annotations tab). */
+  body?: React.ReactNode;
   /** What is selected on the board (it goes with the next message): the empty chat suggests what to ask about it. */
   selection?: Node[];
   /** The box you ask in, at the bottom of the panel. */
@@ -144,14 +150,34 @@ export function Chat({
   // The last reply's question is open until something is sent after it.
   const lastClaude = messages.length && messages[messages.length - 1].role === "claude" ? messages.length - 1 : -1;
   return (
-    <aside className="inspector chat" onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.target as Element).closest("input, textarea") && e.stopPropagation()}>
-      <div className="chat-head">{tabs}</div>
-      <div className="chat-sub">
-        <span>{showPast ? "Earlier conversations" : ""}</span>
+    <aside
+      className="inspector chat"
+      // round 9: files dropped anywhere on Claude's panel go to its box (not onto the board under it)
+      onDragOver={(e) => {
+        if (![...e.dataTransfer.types].includes("Files")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        if (![...e.dataTransfer.types].includes("Files") || (e.target as Element).closest(".composer-wrap")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const box = (e.currentTarget as Element).querySelector(".composer-wrap");
+        if (!box) return;
+        const dt = new DataTransfer();
+        for (const f of e.dataTransfer.files) dt.items.add(f);
+        box.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      }}
+      onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => (e.target as Element).closest("input, textarea") && e.stopPropagation()}>
+      {/* one row: the tabs, then the icons (follow, earlier chats, new chat), then × (src/rail.css) */}
+      <div className="chat-head one-row">
+        {tabs}
+        <span className="chat-head-gap" />
         <span className="chat-sub-actions">
           {extra}
           {past.length ? (
-            <button className={`ghost${showPast ? " on" : ""}`} onClick={() => setShowPast((v) => !v)} title="Open an earlier conversation" disabled={writing}>
+            <button className={`ghost has-n${showPast ? " on" : ""}`} onClick={() => setShowPast((v) => !v)} title="Open an earlier conversation" disabled={writing}>
               {Icon.history} {past.length}
             </button>
           ) : null}
@@ -169,6 +195,7 @@ export function Chat({
           </button>
         </span>
       </div>
+      {showPast ? <div className="chat-sub">Earlier conversations</div> : null}
       {showPast ? (
         <div className="chat-past">
           {past.map((c, i) => (
@@ -187,9 +214,13 @@ export function Chat({
           ))}
         </div>
       ) : null}
-      {ready && !ready.ready ? <SetupClaude reason={ready.reason} bin={ready.bin} pending={ready.signing} onCheck={onCheck} /> : null}
+      {body ? <div className="chat-body">{body}</div> : null}
+      {body ? null : ready && !ready.ready ? <SetupClaude reason={ready.reason} bin={ready.bin} pending={ready.signing} onCheck={onCheck} /> : null}
+      {body ? null : (
       <div className="chat-list" ref={list} onScroll={onScroll} onWheel={() => (going.current = false)}>
-        {messages.length || live ? null : (
+        {messages.length || live ? null : empty ? (
+          canAsk || !ready || ready.ready ? empty : null
+        ) : (
           <div className="chat-empty">
             <p className="chat-empty-line">{selection.length ? `Ask about ${selection.length === 1 ? "this" : `these ${selection.length}`}, or anything on the board` : "Ask Claude anything about this board"}</p>
             {canAsk ? (
@@ -224,7 +255,8 @@ export function Chat({
           </button>
         ) : null}
       </div>
-      {composer ? <div className="chat-compose">{composer}</div> : null}
+      )}
+      {composer && !body ? <div className="chat-compose">{composer}</div> : null}
     </aside>
   );
 }

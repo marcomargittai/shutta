@@ -5,7 +5,13 @@
 // renews it from a long-lived sign-in (about a year) whenever the site is open. Shutta reads that code, lets the site
 // renew it in an invisible window when it has under two days left, checks it at start and every few hours, and writes it where the
 // cosmos-mcp tool reads it (~/.config/cosmos-mcp/config.json, readable only by this user). Nothing is shown,
-// logged or sent anywhere else. Disconnect forgets both.
+// logged or sent anywhere else. Disconnect forgets both. The same sign-in serves the chat's Cosmos tool and More like
+// this (server.mjs cosmosFind reads that file), so it is one sign-in, not two.
+//
+// Search by picture (round 8, G2), as cosmos.so's own Visual search does for signed-in users (read from its public web
+// app): ask for an upload slot (query GetS3PostPolicyForVisualSearch), post the picture to Cosmos's S3 bucket with the
+// slot's fields, then search with the picture's Cosmos link (https://cdn.cosmos.so/search/<key>) as the search term
+// (searchElements, the same query as a word search). Only on the user's own request, only while they are signed in.
 
 import { BrowserWindow, session } from "electron";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +40,30 @@ async function whoAmI(accessToken) {
   });
   const d = await res.json().catch(() => null);
   return d?.data?.me?.username ?? null;
+}
+
+/**
+ * An upload slot for one picture, the way cosmos.so's web app reads it (its `u` in the upload module): the bucket, the
+ * key and the form fields S3 checks, in the order the policy lists its conditions.
+ */
+function slot(policy, mime) {
+  const c = JSON.parse(policy.policyString).conditions;
+  const bucket = c[0].bucket;
+  const key = c[1][2];
+  const [op, , prefix] = c[3];
+  const type = op === "starts-with" && mime.startsWith(prefix) ? mime : prefix;
+  return {
+    // the bucket's own host: the shared s3.amazonaws.com/<bucket> path took 30 s and more for a small picture
+    url: `https://${bucket}.s3.amazonaws.com/`,
+    key,
+    fields: { key, "X-Amz-Credential": c[4]["x-amz-credential"], "X-Amz-Algorithm": c[5]["x-amz-algorithm"], "X-Amz-Date": c[6]["x-amz-date"], "Content-Type": type, Policy: policy.policyBase64String, "X-Amz-Signature": policy.signature },
+  };
+}
+/** The picture's Cosmos link for an upload key, as the site makes its ?image= value and reads it back. */
+export function cosmosPictureLink(key) {
+  const v = String(key).replace(/^search\//, "s-").replace(/^images\//, "i-").replace(/\//, "");
+  const [dir, rest] = v.startsWith("s-") ? ["/search/", v.slice(2)] : v.startsWith("i-") ? ["/images/", v.slice(2)] : ["/", v];
+  return `https://cdn.cosmos.so${dir}${rest}`;
 }
 
 export function createCosmos() {
@@ -99,10 +129,27 @@ export function createCosmos() {
     return state;
   };
 
-  /** Cosmos's sign-in page in a window; it closes by itself once you are signed in. */
-  const connect = () =>
-    new Promise((resolve) => {
-      const win = new BrowserWindow({ width: 1100, height: 820, minWidth: 900, title: "Connect Cosmos", webPreferences: { partition: "persist:cosmos" } });
+  /**
+   * Cosmos's sign-in page in a small Shutta window; it closes by itself once you are signed in. Asked again while it
+   * is open, the same window comes forward (one sign-in, from Connectors, the Inspiration panel or the File menu).
+   */
+  let open = null;
+  let win = null;
+  const connect = async () => {
+    // already signed in: no window flashing open and shut, just say so
+    if (!open && (await jar().cookies.get({ url: SITE, name: "csms_refreshToken" })).length) {
+      const s = await refresh();
+      if (s.connected) return s;
+    }
+    if (open && win && !win.isDestroyed()) {
+      win.show();
+      win.focus();
+      return open;
+    }
+    open = new Promise((resolve) => {
+      // wide enough for the desktop page: narrower ones get Cosmos's "download the app" page
+      win = new BrowserWindow({ width: 960, height: 760, minWidth: 900, minHeight: 600, title: "Connect Cosmos", center: true, autoHideMenuBar: true, backgroundColor: "#ffffff", webPreferences: { partition: "persist:cosmos" } });
+      win.on("page-title-updated", (e) => e.preventDefault());
       win.webContents.setUserAgent(UA);
       let done = false;
       const finish = async () => {
@@ -110,7 +157,7 @@ export function createCosmos() {
         done = true;
         clearInterval(check);
         const s = await refresh();
-        if (!win.isDestroyed()) win.close();
+        if (win && !win.isDestroyed()) win.close();
         resolve(s);
       };
       const check = setInterval(async () => {
@@ -118,6 +165,7 @@ export function createCosmos() {
       }, 1000);
       win.on("closed", () => {
         clearInterval(check);
+        win = null;
         if (!done) {
           done = true;
           void refresh().then(resolve);
@@ -127,7 +175,35 @@ export function createCosmos() {
       win.webContents.setWindowOpenHandler(({ url }) => (/^https:\/\/([\w-]+\.)*(cosmos\.so|google\.com|apple\.com|appleid\.apple\.com)\//.test(url) && !/apps\.apple\.com|play\.google\.com/.test(url) ? { action: "allow" } : { action: "deny" }));
       win.webContents.on("will-navigate", (e, url) => /apps\.apple\.com|play\.google\.com/.test(url) && e.preventDefault());
       void win.loadURL(`${SITE}/login`);
+    }).finally(() => (open = null));
+    return open;
+  };
+
+  /**
+   * Search by picture, step one: hand the picture (JPEG or PNG bytes) to Cosmos and get back the link its search takes.
+   * Signed in only. The caller keeps the link, so one picture is sent once.
+   */
+  const sendPicture = async (bytes, mime) => {
+    const token = await code();
+    if (!state.connected || !token) throw Object.assign(new Error("Connect Cosmos to search by picture."), { status: 412 });
+    const headers = { "content-type": "application/json", authorization: `Bearer ${token}`, "x-client-name": "cosmos-web", origin: SITE, referer: `${SITE}/`, "user-agent": UA };
+    const r = await fetch("https://api.cosmos.so/graphql?q=GetS3PostPolicyForVisualSearch", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationName: "GetS3PostPolicyForVisualSearch", query: "query GetS3PostPolicyForVisualSearch { s3PostPolicyForVisualSearch { signature policyString uploadKey accessKeyId policyBase64String } }", variables: { timestamp: Date.now() + Math.random() } }),
+      signal: AbortSignal.timeout(20000),
     });
+    const d = await r.json().catch(() => null);
+    const policy = d?.data?.s3PostPolicyForVisualSearch;
+    if (!policy?.policyString) throw new Error(d?.errors?.[0]?.message ? `Cosmos: ${d.errors[0].message}` : "Cosmos did not give an upload slot");
+    const s = slot(policy, mime);
+    const form = new FormData();
+    for (const [k, v] of Object.entries(s.fields)) form.append(k, v);
+    form.append("file", new Blob([bytes], { type: s.fields["Content-Type"] }), mime === "image/png" ? "picture.png" : "picture.jpg");
+    const up = await fetch(s.url, { method: "POST", body: form, signal: AbortSignal.timeout(30000) });
+    if (up.status !== 204 && !up.ok) throw new Error(`Cosmos did not take the picture (${up.status})`);
+    return cosmosPictureLink(s.key);
+  };
 
   const disconnect = async () => {
     await jar().clearStorageData();
@@ -145,5 +221,5 @@ export function createCosmos() {
   void refresh();
   setInterval(() => void refresh(), 6 * 3600 * 1000);
 
-  return { status: () => state, refresh, connect, disconnect };
+  return { status: () => state, refresh, connect, disconnect, sendPicture };
 }

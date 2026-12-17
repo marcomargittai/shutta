@@ -1,0 +1,201 @@
+/* The picture editor (src/PictureEditor.tsx): Shutta's own flows tokens, the Studio's setting rows. */
+
+.pe-look { position: absolute; inset: 0; overflow: hidden; }
+.pe-look svg { display: block; width: 100%; height: 100%; }
+
+.fl-panel.pe { z-index: 12; }
+.pe-body { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 16px; font: 13px var(--font-sans); color: var(--fl-ink); }
+
+.pe-head { display: flex; align-items: center; gap: 10px; }
+.pe-thumb { position: relative; width: 44px; height: 44px; flex: none; border-radius: 8px; overflow: hidden; background: var(--fl-well); box-shadow: inset 0 0 0 1px var(--fl-line); }
+.pe-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-name small { font-weight: 400; font-size: 12px; color: var(--fl-ink-3); }
+.pe-save, .pe-go { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 13px var(--font-sans); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pe-save:disabled, .pe-go:disabled { opacity: 0.35; cursor: default; }
+.pe-go svg { width: 14px; height: 14px; }
+.pe-plain { height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--fl-ink-2); font: 500 13px var(--font-sans); cursor: pointer; }
+.pe-plain:hover { background: var(--fl-hover); color: var(--fl-ink); }
+
+.pe-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pe-tiles button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 64px; border: 0; border-radius: 10px; background: var(--fl-field); color: var(--fl-ink-2); font: 500 12px var(--font-sans); cursor: pointer; }
+.pe-tiles button svg { width: 18px; height: 18px; }
+.pe-tiles button:hover:not(:disabled), .pe-tiles button.on { background: var(--fl-on); color: var(--fl-ink); }
+.pe-tiles button:disabled { opacity: 0.4; cursor: default; }
+
+.pe-switches { display: flex; flex-direction: column; border-top: 1px solid var(--fl-line); padding-top: 4px; }
+.pe-switch-row { display: flex; align-items: center; height: 36px; padding-right: 6px; border-radius: 8px; }
+.pe-switch-row:hover { background: var(--fl-hover); }
+.pe-switch-name { flex: 1; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px; border: 0; background: none !important; color: var(--fl-ink); font: 13px var(--font-sans); text-align: left; cursor: pointer; }
+.pe-switch-name:disabled { cursor: default; color: var(--fl-ink); }
+.pe-more { color: var(--fl-ink-3); font-size: 15px; line-height: 1; transition: transform 0.15s var(--ease); }
+.pe-more.open { transform: rotate(90deg); }
+.pe-switch { position: relative; width: 32px; height: 18px; border: 0; border-radius: 9px; background: var(--fl-on); cursor: pointer; padding: 0; flex: none; transition: background 0.15s; }
+.pe-switch i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fl-ink-2); transition: transform 0.15s var(--ease), background 0.15s; }
+.pe-switch.on { background: var(--fl-primary); }
+.pe-switch.on i { transform: translateX(14px); background: var(--fl-on-primary); }
+.pe-switch:disabled { opacity: 0.4; }
+.pe-switch-b { display: flex; flex-direction: column; gap: 4px; padding: 0 0 8px; }
+.pe-line-btn { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink); font: 13px var(--font-sans); cursor: pointer; }
+.pe-line-btn svg { width: 15px; height: 15px; color: var(--fl-ink-2); }
+
+.pe-rows { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--fl-line); padding-top: 8px; }
+.pe-cap { font-size: 12px; color: var(--fl-ink-3); padding: 0 4px 4px; }
+.pe-row { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.pe-row:hover { background: var(--fl-hover); }
+.pe-row-t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 6px; border: 0; background: none; color: var(--fl-ink); font: 13px var(--font-sans); cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; }
+.pe-row-t b { font-weight: 500; flex: none; }
+.pe-row-t span { color: var(--fl-ink-3); overflow: hidden; text-overflow: ellipsis; }
+.pe-row-t em { font-style: normal; font-size: 11px; color: var(--fl-ink-3); padding: 1px 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--fl-line); flex: none; }
+.pe-row.off .pe-row-t { opacity: 0.45; }
+.fl-ib.pe-mini { width: 26px; height: 26px; flex: none; }
+.fl-ib.pe-mini svg { width: 15px; height: 15px; }
+
+/* a drawer's header: the whole row, full width, is one hover with the chevron inside it */
+.pe-sec { border-top: 1px solid var(--fl-line); padding-top: 4px; }
+.pe-sec-h { display: flex; align-items: center; gap: 2px; height: 36px; margin-bottom: 4px; padding-right: 5px; border-radius: 8px; }
+.pe-sec-h:hover { background: var(--fl-hover); }
+.pe-sec-h .fl-ib.pe-mini:hover:not(:disabled) { background: var(--fl-on); }
+.pe-sec-h .pe-chev, .pe-sec-h .pe-chev:hover { background: none !important; }
+.pe-sec-t { flex: 1; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px; border: 0; border-radius: 8px; background: none !important; color: var(--fl-ink); font: 500 13px var(--font-sans); cursor: pointer; text-align: left; }
+.pe-sec-t:disabled { opacity: 0.4; cursor: default; }
+.pe-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--fl-ink-2); }
+.pe-chev svg { transition: transform 0.15s var(--ease); }
+.pe-sec.open .pe-chev svg { transform: rotate(180deg); }
+.pe-sec-b { display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px; }
+
+/* a setting row (round 6): the name, a slider (rail, fill from its rest, a mark at zero when it runs both ways, a
+   round handle) and a number box; the same everywhere in the editor */
+.pe-slider { display: grid; grid-template-columns: minmax(56px, 84px) 1fr 48px; align-items: center; gap: 10px; height: 34px; padding: 0 2px 0 12px; border-radius: 8px; background: var(--fl-field); cursor: pointer; outline: none; touch-action: none; user-select: none; }
+.pe-slider:focus-visible { box-shadow: inset 0 0 0 1px var(--fl-ink-3); }
+.pe-track { position: relative; height: 20px; pointer-events: none; }
+.pe-rail { position: absolute; left: 0; right: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--fl-on); }
+.pe-fill { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--fl-ink-2); }
+.pe-zero { position: absolute; top: 3px; bottom: 3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--fl-ink-3); }
+.pe-knob { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--fl-ink); box-shadow: 0 0 0 2px var(--fl-field), 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.1s var(--ease); }
+.pe-slider:hover .pe-knob, .pe-slider.dragging .pe-knob { transform: scale(1.15); }
+.pe-slider.rest .pe-knob { background: var(--fl-ink-2); }
+.pe-l { color: var(--fl-ink-2); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-num { width: 48px; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--fl-ink); font: 13px var(--font-sans); font-variant-numeric: tabular-nums; text-align: right; cursor: text; }
+.pe-num:hover, .pe-num:focus { background: var(--fl-on); outline: none; }
+
+.pe-field { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 4px 0 12px; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink-2); }
+.pe-field input[type="color"] { width: 40px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.pe-field select { height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--fl-ink); font: 13px var(--font-sans); text-align: right; cursor: pointer; }
+.pe-btns { display: flex; gap: 4px; }
+.pe-btns button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 0; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink-2); font: 12px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.pe-btns button svg { width: 15px; height: 15px; }
+.pe-btns button:hover, .pe-btns button.on { background: var(--fl-on); color: var(--fl-ink); }
+.pe-looks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pe-looks button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--fl-ink-2); font: 11px var(--font-sans); cursor: pointer; }
+.pe-look-pic { position: relative; width: 100%; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--fl-well); box-shadow: inset 0 0 0 1px var(--fl-line); }
+.pe-looks button.on { color: var(--fl-ink); }
+.pe-looks button.on .pe-look-pic { box-shadow: 0 0 0 2px var(--fl-select); }
+.pe-note { margin: 0; font-size: 12px; color: var(--fl-ink-3); }
+
+/* on the board: the Describe bar under the picture, the brush, Expand's frame */
+.pe-ask { position: fixed; z-index: 40; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 14px; background: var(--fl-float-solid, var(--fl-panel)); color: var(--fl-ink); box-shadow: 0 0 0 1px var(--fl-ring), var(--fl-shadow); font: 13px var(--font-sans); animation: fl-panel-r 0.16s var(--ease); }
+.pe-ask-row { display: flex; align-items: center; gap: 6px; }
+.pe-ask-row > input:not([type]) { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 0; background: none; color: var(--fl-ink); font: 13px var(--font-sans); outline: none; }
+.pe-ask-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pe-ask-chips button { height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--fl-field); color: var(--fl-ink-2); font: 12px var(--font-sans); cursor: pointer; }
+.pe-ask-chips button:hover, .pe-ask-chips button.on { background: var(--fl-on); color: var(--fl-ink); }
+.pe-ask-tool { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px 0 10px; border: 0; border-radius: 999px; background: var(--fl-on); color: var(--fl-ink); font: 500 12px var(--font-sans); cursor: pointer; flex: none; }
+.pe-ask-tool svg { width: 12px; height: 12px; }
+.pe-ask-label { color: var(--fl-ink-3); font-size: 12px; white-space: nowrap; padding: 0 4px; }
+.pe-ask-gap { flex: 1; }
+.pe-range { flex: 1; accent-color: var(--fl-ink); }
+.pe-wh { display: inline-flex; align-items: center; gap: 4px; color: var(--fl-ink-3); }
+.pe-wh input { width: 64px; height: 26px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--fl-field); color: var(--fl-ink); font: 12px var(--font-sans); }
+.pe-brush { position: fixed; z-index: 39; cursor: crosshair; touch-action: none; border-radius: 4px; }
+.pe-bar-slider { flex: 1; min-width: 0; }
+.pe-bar-slider .pe-slider { grid-template-columns: auto 1fr 40px; height: 30px; }
+.pe-bar-slider .pe-num { width: 40px; }
+.pe-chip { height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink); font: 500 13px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.pe-chip:hover:not(:disabled) { background: var(--fl-on); }
+.pe-chip:disabled { opacity: 0.4; cursor: default; }
+/* smart select over the card (src/smartSelect.tsx) */
+.ss-host { position: fixed; z-index: 39; }
+.ss-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+/* a local AI edit at work: only its masked area shimmers (pictureEdits.tsx LocalWorking) */
+.pe-working { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.pe-expand { position: fixed; z-index: 39; pointer-events: none; background: repeating-conic-gradient(var(--fl-field) 0 25%, transparent 0 50%) 0 0 / 16px 16px; outline: 1px dashed var(--fl-ink-2); }
+.pe-expand-pic { position: absolute; outline: 1px solid var(--fl-select); }
+.pe-h { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 3px; background: var(--fl-select); box-shadow: 0 0 0 1px var(--fl-bg); pointer-events: auto; }
+.pe-h-n { left: 50%; top: 0; cursor: ns-resize; }
+.pe-h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.pe-h-e { left: 100%; top: 50%; cursor: ew-resize; }
+.pe-h-w { left: 0; top: 50%; cursor: ew-resize; }
+.pe-h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.pe-h-nw { left: 0; top: 0; cursor: nwse-resize; }
+.pe-h-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.pe-h-sw { left: 0; top: 100%; cursor: nesw-resize; }
+
+/* round 7 (P2): a tool's model picker, a quiet chip beside its Generate */
+.fl-model-pick { display: inline-flex; align-items: center; min-width: 0; }
+.fl-model-pick select { height: 28px; max-width: 150px; padding: 0 6px; border: 0; border-radius: 8px; background: var(--fl-hover); color: var(--fl-ink-2, var(--fl-ink)); font: 500 12px var(--font-sans); cursor: pointer; outline: none; text-overflow: ellipsis; }
+.fl-model-pick select:hover { color: var(--fl-ink); }
+
+/* round 7 (P4): a layered picture on the board, its layers in the editor */
+.ly-stack { position: absolute; inset: 0; pointer-events: none; }
+.ly-stack.live { pointer-events: auto; }
+.ly-stack.live.on-layer { cursor: move; }
+.ly-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ly-layer { position: absolute; display: block; max-width: none; object-fit: fill; pointer-events: none; user-select: none; }
+.ly-layer.hot { filter: drop-shadow(1px 0 0 #3c83f6) drop-shadow(-1px 0 0 #3c83f6) drop-shadow(0 1px 0 #3c83f6) drop-shadow(0 -1px 0 #3c83f6); }
+.ly-ghost { position: fixed; z-index: 1000; pointer-events: none; opacity: 0.9; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35)); }
+.ly-working { position: absolute; inset: 0; mask-size: 100% 100%; -webkit-mask-size: 100% 100%; background: linear-gradient(100deg, rgba(255, 255, 255, 0.06) 30%, rgba(255, 255, 255, 0.45) 50%, rgba(255, 255, 255, 0.06) 70%) 0 0 / 300% 100%; animation: ly-shimmer 1.4s linear infinite; pointer-events: none; }
+@keyframes ly-shimmer { from { background-position: 100% 0; } to { background-position: -200% 0; } }
+.ly-rows { border-top: 0; padding-top: 0; }
+.ly-rows .pe-row { padding: 2px 4px; gap: 8px; }
+.ly-thumb { flex: none; width: 34px; height: 34px; border-radius: 6px; overflow: hidden; display: grid; place-items: center; background: repeating-conic-gradient(var(--fl-hover) 0 25%, transparent 0 50%) 0 0 / 8px 8px; }
+.ly-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ly-name { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; background: none !important; border: 0; padding: 0; color: var(--fl-ink); font: 13px var(--font-sans); }
+.ly-name b { font-weight: 500; }
+.ly-name span { color: var(--fl-ink-3); font-size: 11px; }
+.ly-fill { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 4px 4px; }
+.ly-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.ly-box { position: absolute; outline: 1.5px solid #3c83f6; outline-offset: 0; pointer-events: none; }
+.ly-h { position: absolute; width: 10px; height: 10px; border-radius: 2px; background: #fff; border: 1.5px solid #3c83f6; transform: translate(-50%, -50%); pointer-events: auto; }
+.ly-h-nw { left: 0; top: 0; cursor: nwse-resize; }
+.ly-h-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.ly-h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.ly-h-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.pe-ask .fl-model-pick select { max-width: 118px; }
+.pe-ask-row input { min-width: 0; }
+/* round 7 (P4): a layer moved past the frame's edge is drawn outside it (after CapCut); the picture keeps its corners */
+.node.image > .media:has(> .ly-stack) { overflow: visible !important; clip-path: none !important; }
+.node.image > .media > .ly-stack img.ly-layer, .node.image > .media > .ly-stack img.ly-layer.away { border-radius: 0 !important; clip-path: none !important; overflow: visible !important; }
+.node.image > .media > .ly-stack img.ly-bg { border-radius: min(16px, calc(16px * var(--inv))); }
+.ly-layer.away { opacity: 0.85; filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.35)); }
+.node.image > .media > .ly-stack.live img.ly-layer { pointer-events: auto; }
+
+/* round 8: a row's own reset, shown once it is off its rest */
+.pe-slider.resettable { grid-template-columns: minmax(56px, 84px) 1fr 18px 44px; gap: 6px; }
+.pe-reset { width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--fl-ink-3); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.pe-reset svg { width: 12px; height: 12px; }
+.pe-slider.resettable:not(.rest):hover .pe-reset, .pe-slider.resettable:not(.rest):focus-within .pe-reset { opacity: 1; }
+.pe-slider.rest .pe-reset { pointer-events: none; }
+.pe-reset:hover { color: var(--fl-ink); background: var(--fl-on); }
+.pe-slider.resettable .pe-num { width: 44px; }
+
+/* round 8: a made picture's Run, model and settings under the header (the toolbar hides while the panel is open) */
+.pe-made { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; border-radius: 10px; background: var(--fl-field); }
+.pe-made button { border: 0; background: none; color: var(--fl-ink); font: 13px var(--font-sans); cursor: pointer; }
+.pe-made .fl-tb-txt { height: 30px; }
+.pe-made .fl-tb-ic { width: 30px; height: 30px; }
+.pe-made .fl-tb-run { height: 30px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font-weight: 500; }
+.pe-made .fl-tb-run svg { width: 14px; height: 14px; }
+.pe-made .fl-tb-run:hover { opacity: 0.86; }
+
+/* round 8: the smaller AI tools, one row of icons under the tiles */
+.pe-quick { display: flex; gap: 4px; }
+.pe-quick .fl-ib { flex: 1; height: 32px; width: auto; border-radius: 8px; background: var(--fl-field); }
+.pe-quick .fl-ib svg { width: 16px; height: 16px; }
+.pe-quick .fl-ib:hover:not(:disabled), .pe-quick .fl-ib.on { background: var(--fl-on); color: var(--fl-ink); }
+.pe-quick .fl-ib:disabled { opacity: 0.4; }
+
+/* round 8: the picture's own actions at the foot of the panel (what the hidden toolbar had) */
+.fl-panel.pe { display: flex; flex-direction: column; }
+.pe-actions { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 10px; border-top: 1px solid var(--fl-line); }
+.pe-actions .fl-ib svg { width: 16px; height: 16px; }
+.pe-actions-gap { flex: 1; }

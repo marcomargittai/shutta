@@ -1,0 +1,63 @@
+/* Quick fixes (src/studio/QuickFix.tsx): the clip actions in the timeline toolbar, the crop frame, the Studio's tooltips. */
+
+/* the clip actions: after undo and redo, greyed until a clip is selected */
+.studio.el .qf-acts { display: flex; align-items: center; gap: 0; flex: none; }
+.studio.el .qf-acts .el-ib:disabled { opacity: .3; cursor: default; background: none; }
+.studio.el .qf-acts .el-ib.on { background: var(--el-raise-2); color: var(--el-ink); }
+.studio.el .qf-acts .el-ib.md { width: 28px; }
+/* only Split and Delete stay on the bar; the rest is behind the ⋯ (C2) */
+.qf-menu { position: fixed; z-index: 60; display: grid; min-width: 200px; }
+.qf-menu button { display: flex; align-items: center; justify-content: flex-start; gap: 10px !important; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.qf-menu kbd { margin-left: auto; font: 400 12px Inter, system-ui, sans-serif; color: var(--el-ink-2); }
+.qf-menu hr { border: 0; border-top: 1px solid var(--el-line-2); margin: 4px 0; }
+.qf-menu button.on svg { color: var(--el-blue, #3c83f6); }
+.qf-menu button:disabled { opacity: .4; cursor: default; }
+.qf-menu svg { width: 16px; height: 16px; flex: none; }
+.studio.el .qf-prog { margin: 0; }
+.studio.el .el-field.el-switch.qf-off { opacity: .4; cursor: default; }
+
+/* cropping: the whole picture, the part cut away dimmed, edges and corners to drag */
+.studio.el .qf-cropbox { position: absolute; overflow: hidden; pointer-events: auto; box-shadow: 0 0 0 calc(1px / var(--z, 1)) var(--el-blue); }
+.studio.el .qf-crop { position: absolute; cursor: move; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .55), inset 0 0 0 calc(1px / var(--z, 1)) #fff; }
+.studio.el .qf-third { position: absolute; background: rgba(255, 255, 255, .35); pointer-events: none; }
+.studio.el .qf-third.v1, .studio.el .qf-third.v2 { top: 0; bottom: 0; width: calc(1px / var(--z, 1)); }
+.studio.el .qf-third.v1 { left: 33.333%; }
+.studio.el .qf-third.v2 { left: 66.667%; }
+.studio.el .qf-third.h1, .studio.el .qf-third.h2 { left: 0; right: 0; height: calc(1px / var(--z, 1)); }
+.studio.el .qf-third.h1 { top: 33.333%; }
+.studio.el .qf-third.h2 { top: 66.667%; }
+/* handles sit inside the crop, so the picture's own edge never hides them: short white bars */
+.studio.el .qf-ch { position: absolute; --t: calc(3px / var(--z, 1)); --l: calc(18px / var(--z, 1)); }
+.studio.el .qf-ch::before, .studio.el .qf-ch::after { content: ""; position: absolute; background: #fff; border-radius: 1px; }
+.studio.el .qf-ch.n, .studio.el .qf-ch.s { width: calc(36px / var(--z, 1)); height: calc(14px / var(--z, 1)); margin-left: calc(-18px / var(--z, 1)); cursor: ns-resize; }
+.studio.el .qf-ch.n { margin-top: 0; }
+.studio.el .qf-ch.s { margin-top: calc(-14px / var(--z, 1)); }
+.studio.el .qf-ch.n::before, .studio.el .qf-ch.s::before { left: calc(9px / var(--z, 1)); width: var(--l); height: var(--t); }
+.studio.el .qf-ch.n::before { top: 0; }
+.studio.el .qf-ch.s::before { bottom: 0; }
+.studio.el .qf-ch.e, .studio.el .qf-ch.w { width: calc(14px / var(--z, 1)); height: calc(36px / var(--z, 1)); margin-top: calc(-18px / var(--z, 1)); cursor: ew-resize; }
+.studio.el .qf-ch.w { margin-left: 0; }
+.studio.el .qf-ch.e { margin-left: calc(-14px / var(--z, 1)); }
+.studio.el .qf-ch.e::before, .studio.el .qf-ch.w::before { top: calc(9px / var(--z, 1)); height: var(--l); width: var(--t); }
+.studio.el .qf-ch.w::before { left: 0; }
+.studio.el .qf-ch.e::before { right: 0; }
+.studio.el .qf-ch.nw, .studio.el .qf-ch.ne, .studio.el .qf-ch.sw, .studio.el .qf-ch.se { width: calc(18px / var(--z, 1)); height: calc(18px / var(--z, 1)); }
+.studio.el .qf-ch.nw, .studio.el .qf-ch.se { cursor: nwse-resize; }
+.studio.el .qf-ch.ne, .studio.el .qf-ch.sw { cursor: nesw-resize; }
+.studio.el .qf-ch.nw { margin: 0; }
+.studio.el .qf-ch.ne { margin: 0 0 0 calc(-18px / var(--z, 1)); }
+.studio.el .qf-ch.sw { margin: calc(-18px / var(--z, 1)) 0 0 0; }
+.studio.el .qf-ch.se { margin: calc(-18px / var(--z, 1)) 0 0 calc(-18px / var(--z, 1)); }
+.studio.el .qf-ch.nw::before, .studio.el .qf-ch.ne::before, .studio.el .qf-ch.sw::before, .studio.el .qf-ch.se::before { width: 100%; height: var(--t); }
+.studio.el .qf-ch.nw::after, .studio.el .qf-ch.ne::after, .studio.el .qf-ch.sw::after, .studio.el .qf-ch.se::after { width: var(--t); height: 100%; }
+.studio.el .qf-ch.nw::before, .studio.el .qf-ch.nw::after, .studio.el .qf-ch.ne::before { top: 0; left: 0; }
+.studio.el .qf-ch.ne::after { top: 0; right: 0; }
+.studio.el .qf-ch.sw::before { bottom: 0; left: 0; }
+.studio.el .qf-ch.sw::after { top: 0; left: 0; }
+.studio.el .qf-ch.se::before { bottom: 0; right: 0; }
+.studio.el .qf-ch.se::after { top: 0; right: 0; }
+.studio.el .qf-cropdone { position: absolute; right: 8px; top: 8px; pointer-events: auto; transform-origin: top right; }
+
+/* Tooltips in the Studio (src/Tooltips.tsx): the name on the first line, the key under it, ElevenLabs' dark bubble */
+.tip.two { flex-direction: column; align-items: flex-start; gap: 2px; background: #262626; color: #fff; font: 500 12px/16px Inter, system-ui, sans-serif; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .075); box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+.tip.two kbd { font: 500 11px/14px Inter, system-ui, sans-serif; color: rgba(255, 255, 255, .53); }

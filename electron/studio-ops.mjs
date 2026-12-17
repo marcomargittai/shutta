@@ -6,6 +6,9 @@
  * Times are seconds. Clips are named by id (from GET /api/studio/edit, which also gives a plain summary).
  */
 
+import { applyCurve, CURVES, removeKey, scaleKeys, setKey, splitWarp } from "./warp.mjs";
+import { srcAt as warpSrcAt } from "./warp.mjs";
+
 const FPS = 30;
 const qf = (t) => Math.round(t * FPS) / FPS;
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -96,21 +99,51 @@ function reattach(e, ids) {
     }
   }
 }
-export function pack(e) {
+/** Does the main line close up by itself? Old edits (no setting) do; `magnetic: false` keeps gaps. */
+export const isMagnetic = (e) => e.magnetic !== false;
+/** Magnetic (or forced): end to end from 0. Not magnetic: gaps stay, only a clip that runs over the one before moves along. */
+export function pack(e, force = false) {
   const m = mainOf(e);
   if (!m) return;
+  const close = force || isMagnetic(e);
   const ms = e.clips.filter((c) => c.track === m).sort((a, b) => a.start - b.start);
   const ids = new Set(ms.map((c) => c.id));
   for (const c of e.clips) if (c.attach && (!ids.has(c.attach) || c.track === m)) delete c.attach;
   let t = 0;
   for (const c of ms) {
-    const d = t - c.start;
+    const to = close ? t : Math.max(t, c.start);
+    const d = to - c.start;
     if (Math.abs(d) > EPS) {
-      c.start = t;
+      c.start = to;
       for (const k of e.clips) if (k.attach === c.id) k.start = Math.max(0, k.start + d);
     }
-    t += c.dur;
+    t = c.start + c.dur;
   }
+}
+/** The main line's empty stretches (before its first clip and between clips), in order. */
+export function gapsOf(e) {
+  const m = mainOf(e);
+  const ms = e.clips.filter((c) => c.track === m).sort((a, b) => a.start - b.start);
+  const out = [];
+  let t = 0;
+  for (const c of ms) {
+    if (c.start - t > 0.5 / FPS) out.push({ a: t, b: c.start });
+    t = Math.max(t, c.start + c.dur);
+  }
+  return out;
+}
+/** Close the gap holding t: everything after it on the main line moves back by its length, with what is attached. */
+function closeGap(e, t) {
+  const g = gapsOf(e).find((x) => t >= x.a - EPS && t < x.b + EPS);
+  if (!g) return false;
+  const m = mainOf(e);
+  const by = g.b - g.a;
+  for (const c of e.clips)
+    if (c.track === m && c.start >= g.b - EPS) {
+      c.start = Math.max(0, c.start - by);
+      for (const k of e.clips) if (k.attach === c.id) k.start = Math.max(0, k.start - by);
+    }
+  return true;
 }
 /** Picture layers above the main line (a layer under it never shows): the same rule as model.ts liftLayers. */
 function liftLayers(e) {
@@ -132,6 +165,7 @@ export function summarize(edit, names = new Map()) {
   return {
     film: edit.film,
     length: +Math.max(0, ...edit.clips.map(end)).toFixed(3),
+    ...(isMagnetic(edit) ? {} : { magnetic: false, gaps: gapsOf(edit).map((g) => ({ from: +g.a.toFixed(3), to: +g.b.toFixed(3) })) }),
     touched: !!edit.touched,
     tracks: edit.tracks.map((t) => ({
       id: t.id,
@@ -157,6 +191,10 @@ export function summarize(edit, names = new Map()) {
           ...(c.fadeIn ? { fadeIn: c.fadeIn } : {}),
           ...(c.fadeOut ? { fadeOut: c.fadeOut } : {}),
           ...(c.speed && c.speed !== 1 ? { speed: c.speed } : {}),
+          ...(c.curve ? { speedCurve: c.curve.name ?? c.curve.pts } : {}),
+          ...(c.keepPitch ? { keepPitch: true } : {}),
+          ...(c.keys ? { keys: c.keys } : {}),
+          ...(c.opacity != null ? { opacity: c.opacity } : {}),
           ...(c.xin ? { transitionIn: c.xin } : {}),
           ...(c.grade && Object.keys(c.grade).some((k) => c.grade[k] != null) ? { grade: Object.fromEntries(Object.entries(c.grade).filter(([, v]) => v != null && v !== 0)) } : {}),
           ...(c.fx ? { fx: c.fx.name } : {}),
@@ -212,12 +250,18 @@ export function summarize(edit, names = new Map()) {
  * frame   { op, id, scale?, x?, y?, rot? }   (zoom 1 = fill, x/y shift in frame widths, rot in degrees)
  * camera  { op, id|ids, name: "push in"|"pull out"|"pan left"|"pan right"|"tilt up"|"tilt down"|"handheld"|"crash zoom"|"dutch turn"|"still" }
  *           or { op, id, from: frame, to: frame }   (the clip glides from one frame to the other)
- * speed   { op, id, speed }         (0.1..8; the shot's own sound follows)
+ * speed   { op, id, speed?, curve?: "Montage"|"Hero"|"Bullet"|"Jump cut"|"Flash in"|"Flash out"|[[x 0..1, speed 0.1..10], ...]|null,
+ *           keepPitch? }   (0.1..8, or a speed curve: its length follows from the curve; the shot's own sound follows)
+ * key     { op, id, prop, t, value, ease?: "linear"|"ease"|"in"|"out" }   (a keyframe: prop is tf.scale, tf.x, tf.y,
+ *           tf.rot, opacity, gain (linear), grade.<name>, fx.a..fx.d or crop.<edge>; t seconds from the clip's start;
+ *           value null removes the key there. Between keys the value eases, by the ease of the key before)
  * transition { op, id, kind: "dissolve"|"black"|"white"|"none", dur? }   (how a main-line shot comes in)
  * text    { op, value, at?, dur?, size?, x?, y?, mono?, color?, weight?, track? }   (a text card on a picture layer)
  * note    { op, t, text, x?, y?, path? }   (an annotation pinned at t seconds, at a spot x, y 0..1 on the picture; result: its id)
  * note-done   { op, id, done?: true|false, reply? }   (resolve an annotation, saying in reply what you changed)
  * note-remove { op, id }
+ * magnetic { op, on }              (on: the main line closes up, its gaps close; off: clips stay where they are put)
+ * gap     { op, at }                (close the main line's gap holding `at`; only when it is not magnetic)
  * sounds  { op, ids }               (keep only the sounds: each sound clip becomes one clip per sound in it, its silent
  *           stretches left out, each named after what the breakdown heard there; result: the new ids)
  *
@@ -225,7 +269,8 @@ export function summarize(edit, names = new Map()) {
  * a spot or a drawing on the picture. Fix what one asks, then resolve it with note-done and a short reply.
  *
  * The main line (the track the summary calls "main line") is magnetic: its clips always sit end to end from 0, in
- * order of start. A picture added there goes in at the nearest cut to `at` (how: "insert", the default), at the end
+ * order of start. Unless the summary says magnetic: false: then its clips stay where they are put and leave gaps (listed
+ * as gaps); a picture added or moved into a gap with room lands at its time, one put over other clips pushes them along. A picture added there goes in at the nearest cut to `at` (how: "insert", the default), at the end
  * ("append"), over what is there for its length ("replace"), or onto a layer above ("attach"); a shot brings its own
  * sound, attached to it. Everything off the main line is attached to the main-line clip under its start and moves
  * with it; removing a main-line clip takes what lies inside it.
@@ -254,7 +299,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
   const splitAt = (c, at) => {
     if (!(c.start + 1 / FPS < at && end(c) - 1 / FPS > at)) return null;
     const cut = at - c.start;
-    const n = { ...structuredClone(c), id: uid(), start: at, in: c.in + cut * (c.speed ?? 1), dur: c.dur - cut, fadeIn: 0 };
+    const n = { ...structuredClone(c), id: uid(), start: at, dur: c.dur - cut, fadeIn: 0 };
+    n.in = splitWarp(c, n, cut); // keyframes and a speed curve split at the cut too
     delete n.xin;
     if (c.tf2) {
       // a moving frame splits where it is at the cut
@@ -380,7 +426,12 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
           }
         }
         const c = { id: uid(), track: track.id, ...piece, start: qf(Math.max(0, at)) };
-        if (track.id === main()) {
+        const fits = (a, d) => a >= 0 && !edit.clips.some((x) => x.track === main() && x.start < a + d - 1e-3 && end(x) > a + 1e-3);
+        if (track.id === main() && !isMagnetic(edit) && how === "insert" && fits(c.start, c.dur)) {
+          // not magnetic: into the gap at its own time
+          edit.clips.push(c);
+          if (o.sound !== false) ownSound(c, m);
+        } else if (track.id === main()) {
           const ends = [0, ...edit.clips.filter((x) => x.track === track.id).map(end)];
           const last = Math.max(...ends);
           let t0 = how === "append" ? last : ends.reduce((p, q) => (Math.abs(q - at) < Math.abs(p - at) ? q : p), 0);
@@ -405,6 +456,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
           b = qf(num(o.to, "to"));
         need(b > a, "cut needs from before to");
         for (const t of [...edit.tracks]) clearRange(t.id, a, b);
+        // ripple: true closes the gap on every lane (what cutting words in the Script panel does)
+        if (o.ripple) for (const x of edit.clips) if (x.start >= b - 1e-3) x.start = Math.max(0, x.start - (b - a));
         break;
       }
       case "stack": {
@@ -455,7 +508,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         }
         // a main-line clip takes what is attached to it along; anything else attaches where it lands
         if (isMain(c)) {
-          if (c.start > was) c.start += 1e-3; // past the clip it was moved onto, so it sorts after it
+          const over = edit.clips.some((x) => x !== c && x.track === c.track && x.start < end(c) - 1e-3 && end(x) > c.start + 1e-3);
+          if (c.start > was && (isMagnetic(edit) || over)) c.start += 1e-3; // past the clip it was moved onto, so it sorts after it
           for (const k of edit.clips) if (k.attach === c.id) k.start = Math.max(0, qf(k.start + c.start - was));
         } else reattach(edit, [c.id]);
         break;
@@ -549,6 +603,62 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         c.tf = tf;
         break;
       }
+      case "fix": {
+        // quick fixes (src/studio/fixes.ts): crop {l,t,r,b} (0..0.95), flip {h,v}, mask {shape, x, y, w, h, rot,
+        // feather, invert}, blend (a mode), opacity, reverse (with its own sound unless sound: false), and clean-ups:
+        // stabilize, denoise, deflicker (pictures), noise (sound). null takes one off.
+        const c = clip(o.id);
+        const pic = c.kind !== "audio";
+        const BLENDS = ["normal", "multiply", "screen", "overlay", "soft-light", "darken", "lighten", "difference", "add"];
+        if (o.crop !== undefined) {
+          need(pic, `${c.name} is a sound`);
+          const k = {};
+          for (const e of ["l", "t", "r", "b"]) if (o.crop?.[e]) k[e] = Math.min(0.95, Math.max(0, num(o.crop[e], `crop.${e}`)));
+          c.crop = Object.keys(k).length ? k : undefined;
+        }
+        if (o.flip !== undefined) {
+          need(pic, `${c.name} is a sound`);
+          const f = typeof o.flip === "string" ? { h: o.flip.includes("h"), v: o.flip.includes("v") } : { h: !!o.flip?.h, v: !!o.flip?.v };
+          c.flip = f.h || f.v ? { ...(f.h ? { h: true } : {}), ...(f.v ? { v: true } : {}) } : undefined;
+        }
+        if (o.mask !== undefined) {
+          need(pic, `${c.name} is a sound`);
+          need(o.mask === null || ["rect", "ellipse", "linear", "mirror"].includes(o.mask.shape), "mask.shape: rect, ellipse, linear or mirror");
+          c.mask = o.mask ? { ...o.mask } : undefined;
+        }
+        if (o.blend !== undefined) {
+          need(pic, `${c.name} is a sound`);
+          need(o.blend === null || BLENDS.includes(o.blend), `blend: ${BLENDS.join(", ")}`);
+          c.mode = o.blend && o.blend !== "normal" ? o.blend : undefined;
+        }
+        if (o.opacity !== undefined) c.opacity = o.opacity === null || o.opacity >= 1 ? undefined : Math.max(0, num(o.opacity, "opacity"));
+        if (o.reverse !== undefined) {
+          const all = [c];
+          if (c.kind === "video" && o.sound !== false) for (const k of edit.clips) if (k.kind === "audio" && k.attach === c.id && k.film === c.film && Math.abs(k.start - c.start) < 2e-3 && Math.abs(k.dur - c.dur) < 2e-3) all.push(k);
+          for (const k of all) k.reverse = o.reverse ? true : undefined;
+        }
+        const clean = { ...(c.clean ?? {}) };
+        for (const k of pic ? ["stabilize", "denoise", "deflicker"] : ["noise"]) if (o[k] !== undefined) clean[k] = o[k] ? true : undefined;
+        c.clean = Object.values(clean).some(Boolean) ? clean : undefined;
+        break;
+      }
+      case "freeze": {
+        // freeze frame: the shot's picture at `at` (cut seconds) held for dur (2 s) as a still of its own, put in there
+        need(opts.freeze, "Freeze frames need the app running");
+        const at = qf(num(o.at, "at"));
+        const c = o.id ? clip(o.id) : edit.clips.find((x) => isMain(x) && x.kind === "video" && x.start <= at + 1e-6 && end(x) > at + 1e-6);
+        need(c && c.kind === "video" && isMain(c) && c.start <= at + 1e-6 && end(c) > at + 1e-6, "No main-line shot at that time");
+        const u = at - c.start;
+        const t = warpSrcAt(c, c.reverse ? c.dur - u : u);
+        const { src } = await opts.freeze(c.src, t);
+        const dur = qf(Math.max(1 / FPS, o.dur ?? 2));
+        splitAt(c, at);
+        shiftMain(at, dur);
+        const still = { id: uid(), track: c.track, kind: "still", film: c.film, src, in: qf(t), dur, start: at, name: `${c.name} · freeze` };
+        edit.clips.push(still);
+        o.result = still.id;
+        break;
+      }
       case "camera": {
         // a camera move on picture clips: a named one, or from (tf) and to (tf2) frames
         need(o.ids == null || Array.isArray(o.ids), "ids is a list of clip ids");
@@ -571,12 +681,35 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         // play a shot faster or slower (0.1..8): its length changes, its own sound follows
         const c = clip(o.id);
         need(c.kind === "video", "speed works on shots");
-        const v = Math.min(8, Math.max(0.1, num(o.speed, "speed")));
-        const span = c.dur * (c.speed ?? 1);
-        c.speed = v === 1 ? undefined : v;
-        c.dur = qf(Math.max(1 / FPS, span / v));
-        for (const k of edit.clips) if (k.attach === c.id && k.film === c.film && (k.kind === "audio" || k.alpha) && Math.abs(k.start - c.start) < 1e-3) ((k.speed = c.speed), (k.dur = c.dur));
+        const own = edit.clips.filter((k) => k.attach === c.id && k.film === c.film && (k.kind === "audio" || k.alpha) && Math.abs(k.start - c.start) < 1e-3);
+        if (o.curve !== undefined) {
+          const pts = o.curve === null ? null : typeof o.curve === "string" ? CURVES[Object.keys(CURVES).find((k) => k.toLowerCase() === o.curve.toLowerCase())] : o.curve;
+          need(pts === null || (Array.isArray(pts) && pts.length >= 2 && pts.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))), `curve: one of ${Object.keys(CURVES).join(", ")}, or [[x, speed], ...]`);
+          applyCurve(c, pts, typeof o.curve === "string" ? o.curve : undefined);
+          if (!pts) c.dur = qf(Math.max(1 / FPS, c.dur));
+        } else {
+          const v = Math.min(8, Math.max(0.1, num(o.speed, "speed")));
+          const span = c.dur * (c.speed ?? 1);
+          delete c.curve;
+          c.speed = v === 1 ? undefined : v;
+          const was = c.dur;
+          c.dur = qf(Math.max(1 / FPS, span / v));
+          scaleKeys(c, c.dur / was);
+        }
+        if (o.keepPitch !== undefined) c.keepPitch = !!o.keepPitch || undefined;
+        for (const k of own) ((k.speed = c.speed), (k.dur = c.dur), (k.curve = c.curve && structuredClone(c.curve)), (k.keepPitch = c.keepPitch));
         if (c.xin) c.xin = { ...c.xin, dur: Math.min(c.xin.dur, c.dur) };
+        break;
+      }
+      case "key": {
+        // a keyframe on one setting of a clip, at t seconds from its start
+        const c = clip(o.id ?? o.clip);
+        need(typeof o.prop === "string" && /^(tf\.(scale|x|y|rot)|opacity|gain|grade\.\w+|fx\.(a|b|cc|d)|crop\.\w+|mask\.\w+)$/.test(o.prop), "prop: tf.scale, tf.x, tf.y, tf.rot, opacity, gain, grade.<name>, fx.a..d crop.<edge> or mask.<field>");
+        const t = Math.min(c.dur, Math.max(0, num(o.t, "t")));
+        need(!(o.prop === "gain") || c.kind === "audio", "gain keys go on sound clips");
+        need(o.ease == null || ["linear", "ease", "in", "out"].includes(o.ease), "ease: linear, ease, in or out");
+        if (o.value === null) removeKey(c, o.prop, t);
+        else setKey(c, o.prop, qf(t), num(o.value, "value"), o.ease ?? undefined);
         break;
       }
       case "transition": {
@@ -624,6 +757,8 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         need(n, `No comment ${o.id}. The summary lists them under notes.`);
         if (o.done === false) delete n.done;
         else n.done = true;
+        // a drawing (src/draw) is answered: no longer pending
+        if (n.status) n.done ? (n.status = "done") : (n.status = "pending");
         if (o.reply != null) n.reply = String(o.reply).slice(0, 400);
         break;
       }
@@ -756,6 +891,20 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         if (o.look && typeof o.look === "object") edit.captions.look = o.look;
         break;
       }
+      case "magnetic": {
+        // keep storyline clips together (on) or let them sit anywhere with gaps (off); on closes the gaps
+        if (o.on === false) edit.magnetic = false;
+        else {
+          delete edit.magnetic;
+          pack(edit, true);
+        }
+        break;
+      }
+      case "gap": {
+        need(!isMagnetic(edit), "The main line is magnetic: it has no gaps");
+        need(closeGap(edit, num(o.at, "at")), `No gap on the main line at ${o.at}s (the summary lists gaps)`);
+        break;
+      }
       case "clear": {
         // an empty cut, its tracks kept: the start of a new film made from other films' shots
         edit.clips = [];
@@ -769,7 +918,7 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
         break;
       }
       default:
-        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear, order, note, note-done, note-remove`);
+        throw new OpError(`Unknown op ${o.op}: add, remove, move, trim, set, split, ripple, track, reset, cut, stack, take, keep, look, match, fx, frame, camera, speed, transition, text, name, clear, order, note, note-done, note-remove, magnetic, gap, captions, sounds, library, key`);
     }
   }
   // a cut started empty (a new film) keeps only the sound lanes its shots brought

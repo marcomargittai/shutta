@@ -1,6 +1,7 @@
+import { DrawerHandle } from "./DrawerHandle";
 import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 import { seedFor } from "./cosmosSeed";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import {
   align,
   bounds,
@@ -21,12 +22,13 @@ import {
   roomUnderWalls,
   hiddenOnBoard,
   filmOfSection,
+  cutOfSection,
   framesInOrder,
   orderFrames,
-  filmChains,
   wireWeight,
   anchor,
   wallWidth,
+  cardSize,
   type AlignMode,
 } from "./geometry";
 import { Icon } from "./icons";
@@ -35,7 +37,9 @@ import { hold as holdLoading, moved as viewMoved, pause as pauseLoading } from "
 import { setInstant, setPreviews } from "./previews";
 import { Item, small, src as fileSrc, type Handlers } from "./Item";
 import { activePlayer, clock, playerFor, setStepped } from "./Player";
-import { PIECE_MIME, Studio, type StudioVideo } from "./studio/Studio";
+import { PIECE_MIME, Studio, type EmbedApi, type StudioVideo } from "./studio/Studio";
+import { EditMode, type EditState } from "./EditMode";
+import "./editmode.css";
 import { exportCut } from "./studio/render";
 import { success } from "./Support";
 import { ThemeToggle } from "./theme";
@@ -45,16 +49,17 @@ import { Cursors, JoinDialog, People, SharePop, Welcome, getMe, sendPresence, us
 import type { Person } from "./live";
 import { DEFAULT_BEATS, SOUND_LINE, STRUCTURES, type Audio, type ShotStudy, type SoundStudy, type Version, type BoardFile, type BoardInfo, type Box, type Node, type Page, type Structure, type Tool, type TrashedPage, type View, type Wire, TRASH_DAYS } from "./types";
 import { following, onFileChange, onFocus, type Focus } from "./live";
-import { boardFollowsCut, cutFollowsBoard, filmOfCard, readCut } from "./filmSync";
-import { AssetsContext, type Asset } from "./Mentions";
-import { readingOrder, Sidebar, type CardTo } from "./Sidebar";
+import { asShot, boardFollowsCut, cutFollowsBoard, filmOfCard, readCut } from "./filmSync";
+import { AssetsContext, setMentionSource, type Asset } from "./Mentions";
+import { mentionIds, plainMentions, withMentionIds } from "./mentionText";
+import { readingOrder, Sidebar, type CardTo, type LeftTab, type Similar } from "./Sidebar";
 import { Review, type ReviewPart } from "./review/Review";
 import { mediaOf, type MediaScope } from "./review/scope";
 import { exportFiles, Strip } from "./Strip";
 import { Chat, signInClaude, type ChatMessage, type PastChat } from "./Chat";
 import { forBoard, shotFacts, STUDY_KEYS, studyLines } from "./soundStudy";
 import { ClaudePicker, Composer, costsCredits, type Draft, type Setup } from "./Composer";
-import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, DEFAULT_MODEL, fitSections, loadAccepted, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
+import { type CosmosProposal, type SoundProposal, cleanParams, contextFor, MODELS, DEFAULT_MODEL, fitSections, loadAccepted, lookOf, modelOf, withLook, placeRun, priceKey, ratio, readProposals, refsOf, takesFor, type BoardEdits, type CardProposal } from "./make";
 import { Viewer } from "./Viewer";
 import { useDismiss } from "./dismiss";
 import { copyText } from "./copy";
@@ -62,8 +67,32 @@ import { Tooltips } from "./Tooltips";
 import { SetupCheck } from "./Setup";
 import { projectTemplate } from "./templates";
 import { Wires } from "./Wires";
-import { MapAndZoom, ToolDock, type DockAction } from "./Dock";
+import { type DockAction } from "./Dock";
+import { AddNodeMenu, type AddId } from "./AddNode";
+import { MadeControls, NodeToolbar } from "./NodeBar";
+import { ChatBar } from "./ChatBar";
+import { NotesList } from "./FlowsPanels";
+import { FI } from "./flowIcons";
+import { deconstruct, flowOf, freshMade, inputsOf as portsOf, intentOf, kindOfTab, madeKind, soundKindOf, wordsOf, outFlowOf, POINTS_AT_SOURCE, refused, tabOfWire, wireFor, wireRule, type Landing, type MadeKind, type TabId, filmPart, firstModel, FLOW_OF, footOf, gives, isMade, KIND_OF, kindName, lacks, outputOf, roleOf, TAB_ROW, tabbed, tabsOf, takesContext, UTILITY, type Flow, type PortKind } from "./ports";
+import { firstTab, pictureThumb, probeFilm, stillOf, type Wired } from "./NodeTabs";
+import { openPictureEditor } from "./PictureEditor";
+import type { RunHow } from "./NodeChrome";
+import { fitSection, stemNode, textContext, toggleWall } from "./boardActs";
+import { ToolPick } from "./ToolPick";
+import type { Spawned, ToolAct, ToolsApi } from "./PictureTools";
+import { Pop } from "./Pop";
+import { PictureEditor, closePictureEditor, usePictureEditorId } from "./PictureEditor";
+import { takeSkills } from "./Skills";
+import { cleanEdits } from "./pictureEdits";
+import { setThemePref, useThemePref } from "./theme";
 import { clearDropTarget, markDropTarget, markDropTargetAt } from "./dropTarget";
+import { BoardDraw } from "./draw/BoardDraw";
+import { LivingPen } from "./draw/LivingPen";
+import { FeedbackButton } from "./Feedback";
+import { panelsSlideOut } from "./panelExit";
+import { overChat as overChatBox } from "./chatRefs";
+import { Storage } from "./Storage";
+import { layerExtra, waitForLayer, type LayerSpec } from "./draw/follow";
 
 /**
  * The film board: a free canvas per film, Forma's style in dark, Figma's controls. One board is one
@@ -73,6 +102,8 @@ import { clearDropTarget, markDropTarget, markDropTargetAt } from "./dropTarget"
 
 const fileApi = (name: string) => `/api/file?path=${encodeURIComponent(`boards/${name}.json`)}`;
 const uid = (type: string) => `${type}-${crypto.randomUUID().slice(0, 8)}`;
+/** Clip files measured by ffprobe (`GET /api/probe`), for cards that do not say how long they are. */
+const probedDur = new Map<string, number>();
 const clamp = (k: number) => Math.min(8, Math.max(0.02, k));
 /** What a change can touch: the nodes and wires, and the board's pages and name. */
 type Meta = { pages?: Page[]; name?: string; length?: number; beats?: string[]; trash?: TrashedPage[] };
@@ -113,6 +144,37 @@ function diff(a: State, b: State): Step {
   return step;
 }
 const empty = (s: Step) => !s.nodes.length && !s.wires.length && !s.order && !s.meta;
+
+/** What the left panel's find can narrow to (Shutta's kinds of thing). */
+export type FindOpts = { kind: "all" | "pages" | "sections" | "clips" | "pictures" | "notes" | "prompts" | "sound" | "links"; matchCase: boolean; whole: boolean };
+function inKind(n: Node, kind: FindOpts["kind"]) {
+  switch (kind) {
+    case "pages":
+      return false;
+    case "sections":
+      return n.type === "section";
+    case "clips":
+      return n.type === "video" || !!n.shot;
+    case "pictures":
+      return n.type === "image" && !n.shot;
+    case "notes":
+      return n.type === "note" || n.type === "text";
+    case "prompts":
+      return !!(n.prompt || n.made?.prompt);
+    case "sound":
+      return n.type === "audio" || !!(n.shot && (n.shot.words || n.shot.sounds));
+    case "links":
+      return n.type === "link" || n.type === "doc";
+    default:
+      return true;
+  }
+}
+function textHas(text: string, q: string, o: FindOpts) {
+  const hay = o.matchCase ? text : text.toLowerCase();
+  if (!o.whole) return hay.includes(q);
+  const esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}\\p{N}_])${esc}($|[^\\p{L}\\p{N}_])`, "u").test(hay);
+}
 
 /** Put one side of a step back onto the latest board. */
 function applyStep(step: Step, side: 1 | 2) {
@@ -291,7 +353,13 @@ function measure(url: string, video: boolean): Promise<{ w: number; h: number } 
   });
 }
 
+/** Floating chrome over the board: the wheel and a pinch over it still pan and zoom the board (round 9). */
+const FLOATING = ".fl-toolbar, .fl-tabs, .badges, .dw-pill, .dw-runall, .lp-home, .fl-chat, .fl-tools, .fl-group, .fl-corner, .fl-label, .dh, .sel-bar, .fl-sel, .node, .em-poster";
+/** Where the wheel scrolls what is under it instead: panels, menus, pop-ups, the Studio's own parts. */
+const PANELS = "aside, .fl-panel, .inspector, .sidebar, .pop, [role=menu], [role=dialog], [role=listbox], .menu, .cz, .cp-float, .st-tl, .st-lib, .studio .st-side";
 export function App() {
+  // panels slide out the way they slid in (src/panelExit.ts)
+  useEffect(() => panelsSlideOut(), []);
   const [boards, setBoards] = useState<BoardInfo[]>([]);
   const [listed, setListed] = useState(false);
   // A link can open a place: ?board=&page=&studio=&nodes=a,b (Claude opens the same Shutta in its own window this way)
@@ -533,22 +601,38 @@ function Canvas({
   // Claude beside the Studio: the board's chat, docked to the Studio's right edge
   const [studioChat, setStudioChat] = useState(() => localStorage.getItem("studio-chat") === "on");
   const studioCut = useRef<{ id: string; film: string; path: string } | null>(null);
+  /** The column beside the Studio: the conversation, or the open cut's annotations (the Studio draws those). */
+  const [studioPane, setStudioPane] = useState<"chat" | "notes">("chat");
   /** Media full screen over the Studio: the open film's clips, one by one, keep or skip (src/review/). */
   const [review, setReview] = useState<MediaScope | null>(null);
-  // The Studio full size or Review covers the board: it loads nothing meanwhile.
-  const covered = (!!studio && studioMode === "full" && !studioAway) || (!!review && !!studio);
+  /** Edit mode (src/EditMode.tsx): the Studio as a mode of the board, its film's section the viewer. */
+  const [edit, setEdit] = useState<EditState | null>(null);
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  /** The edited film's frame shape (the Studio says; until then a guess from its cards). */
+  const [editAr, setEditAr] = useState(16 / 9);
+  const editFit = useRef<() => void>(() => {});
+  /** What edit mode asks of the Studio (Space held, a card over the timeline): filled by the Studio. */
+  const editApi = useRef<EmbedApi | null>(null);
+  /**
+   * A film's Studio mounted ahead, out of sight, while its section is hovered: entering it then starts at once (the
+   * Studio, its engine and WebGL take a good part of a second to set up, which used to stall the first frames).
+   */
+  const [warm, setWarm] = useState<{ host: string; v: StudioVideo } | null>(null);
+  // The Studio full size or Review covers the board: it loads nothing meanwhile (in edit mode the board is the Studio's).
+  const covered = (!!studio && !edit && studioMode === "full" && !studioAway) || (!!review && !!studio);
   useEffect(() => pauseLoading(covered), [covered]);
   // the Studio as a window over the board: the board's pictures still come, one at a time, behind the Studio's media
   useEffect(() => (studio && !covered ? holdLoading() : undefined), [!!studio, covered]); // eslint-disable-line
   // under a full-size Studio the board neither plays nor draws: all of the Mac goes to the timeline
   useEffect(() => {
-    if (!studio || studioMode !== "full" || studioAway) return;
+    if (!studio || (studioMode !== "full" && !edit) || studioAway) return;
     const playing = [...document.querySelectorAll<HTMLVideoElement>(".world video")].filter((v) => !v.paused);
     for (const v of playing) v.pause();
     return () => {
       for (const v of playing) if (v.isConnected) void v.play().catch(() => {});
     };
-  }, [!!studio, studioMode, studioAway]); // eslint-disable-line
+  }, [!!studio, studioMode, studioAway, !!edit]); // eslint-disable-line
   const [keyOpen, setKeyOpen] = useState(false);
   const [dockH, setDockH] = useState(0);
   const [dockW, setDockW] = useState(0);
@@ -587,16 +671,31 @@ function Canvas({
   const [tool, setTool] = useState<Tool>("move");
   const [marquee, setMarquee] = useState<Box | null>(null);
   const [guides, setGuides] = useState<Guides>({});
-  const [draft, setDraft] = useState<{ from: string; x: number; y: number; to?: string } | null>(null);
+  const [draft, setDraft] = useState<{ from: string; x: number; y: number; to?: string; role?: string; tab?: string; no?: string; lift?: string } | null>(null);
   const [help, setHelp] = useState(false);
   const [ui, setUi] = useState(true);
   // The right panel shows the details of the one selected thing. × hides it for that thing only.
-  const [panel, setPanel] = useState(true);
+  const [panel, setPanel] = useState(false);
   // The panel opened by its own button (top right): stays open with nothing selected.
   const [pinned, setPinned] = useState(false);
   const [nav, setNav] = useState(() => localStorage.getItem("nav") !== "off");
+  /** The left rail's open tab (Layers, Cosmos, Pinterest; null: the rail alone), and what Find similar searches by. */
+  const [leftTab, setLeftTab] = useState<LeftTab | null>(() => {
+    const t = localStorage.getItem("leftTab");
+    return t === "none" ? null : t === "explore" || t === "cosmos" || t === "pinterest" ? "explore" : "layers";
+  });
+  // round 5 (B18): Explore follows the selection (a picture or clip selected searches for ones like it), on by default
+  const [exploreFollow, setExploreFollow] = useState(() => localStorage.getItem("exploreFollow") !== "off");
+  useEffect(() => localStorage.setItem("exploreFollow", exploreFollow ? "on" : "off"), [exploreFollow]);
+  useEffect(() => localStorage.setItem("leftTab", leftTab ?? "none"), [leftTab]);
+  const [similar, setSimilar] = useState<Similar | null>(null);
+  /** The section the left panel's Cosmos or Pinterest picks go into (one per Find similar). */
+  const railInto = useRef("");
   /** The panels' widths, dragged at their inner edge and remembered. */
   const [navW, setNavW] = useState(() => Number(localStorage.getItem("navW")) || 240);
+  /** What the drawer handles open again (src/DrawerHandle.tsx): the left card's last tab, the right panel's last use. */
+  const lastLeftTab = useRef<LeftTab | null>(null);
+  const lastRight = useRef<"claude" | "details">("claude");
   // one width for the right panel, Details or Claude alike, so switching tabs never moves the board
   const [panelW, setPanelW] = useState(() => Math.max(260, Number(localStorage.getItem("panelW")) || 300));
   useEffect(() => {
@@ -610,10 +709,47 @@ function Canvas({
   const widths = useRef({ navW, panelW });
   widths.current = { navW, panelW };
   const [search, setSearch] = useState<{ open: boolean; q: string; at: number; all?: boolean }>({ open: false, q: "", at: -1 });
+  /** The left panel's find field (a magnifier by Pages, or ⌘F) and what it searches: kinds, match case, whole words. */
+  const [finding, setFinding] = useState(false);
+  const [findOpts, setFindOpts] = useState<FindOpts>({ kind: "all", matchCase: false, whole: false });
   /** Every board, read once when "All projects" search is first used. */
   const [everywhere, setEverywhere] = useState<{ board: BoardInfo; file: BoardFile }[] | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; above?: number } | null>(null);
   const [zoomMenu, setZoomMenu] = useState(false);
+  /** The board's other right panels (Flows): its assets, or every annotation. Claude and Details are the others. */
+  /** The board's right panel: its Chat / Annotations tabs (like the Studio's column). */
+  const [boardPane, setBoardPane] = useState<"chat" | "notes">("chat");
+  // a card's annotation badge opens the Annotations tab (round 9)
+  useEffect(() => {
+    const go = () => (setBoardPane("notes"), setRightTab("claude"), setChatOpen(true));
+    window.addEventListener("shutta:annotations", go);
+    return () => window.removeEventListener("shutta:annotations", go);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The Add node menu: where it opened, where the new node goes, and the card a dropped wire came from. */
+  const [addMenu, setAddMenu] = useState<{ at: { x: number; y: number } | DOMRect; world: { x: number; y: number }; from?: string } | null>(null);
+  /** A card whose label is being renamed (Save as asset). */
+  const [naming, setNaming] = useState<string | null>(null);
+  /** The menus of the top right zoom button and the bottom right settings button. */
+  const [zoomAt, setZoomAt] = useState<DOMRect | null>(null);
+  const [settingsAt, setSettingsAt] = useState<DOMRect | null>(null);
+  const [storage, setStorage] = useState(false);
+  // the Mac menu's Storage and Add-ons… (⌘,) opens it too (electron/main.mjs)
+  useEffect(() => {
+    if (guest !== false) return;
+    const open = () => setStorage(true);
+    window.addEventListener("shutta:storage", open);
+    return () => window.removeEventListener("shutta:storage", open);
+  }, [guest]);
+  /** A nudge to put the cursor in the chat bar (/). */
+  const [barFocus, setBarFocus] = useState(0);
+  /** Annotate (C) with nothing selected: the next card you click gets an annotation. */
+  const [annotating, setAnnotating] = useState(false);
+  /** Draw (src/draw): C or the tool pill's pen; Esc or the pen again leaves it. Annotate became Draw (round 5). */
+  const [drawing, setDrawing] = useState(false);
+  const drawingRef = useRef(false);
+  drawingRef.current = drawing;
+  /** Where files picked from the Add node menu land. */
+  const addAt = useRef<{ x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   // The window's size, for drawing only the cards near the screen.
   const [screen, setScreen] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
@@ -633,7 +769,11 @@ function Canvas({
   const searchInput = useRef<HTMLInputElement>(null);
   /** ⌘F and the top bar's find button: search in the left panel's own field (the panel opens if it was hidden). */
   const startFind = useRef(() => {});
+  /** Keys the Flows frame answers (set each render, below): N or Tab adds a node, C annotates, / asks, ⌘J details. */
+  const flowKeys = useRef({ add: () => {}, annotate: () => {}, ask: () => {}, details: () => {} });
   const busy = useRef(false);
+  // round 6 (N5): startConnect as of the last render, for the wire-lift listener
+  const startConnectRef = useRef<(e: { clientX: number; clientY: number }, node: Node, lift?: Wire) => void>(() => {});
   /** The last pointer position on the canvas (screen), for paste; and where the last pastes went. */
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const pastes = useRef({ x: NaN, y: NaN, n: 0 });
@@ -662,8 +802,10 @@ function Canvas({
     if (n.type === "video" && isFilm(n.src)) return { id: n.id, film: n.src!, name: label(n) };
     // a film's section: its timeline
     if (n.type === "section") {
-      const whole = filmOfSection(n, nodes);
-      return whole && isFilm(whole.src) ? { id: whole.id, film: whole.src!, name: n.title || label(whole) } : null;
+      const cut = cutOfSection(n, nodes);
+      if (cut?.whole) return isFilm(cut.film) ? { id: cut.id, film: cut.film, name: n.title || label(cut.whole) } : null;
+      // a section of pictures and clips: a film of its own
+      return cut ? { id: cut.id, film: cut.film, name: n.title || "Film" } : null;
     }
     if ((n.type === "image" && n.shot && n.in) || (n.type === "sound" && n.in)) {
       const whole = nodes.find((k) => k.in === n.in && k.type === "video" && k.whole && isFilm(k.src));
@@ -676,6 +818,66 @@ function Canvas({
   const oneFilmIn = (sec: Node) => {
     const vids = nodes.filter((k) => k.in === sec.id && k.type === "video" && !k.whole && k.src && !k.src.startsWith("/"));
     return vids.length === 1 ? vids[0] : undefined;
+  };
+  /** A picture or a clip card (a film's whole-film player is not one). */
+  const isCard = (n: Node) => (n.type === "image" || (n.type === "video" && !n.whole)) && !!n.src && !n.src.startsWith("/");
+  /** The cards a section's cut is made of: a film's shot cards, or every picture and clip of a section that is a film of its own. */
+  const cardsOf = (sec: Node, all: Node[]) => {
+    const cut = cutOfSection(sec, all);
+    return cut?.whole ? framesInOrder(sec, all).filter((n) => n.type === "image" && n.shot) : cut ? framesInOrder(sec, all).filter(isCard).map(asShot) : [];
+  };
+  /** Is this card part of the cut of the section it sits in? */
+  const cardOfCut = (n: Node, all: Node[]) => {
+    const sec = n.in ? all.find((s) => s.id === n.in) : undefined;
+    const cut = sec && cutOfSection(sec, all);
+    return !!cut && (cut.whole ? n.type === "image" && !!n.shot : isCard(n));
+  };
+  /** A section's cards as the shots of its own cut, in reading order: a part of a film, a whole clip (or its good parts), a still. */
+  const sectionShots = (sec: Node) => {
+    const all = live.current.every;
+    const out: NonNullable<StudioVideo["make"]>["shots"] = [];
+    for (const n of framesInOrder(sec, all).filter((k) => k.src && !k.src.startsWith("/")).map(asShot)) {
+      const name = n.caption?.split(" ·")[0]?.split("\n")[0] || n.name || (n.type === "video" ? "Clip" : n.shot?.still ? "Still" : "Shot");
+      const film = filmOfCard(n);
+      if (!film) continue;
+      if (n.shot?.still) out.push({ kind: "frame", film: n.src!, in: 0, dur: Number(n.shot.seconds) || 2, name, thumb: n.src });
+      else if (n.type === "video") {
+        const dur = Number(n.duration) || 3;
+        for (const k of n.keep?.length ? n.keep : [{ in: 0, out: dur }]) out.push({ film, in: k.in, dur: Math.max(0.05, k.out - k.in), name, thumb: small(n.src!, 320, k.in + 0.1) });
+      } else if (Number(n.shot?.seconds) > 0) out.push({ film, in: Number(n.shot!.start) || 0, dur: Number(n.shot!.seconds), name, thumb: n.src });
+    }
+    return out;
+  };
+  /** A board card as a Studio piece (edit mode: a card dragged into the timeline). Null: it is not a clip or shot. */
+  /** A board card as a piece for the cut (edit mode, M7): pictures and clips, made sound, and notes or text as text cards. */
+  const pieceForCut = (n: Node): Piece | null => {
+    if ((n.type === "note" || n.type === "text") && n.text?.trim()) {
+      const said = n.type === "note" ? n.text.split("\n").filter((l) => l.trim()).join("\n").replace(/^#\s*/, "") : n.text;
+      return { kind: "frame", film: "", src: "", in: 0, dur: 2, name: said.split("\n")[0].slice(0, 40), said };
+    }
+    if (n.type === "audio" && n.src && !n.src.startsWith("/")) return { kind: "stem", film: n.src, src: n.src, in: 0, dur: Number(n.duration) || Number(n.say?.seconds) || 3, name: n.say?.text?.slice(0, 40) || n.name || "Sound" };
+    return pieceOfCard(n);
+  };
+  /** How long a clip card's file is when the node does not say: its player on the board, else ffprobe (asked ahead). */
+  const fileDur = (n: Node) => {
+    const v = document.querySelector<HTMLVideoElement>(`.world [data-id="${CSS.escape(n.id)}"] video`);
+    if (v && Number.isFinite(v.duration) && v.duration > 0) return v.duration;
+    if (!n.src) return 0;
+    const d = probedDur.get(n.src);
+    if (d == null) void probeFilm(n.src).then((p) => p?.duration && probedDur.set(n.src!, p.duration));
+    return d ?? 0;
+  };
+  const pieceOfCard = (n0: Node): Piece | null => {
+    if (!n0.src || n0.src.startsWith("/") || (n0.type !== "image" && n0.type !== "video")) return null;
+    const n = asShot(n0);
+    const film = filmOfCard(n);
+    const name = n.caption?.split(" ·")[0]?.split("\n")[0] || n.name || (n.type === "video" ? "Clip" : "Shot");
+    if (!film) return null;
+    if (n.shot?.still || (n.type === "image" && !(Number(n.shot?.seconds) > 0))) return { kind: "frame", film: n.src!, src: n.src!, in: 0, dur: Number(n.shot?.seconds) || 2, name, thumb: n.src };
+    // C4 (round 8): a clip card without `duration` (one dragged out of the Studio before round 8) is as long as its
+    // file, never a guessed 3 s (the rest played as a frozen frame)
+    if (n.type === "video") return { kind: "clip", film, src: film, in: n.keep?.[0]?.in ?? 0, dur: n.keep?.[0] ? n.keep[0].out - n.keep[0].in : Number(n0.duration) || fileDur(n0) || 3, name, thumb: small(n.src!, 320, 0.1) };
+    return { kind: "shot", film, src: film, in: Number(n.shot!.start) || 0, dur: Number(n.shot!.seconds), name, thumb: n.src };
   };
   /** The shots among these cards (from broken-down films), in reading order on the board: row by row, left to right. */
   const filmShots = (list: Node[]) => {
@@ -719,24 +921,126 @@ function Canvas({
    * A film with no edit of its own but cuts of it (Claude's "<id>~v2") opens its newest cut, not the bare clip;
    * opening the bare clip first and the cut a moment later used to leave two tabs.
    */
+  /** Which edit a film opens as (its own, its newest cut, or a section's cut made the first time). */
+  const resolveFilm = async (v: StudioVideo): Promise<StudioVideo> => {
+    if (v.make || v.id.includes("~")) return v;
+    try {
+      const { edits } = (await (await fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)).json()) as { edits: { id: string; name?: string; clips?: number; changed?: { at: number } }[] };
+      if (edits.some((e) => e.id === v.id)) return v;
+      // a section's own cut, opened the first time: made from its cards in reading order, under its own id
+      const sec = v.id.startsWith("cut-") ? live.current.every.find((n) => n.id === v.id.slice(4)) : undefined;
+      if (sec) return { ...v, make: { id: v.id, name: v.name, shots: sectionShots(sec) } };
+      // S2: the latest other cut of the film, but never an empty one (a "New cut" left blank opened as an empty
+      // timeline after the cards had flown into it): with none in hand the film's own cut opens
+      const cut = edits.filter((e) => e.id.startsWith(`${v.id}~`) && (e.clips ?? 1) > 0).sort((a, b) => (b.changed?.at ?? 0) - (a.changed?.at ?? 0))[0];
+      return cut ? { ...v, id: cut.id, name: cut.name ?? v.name } : v;
+    } catch {
+      return v;
+    }
+  };
   const openFilm = (v: StudioVideo) => {
     if (v.make || v.id.includes("~")) return void setStudio(v);
     const ticket = ++filmTicket.current;
-    void fetch(`/api/studio/edits?board=${encodeURIComponent(board)}`)
-      .then((r) => r.json())
-      .then(({ edits }: { edits: { id: string; name?: string; changed?: { at: number } }[] }) => {
-        if (ticket !== filmTicket.current) return;
-        if (edits.some((e) => e.id === v.id)) return void setStudio(v);
-        const cut = edits.filter((e) => e.id.startsWith(`${v.id}~`)).sort((a, b) => (b.changed?.at ?? 0) - (a.changed?.at ?? 0))[0];
-        setStudio(cut ? { ...v, id: cut.id, name: cut.name ?? v.name } : v);
-      })
-      .catch(() => ticket === filmTicket.current && setStudio(v));
+    void resolveFilm(v).then((r) => ticket === filmTicket.current && setStudio(r));
   };
   openStudio.current = (n) => {
-    const v = studioVideoOf(n);
+    const host = editHostOf(n);
+    const v = studioVideoOf(n) ?? (host ? studioVideoOf(host) : null);
     if (!v) return false;
-    openFilm(v);
+    if (!enterEdit(n, v)) openFilm(v);
     return true;
+  };
+  /**
+   * The board thing a node edits in: its film's section (a section that is a cut, or the one a card of a cut sits in),
+   * else a lone clip, which is its own viewer. Only on the page you are on.
+   */
+  const editHostOf = (n: Node): Node | undefined => {
+    const all = live.current.every;
+    const onPage = (x?: Node) => (x && (x.page ?? pages[0].id) === live.current.page ? x : undefined);
+    if (n.type === "section") return cutOfSection(n, all) ? onPage(n) : undefined;
+    const sec = n.in ? all.find((s) => s.id === n.in) : undefined;
+    // any picture, clip or sound inside a film's section opens that film (notes and text there still edit in place)
+    if (sec && cutOfSection(sec, all) && (cardOfCut(n, all) || n.whole || ["image", "video", "audio", "sound"].includes(n.type))) return onPage(sec);
+    if (n.type === "video" && !n.whole && n.src && !n.src.startsWith("/")) return onPage(n);
+    return undefined;
+  };
+  /** A clip card that is no part of a section's film (it would be its own timeline): a double-click opens its Details. */
+  const loneClip = (n: Node) => n.type === "video" && !n.whole && editHostOf(n)?.id === n.id;
+  /** Into edit mode on this node's film (or, already there, fit it again; another film: switch). False: not here. */
+  const enterEdit = (n: Node, v0 = studioVideoOf(n)): boolean => {
+    const host = editHostOf(n);
+    // a card of a film's section edits that section's cut (not the card's own film); a Claude cut asked for by id stays
+    const v = host && host.id !== n.id && !v0?.id.includes("~") ? (studioVideoOf(host) ?? v0) : v0;
+    if (!host || !v || guest) return false;
+    const cur = editRef.current;
+    if (cur && cur.host === host.id && cur.phase !== "exit") {
+      editFit.current();
+      return true;
+    }
+    // a guess at the frame's shape until the Studio says: the cards' own (a lone clip: its own)
+    const first = host.type === "section" ? cardsOf(host, live.current.every)[0] : host;
+    if (first && first.w > 0 && first.h > 0) setEditAr(first.w / first.h);
+    setSelected(new Set());
+    setEdit({ host: host.id, phase: "enter", from: cur ? cur.from : live.current.view, at: Date.now() });
+    // mounted ahead while hovered: the same Studio, already set up, simply comes into sight
+    const w = warmRef.current;
+    if (w && w.host === host.id && !v.id.includes("~")) setStudio(w.v);
+    else if (v.id.includes("~") || v.make) setStudio(v);
+    else openFilm(v);
+    return true;
+  };
+  const warmRef = useRef(warm);
+  warmRef.current = warm;
+  const studioRef = useRef(studio);
+  studioRef.current = studio;
+  // hovering a film's section for a moment (nothing open): its Studio is set up out of sight, when the Mac is idle
+  useEffect(() => {
+    const el = area.current;
+    if (!el || guest) return;
+    let t = 0,
+      at = "";
+    const onMove = (ev: PointerEvent) => {
+      if (studioRef.current || editRef.current || busy.current || ev.buttons) return;
+      const p = toWorld(ev.clientX, ev.clientY);
+      const all = live.current.every;
+      const sec = all
+        .filter((n) => n.type === "section" && (n.page ?? pages[0].id) === live.current.page && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && cutOfSection(n, all))
+        .sort((a, b) => a.w * a.h - b.w * b.h)[0];
+      const id = sec?.id ?? "";
+      if (id === at && (t || warmRef.current?.host === id)) return;
+      at = id;
+      clearTimeout(t);
+      t = 0;
+      if (!sec || warmRef.current?.host === id) return;
+      t = window.setTimeout(() => {
+        t = 0;
+        const v = studioVideoOf(sec);
+        if (!v) return;
+        const go = () =>
+          void resolveFilm(v).then((r) => {
+            // a cut made the first time is written when it opens: that waits for a real double-click
+            if (r.make || at !== id || studioRef.current || editRef.current) return;
+            setWarm({ host: id, v: r });
+          });
+        if ("requestIdleCallback" in window) requestIdleCallback(go, { timeout: 600 });
+        else go();
+      }, 260);
+    };
+    el.addEventListener("pointermove", onMove, { passive: true });
+    return () => (el.removeEventListener("pointermove", onMove), clearTimeout(t));
+  }, [board, guest, loaded]); // eslint-disable-line
+  // a warm Studio is laid out as in edit mode (so its timeline is where it will be), out of sight
+  useEffect(() => {
+    const on = !!warm && !edit && !studio;
+    document.body.classList.toggle("fb-edit-warm", on);
+    if (on) document.body.classList.add("fb-edit");
+    else if (!edit) document.body.classList.remove("fb-edit");
+  }, [warm, edit, studio]);
+  useEffect(() => setWarm(null), [board, pageId]);
+  /** Leave edit mode; `stay`: the camera stays where it is (a double-click on empty board, E2). */
+  const exitEdit = (stay = false) => {
+    const cur = editRef.current;
+    if (cur && cur.phase !== "exit") setEdit({ ...cur, phase: "exit", at: Date.now(), stay });
   };
   // Follow Claude: go where Claude is working. Its page, what it changed framed, its cut open in the Studio.
   const followed = useRef(0);
@@ -750,10 +1054,18 @@ function Canvas({
     const target = focus.page ?? shown[0]?.page ?? film?.page;
     if (target && pages.some((p) => p.id === target) && target !== live.current.page) goPage(target);
     const look = shown.length ? shown : film ? [all.find((n) => n.id === film.in) ?? film] : [];
-    if (look.length) setTimeout(() => frame(look), 60);
+    // a film to open: edit mode on its section frames it (the old full Studio only where there is no section)
+    if (look.length && !film) setTimeout(() => frame(look), 60);
     if (film) {
       const v = studioVideoOf(film);
-      if (v) setStudio(focus.studio!.includes("~") ? { id: focus.studio!, film: v.film, name: `${v.name} · Claude's cut` } : v);
+      const cv = v && (focus.studio!.includes("~") ? { id: focus.studio!, film: v.film, name: `${v.name} · Claude's cut` } : v);
+      if (cv)
+        setTimeout(() => {
+          if (!enterEdit(film, cv)) {
+            if (look.length) frame(look);
+            setStudio(cv);
+          }
+        }, 120);
     }
     if (focus.label) {
       setBusyNote(`Claude: ${focus.label}`);
@@ -784,6 +1096,7 @@ function Canvas({
   const open = { menu: !!menu, zoom: zoomMenu, help, search: search.open };
   const live = useRef({ nodes: shown, every: nodes, wires, view, selected, editing, tool, page: pageId, locked, open });
   live.current = { nodes: shown, every: nodes, wires, view, selected, editing, tool, page: pageId, locked, open };
+  setMentionSource(() => live.current.every);
 
   /* ----- File: load, live reload, save ----- */
   const retryLoad = useRef(0);
@@ -868,7 +1181,8 @@ function Canvas({
   }, [load, board]);
 
   useEffect(() => {
-    const t = setTimeout(() => localStorage.setItem(`view:${board}:${page}`, JSON.stringify(view)), 300);
+    // in edit mode the board keeps the view it had before (the film's framing is edit mode's own)
+    const t = setTimeout(() => localStorage.setItem(`view:${board}:${page}`, JSON.stringify(editRef.current?.from ?? view)), 300);
     return () => clearTimeout(t);
   }, [view, board, page]);
   useEffect(() => {
@@ -962,7 +1276,23 @@ function Canvas({
     const onWheel = (e: WheelEvent) => {
       // One rule for every panel, pop-up and list: the board only pans and zooms when the pointer is on the board.
       // Anywhere else the wheel scrolls what is under it (a pinch there does nothing, so the page never zooms).
-      const onBoard = e.target === el || (e.target instanceof Element && !!e.target.closest(".world") && !e.target.closest("textarea"));
+      // round 6 (N3): over a card, a field keeps the wheel only while it has the focus and really scrolls; a pinch
+      // always zooms the board
+      const field = e.target instanceof Element ? e.target.closest<HTMLElement>("textarea, input, [contenteditable]") : null;
+      const owns = !!field && !e.ctrlKey && (field === document.activeElement || field.contains(document.activeElement)) && field.scrollHeight > field.clientHeight + 1;
+      // round 9: floating chrome over the board (a node's toolbar, the pen's pill, tab rows, badges, the bottom bars and
+      // top groups) never holds the wheel: only panels, menus and things that really scroll keep it
+      const t = e.target instanceof Element ? e.target : null;
+      const panel = !!t?.closest(PANELS);
+      let scrolls = false;
+      for (let n: Element | null = t; n && n !== el && n !== document.body; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if ((/(auto|scroll)/.test(cs.overflowY) && n.scrollHeight > n.clientHeight + 1) || (/(auto|scroll)/.test(cs.overflowX) && n.scrollWidth > n.clientWidth + 1)) {
+          scrolls = true;
+          break;
+        }
+      }
+      const onBoard = e.target === el || (!!t && !owns && !panel && (!!t.closest(".world") || (!!t.closest(FLOATING) && (!scrolls || e.ctrlKey))));
       if (!onBoard) {
         if (e.ctrlKey) e.preventDefault();
         return;
@@ -981,7 +1311,14 @@ function Canvas({
       });
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    // chrome portalled out of the board (the pen's pill, Run N, the node toolbar when it lives on the body) pans it too
+    const outside = (e: WheelEvent) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (!t || el.contains(t) || !t.closest(FLOATING) || t.closest(PANELS) || document.querySelector(".canvas.covered")) return;
+      onWheel(e);
+    };
+    window.addEventListener("wheel", outside, { passive: false });
+    return () => (el.removeEventListener("wheel", onWheel), window.removeEventListener("wheel", outside));
   }, []);
 
   /** The view moves to a new place smoothly (fit, zoom to a card, the zoom buttons); a wheel or a drag stops it. */
@@ -1342,6 +1679,23 @@ function Canvas({
     let dy = 0;
     let moved = false;
     let mods = { alt: false, shift: false };
+    // edit mode: a card held over the timeline goes into the cut when let go (and stays where it was on the board)
+    let overTl = false;
+    let lastPt = { x: 0, y: 0 };
+    // round 5 (B16): one card dropped onto another goes INTO it: a picture into its Picture tab, a clip into Clip, a
+    // sound into Sound, text into Prompt (wired in, and that card shows the tab); the dragged card goes back to its place
+    const flowOfCard = (n: Node): Flow | null => (n.type === "audio" ? "sound" : n.type === "video" || (n.type === "image" && filmPart(n)) ? "clip" : n.type === "image" ? "picture" : n.type === "note" || n.type === "text" ? "text" : null);
+    const intoFlow = mode === "move" && sel.size === 1 && !e.altKey ? flowOfCard(node) : null;
+    let into: HTMLElement | null = null;
+    const intoAt = (x: number, y: number): HTMLElement | null => {
+      for (const el of document.elementsFromPoint(x, y)) {
+        const card = el.closest(".canvas .node[data-id]") as HTMLElement | null;
+        if (!card || moving.has(card.getAttribute("data-id")!)) continue;
+        if (card.classList.contains("section")) return null;
+        return card.matches(".image, .video, .audio") && !card.classList.contains("in-film") ? card : null;
+      }
+      return null;
+    };
     const apply = (list: Node[]) =>
       list.map((n) => {
         const o = origin.get(n.id);
@@ -1373,6 +1727,25 @@ function Canvas({
         if (mode === "move") area.current?.classList.add(clones.length ? "copying" : "moving");
       }
       moved = true;
+      lastPt = { x: ev.clientX, y: ev.clientY };
+      if (mode === "move") document.body.classList.toggle("chat-over", overChatBox(ev.clientX, ev.clientY));
+      if (mode === "move" && editApi.current && editRef.current?.phase === "on" && sel.size === 1) {
+        if (node.type === "video" && !node.duration) fileDur(node);
+        const p = pieceForCut(node);
+        overTl = !!p && editApi.current.over(p, ev.clientX, ev.clientY);
+        lastPt = { x: ev.clientX, y: ev.clientY };
+        area.current?.classList.toggle("into-cut", overTl);
+      }
+      if (intoFlow) {
+        let t = intoAt(ev.clientX, ev.clientY);
+        const tn = t ? live.current.every.find((n) => n.id === t!.getAttribute("data-id")) : undefined;
+        if (tn && refused(wireRule(node, tn, live.current.wires))) t = null;
+        if (t !== into) {
+          into?.classList.remove("drop-into");
+          t?.classList.add("drop-into");
+          into = t;
+        }
+      }
       if (mode === "move") {
         if (ev.shiftKey) {
           if (Math.abs(dx) > Math.abs(dy)) dy = 0;
@@ -1396,7 +1769,7 @@ function Canvas({
     // Cards dragged in, out of or within a wall: the walls they leave and enter make room as you drag (where the card
     // will land), the dragged cards stay under the pointer. A dragged section is left alone.
     // a film's section in auto layout behaves the same: its shots make room where the card will go
-    const stacks = (sec: Node | undefined, list: Node[]) => !!sec && sec.type === "section" && (!!sec.wall || (sec.flow !== false && !!filmOfSection(sec, list)));
+    const stacks = (sec: Node | undefined, list: Node[]) => !!sec && sec.type === "section" && (!!sec.wall || (sec.flow !== false && !!cutOfSection(sec, list)));
     const fromWalls = new Set([...moving].map((id) => start.find((n) => n.id === id)?.in).filter((id): id is string => !!id && stacks(start.find((n) => n.id === id), start)));
     const movingSection = [...moving].some((id) => all.find((n) => n.id === id)?.type === "section");
     let overWall = false;
@@ -1446,6 +1819,47 @@ function Canvas({
     window.addEventListener("keydown", cancel, true);
     const up = () => {
       stop();
+      into?.classList.remove("drop-into");
+      area.current?.classList.remove("into-cut");
+      const target = into && intoFlow ? live.current.every.find((n) => n.id === into!.getAttribute("data-id")) : undefined;
+      if (moved && target && intoFlow) {
+        setNodes(start);
+        // round 6: the same rule as a wire let go on the card's body (src/ports.ts wireRule)
+        const land = wireRule(node, target, live.current.wires);
+        if (refused(land)) return setError(land.no);
+        const one = ["start_frame", "end_frame", "image", "video", "source_video", "audio"].includes(land.label);
+        void commit((st) => ({
+          ...st,
+          // a single input (a frame, a card's sound): the new one replaces the one before
+          wires: [...st.wires.filter((w) => !(w.to === target.id && (w.from === node.id || (one && w.label === land.label)))), { id: uid("wire"), from: node.id, to: target.id, label: land.label, kind: land.kind }],
+          nodes: st.nodes.map((n) => (n.id === target.id ? { ...n, ...(land.tab && tabbed(n) && !(land.tab === "prompt" && isMade(n)) ? { view: land.tab === firstTab(n) ? undefined : land.tab } : {}), ...(n.made && !n.versions?.some((v) => v.src) && land.kind !== "text" ? { made: { ...n.made, refs: [...(n.made.refs ?? []).filter((r) => r !== node.id), node.id] } } : {}) } : n)),
+        }));
+        setSelected(new Set([target.id]));
+        if (land.tab) setReceipt(`Into its ${land.tab === "prompt" ? "Prompt" : land.tab[0].toUpperCase() + land.tab.slice(1)} tab`);
+        return;
+      }
+      document.body.classList.remove("chat-over");
+      // round 9: cards let go over Claude's chat or the chat bar go with the next message (the cards stay where they were)
+      if (moved && mode === "move" && overChatBox(lastPt.x, lastPt.y)) {
+        setNodes(start);
+        if (clones.length) setSelected(sel);
+        const cards = live.current.every.filter((n) => sel.has(n.id) && (n.src || n.text));
+        window.dispatchEvent(new CustomEvent("shutta:chat-cards", { detail: { x: lastPt.x, y: lastPt.y, cards: cards.map((n) => ({ id: n.id, src: n.type === "image" || n.type === "video" || n.type === "audio" ? n.src : undefined, name: n.name || n.caption || (n.text ?? "").split("\n")[0] || n.type, type: n.type })) } }));
+        return;
+      }
+      if (overTl && editApi.current) {
+        // into the cut, not across the board: the card goes back to its place (⌥: a copy), or leaves the board (a move,
+        // one ⌘Z with the cut; a card that stands for a clip of a cut stays, the cut is its own)
+        const p = pieceForCut(node);
+        setNodes(start);
+        if (clones.length) setSelected(sel);
+        if (p && editApi.current.drop(p, lastPt.x, lastPt.y) && !clones.length && !cardOfCut(node, live.current.every) && !node.whole) {
+          const api = editApi.current;
+          setSelected(new Set());
+          void commit((s) => ({ ...s, nodes: s.nodes.filter((n) => n.id !== node.id), wires: s.wires.filter((w) => w.from !== node.id && w.to !== node.id) })).then(() => api.linkBoard(true));
+        }
+        return;
+      }
       // A click (no drag) on one item of a multi-selection selects just that item, as in Figma.
       if (!moved && mode === "move" && !clones.length && sel.size > 1) setSelected(new Set([node.id]));
       // A click inside a selected section unselects it.
@@ -1467,16 +1881,16 @@ function Canvas({
         // the whole board (the hidden film players say which sections are films)
         const every = live.current.every;
         const after = withSections(clones.length ? [...every, ...finalClones] : apply(every));
-        const filmSec = (sid?: string) => (sid && filmOfSection(after.find((n) => n.id === sid) ?? ({} as Node), after) ? sid : undefined);
+        const filmSec = (sid?: string) => (sid && cutOfSection(after.find((n) => n.id === sid) ?? ({} as Node), after) ? sid : undefined);
         for (const id of moving) {
           const b = all.find((n) => n.id === id),
             a = after.find((n) => n.id === id);
-          if (!b || !a || b.type !== "image" || !b.shot || (b.in && moving.has(b.in))) continue;
+          if (!b || !a || !isCard(b) || (b.in && moving.has(b.in))) continue;
           const was = clones.length ? undefined : filmSec(b.in),
             now = filmSec(a.in);
           if (was) films.add(was);
           if (now) films.add(now);
-          if (was && was !== now) out.push(b);
+          if (was && was !== now && cardOfCut(b, all)) out.push(b);
         }
         if (out.length) {
           const from = all.find((n) => n.id === out[0].in);
@@ -1515,48 +1929,132 @@ function Canvas({
     settleTimer.current = window.setTimeout(() => el.classList.remove("settling"), 420);
   };
 
-  const startConnect = (e: RPointerEvent, node: Node) => {
-    e.stopPropagation();
+  /**
+   * Draw a wire from a card's output (round 6, N12, src/ports.ts wireRule). Let go on a tab: that input, by the rules
+   * (a picture into a real card's Picture tab is refused, a made clip's pictures go to its Clip tab). Let go on a card's
+   * body: the tab that makes sense, and the card shows that tab. Let go on empty board: a new undecided node there.
+   * `lift` (N5): a wire lifted off where it landed; let go elsewhere it moves there, on empty board it is removed.
+   */
+  const startConnect = (e: { clientX: number; clientY: number; stopPropagation?: () => void }, node: Node, lift?: Wire) => {
+    e.stopPropagation?.();
     busy.current = true;
-    // the card under the pointer (a card before a section, never the card it starts from): the wire snaps to it
-    const target = (x: number, y: number) => {
-      const under = document.elementsFromPoint(x, y).filter((el) => !el.closest(".wires"));
-      const card = (sel: string) => under.map((el) => el.closest(sel)).find((el) => el && el.getAttribute("data-id") !== node.id)?.getAttribute("data-id") ?? undefined;
-      return card(".node:not(.section)[data-id]") ?? card(".node.section[data-id]");
+    type Hit = { to?: string; role?: string; tab?: string; port?: HTMLElement; no?: string; land?: Landing; self?: boolean };
+    const wiresNow = () => (lift ? live.current.wires.filter((w) => w.id !== lift.id) : live.current.wires);
+    const target = (x: number, y: number): Hit => {
+      const under = document.elementsFromPoint(x, y).filter((el) => !el.closest(".wires") && !el.classList.contains("fl-reach"));
+      const slot = under.map((el) => el.closest<HTMLElement>("[data-slot]")).find(Boolean);
+      const port = slot ?? under.map((el) => el.closest<HTMLElement>(".fl-port.in[data-port]")).find(Boolean);
+      const card = (port ?? under.map((el) => el.closest<HTMLElement>(".node:not(.section)[data-id]")).find((el) => el && el.getAttribute("data-id") !== node.id))?.closest<HTMLElement>("[data-id]");
+      const id = card?.getAttribute("data-id") ?? (under.some((el) => el.closest(`[data-id="${CSS.escape(node.id)}"]`)) ? node.id : undefined);
+      if (id === node.id) return { self: true };
+      if (!id) return {};
+      const into = live.current.every.find((n) => n.id === id);
+      if (!into) return {};
+      const tab = slot ? null : port?.dataset.port === "context" ? "context" : ((port?.dataset.tab as TabId | undefined) ?? null);
+      const land = wireRule(node, into, wiresNow(), { tab, role: slot?.dataset.slot });
+      if (refused(land)) return { to: id, port: port ?? undefined, no: land.no };
+      return { to: id, role: land.label === "context" ? "context" : KIND_OF[land.kind], tab: land.tab ?? undefined, port: port ?? undefined, land };
     };
-    const move = (ev: PointerEvent) => setDraft({ from: node.id, ...toWorld(ev.clientX, ev.clientY), to: target(ev.clientX, ev.clientY) });
+    let last: Hit = {};
+    const peek = (id: string | null, tab: string | null) => window.dispatchEvent(new CustomEvent("shutta:peek-tab", { detail: { id, tab } }));
+    const move = (ev: PointerEvent) => {
+      const hit = target(ev.clientX, ev.clientY);
+      area.current?.classList.toggle("wire-no", !!hit.no);
+      if (hit.port !== last.port || hit.no !== last.no || hit.to !== last.to || hit.tab !== last.tab) {
+        // a refusing tab shakes once and does not light; a card that takes it shows the tab it would land on at once
+        if (hit.no && hit.port) {
+          hit.port.classList.remove("refuse");
+          void hit.port.offsetWidth;
+          hit.port.classList.add("refuse");
+          const el = hit.port;
+          setTimeout(() => el.classList.remove("refuse"), 400);
+        }
+        peek(hit.to && !hit.no && hit.tab ? hit.to : null, hit.to && !hit.no ? (hit.tab ?? null) : null);
+      }
+      last = hit;
+      setDraft({ from: node.id, ...toWorld(ev.clientX, ev.clientY), to: hit.no ? undefined : hit.to, role: hit.no ? undefined : hit.role, tab: hit.no ? undefined : hit.tab, no: hit.no, lift: lift?.id });
+    };
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", esc, true);
       busy.current = false;
+      area.current?.classList.remove("wire-no");
+      peek(null, null);
       setDraft(null);
       setTool("move");
     };
-    // Escape lets go of a wire you are drawing
+    // Escape lets go of a wire you are drawing (a lifted one goes back where it was)
     const esc = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;
       ev.preventDefault();
       ev.stopPropagation();
       stop();
     };
+    const start = { x: e.clientX, y: e.clientY };
     const up = (ev: PointerEvent) => {
       stop();
-      const to = target(ev.clientX, ev.clientY);
-      if (to && !live.current.wires.some((w) => w.from === node.id && w.to === to)) {
-        void commit((s) => ({
-          nodes:
-            node.type === "generate"
-              ? s.nodes.map((n) => (n.id === to && (n.type === "image" || n.type === "video") && !n.from ? { ...n, from: node.id, prompt: n.prompt ?? node.text, model: n.model ?? node.model } : n))
-              : s.nodes,
-          wires: [...s.wires, { id: uid("wire"), from: node.id, to }],
-        }));
+      const { to, no, land, self, port: onTab } = target(ev.clientX, ev.clientY);
+      // let go on its own card, or where it is refused: nothing changes (a lifted wire stays where it was)
+      if (no || self) return;
+      if (!to || !land) {
+        // a lifted wire let go on empty board: removed (one ⌘Z brings it back)
+        if (lift) {
+          if (!live.current.locked) void commit((s) => ({ ...s, wires: s.wires.filter((w) => w.id !== lift.id) }));
+          return;
+        }
+        // dropped on empty board (round 5, B20): a new made node right there, its kind not decided yet, wired from it
+        if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 24 && !live.current.locked) makeUndecided(node, toWorld(ev.clientX, ev.clientY));
+        return;
       }
+      if (live.current.locked) return;
+      const role = land.label;
+      const kind = land.kind;
+      // inputs that take one thing (a start or end frame, a model's single picture, clip or sound, a card's sound): a new
+      // wire replaces the one before; lists (references, a card's pictures, text) take more
+      const one = ["start_frame", "end_frame", "image", "video", "source_video", "audio"].includes(role);
+      void commit((s) => {
+        const base = lift ? s.wires.filter((w) => w.id !== lift.id) : s.wires;
+        const drop = (w: Wire) => w.to === to && (w.from === node.id ? w.label === role : one && w.label === role);
+        const gone = new Set(base.filter(drop).map((w) => w.from));
+        const wires = [...base.filter((w) => !drop(w)), { id: lift?.to === to && lift.label === role ? lift.id : uid("wire"), from: node.id, to, label: role, kind }];
+        const nodes = s.nodes.map((n) => {
+          if (n.id === lift?.to && n.id !== to && n.made && !n.versions?.some((v) => v.src)) return { ...n, made: { ...n.made, refs: (n.made.refs ?? []).filter((r) => r !== node.id) } };
+          if (n.id !== to) return n;
+          // the tab it landed on stays open (its own tab: no view kept); round 7: words let go on a made node's body do
+          // not turn it to its Prompt tab (it stays on the kind it makes, now Ready), only a drop on the tab itself does
+          const quiet = land.tab === "prompt" && isMade(n) && !onTab;
+          const view = land.tab && tabbed(n) && !quiet ? { view: land.tab === firstTab(n) ? undefined : (land.tab as NonNullable<Node["view"]>) } : {};
+          // once it has versions, its refs stay what the version on screen used, so a new input shows Rerun
+          if (!n.made || n.versions?.some((v) => v.src)) return { ...n, ...view };
+          const refs = (n.made.refs ?? []).filter((r) => !gone.has(r) || r === node.id).filter((r) => r !== node.id);
+          return { ...n, ...view, made: { ...n.made, refs: kind === "text" ? refs : [...refs, node.id] } };
+        });
+        return { ...s, nodes, wires };
+      });
+      if (land.tab && land.tab !== (live.current.every.find((n) => n.id === to)?.view ?? null)) setReceipt(`Into its ${land.tab === "prompt" ? "Prompt" : land.tab[0].toUpperCase() + land.tab.slice(1)} tab`);
+      // round 7 (I4): the node it landed on is selected, so its Run and model show
+      setSelected(new Set([to]));
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("keydown", esc, true);
   };
+  // round 6 (N5): a tab with a wire in it dragged away lifts that wire (src/NodeTabs.tsx Tabs)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ to: string; tab: TabId; x: number; y: number }>).detail;
+      if (live.current.locked) return;
+      const to = live.current.every.find((n) => n.id === d.to);
+      if (!to) return;
+      const w = [...live.current.wires].reverse().find((x) => x.to === d.to && tabOfWire(to, x, live.current.every.find((n) => n.id === x.from)) === d.tab);
+      const from = w && live.current.every.find((n) => n.id === w.from);
+      if (w && from) startConnectRef.current({ clientX: d.x, clientY: d.y }, from, w);
+    };
+    window.addEventListener("shutta:lift-wire", on);
+    return () => window.removeEventListener("shutta:lift-wire", on);
+  }, []);
+  startConnectRef.current = startConnect;
 
   /* ----- Keyboard: Figma's shortcuts ----- */
 
@@ -1633,7 +2131,7 @@ function Canvas({
         const gone = withChildren(ids, all);
         // shots deleted from a film (not the whole film): they leave its timeline too, so ask first
         const every = live.current.every;
-        const fromFilm = every.filter((n) => gone.has(n.id) && n.type === "image" && n.shot && n.in && !gone.has(n.in) && filmOfSection(every.find((s) => s.id === n.in) ?? ({} as Node), every));
+        const fromFilm = every.filter((n) => gone.has(n.id) && n.in && !gone.has(n.in) && cardOfCut(n, every));
         if (fromFilm.length && !window.confirm(`Delete ${fromFilm.length === 1 ? (fromFilm[0].caption?.split(" ·")[0] ?? "this shot") : `${fromFilm.length} shots`}?\n\nIt leaves the film's timeline too.`)) return;
         void commit((s) => ({ nodes: s.nodes.filter((n) => !gone.has(n.id)), wires: s.wires.filter((w) => !wireIds.has(w.id)) })).then(() => followCuts(every));
       } else if (mod && letter === "z") {
@@ -1677,12 +2175,21 @@ function Canvas({
       } else if (mod && letter === "f" && !e.shiftKey) {
         done();
         startFind.current();
-      } else if (mod && e.key === "\\") {
+      } else if (mod && e.key === "\\" && e.shiftKey) {
         done();
         setUi((u) => !u);
+      } else if (mod && (e.key === "\\" || code === "Backslash")) {
+        // ⌘\ shows or hides Structure (Flows); ⇧⌘\ hides everything but the board
+        done();
+        if (e.shiftKey) setUi((u) => !u);
+        else setNav((v) => !v);
       } else if (mod && letter === "j") {
         done();
-        toggleChat.current();
+        flowKeys.current.details();
+      } else if (mod && letter === "k" && !e.shiftKey) {
+        // Quick actions: ask Claude in the chat bar
+        done();
+        flowKeys.current.ask();
       } else if (mod && e.shiftKey && letter === "f") {
         done();
         setStrip((v) => !v);
@@ -1735,8 +2242,12 @@ function Canvas({
         setNodes((list) => list.map((x) => (moving.has(x.id) ? { ...x, x: x.x + dx, y: x.y + dy } : x)));
         clearTimeout(n.timer);
         n.timer = window.setTimeout(flushNudge, 350);
+      } else if (e.key === "Tab" && !mod && !e.shiftKey && !fixed) {
+        // Tab opens the Add node menu (Flows); shift-Tab steps back through the page's items
+        done();
+        flowKeys.current.add();
       } else if (e.key === "Tab" && !mod) {
-        // Tab and shift-Tab step through the page's items in reading order, like Figma.
+        // shift-Tab steps through the page's items in reading order, like Figma.
         done();
         const list = all.filter((n) => n.type !== "section").sort((p, q) => p.y - q.y || p.x - q.x);
         if (!list.length) return;
@@ -1748,7 +2259,8 @@ function Canvas({
         const sx = v.x + next.x * v.k;
         const sy = v.y + next.y * v.k;
         if (sx < 0 || sy < 0 || sx + next.w * v.k > r.width || sy + next.h * v.k > r.height) frame([next]);
-      } else if (e.key === "Enter" && ids.size === 1) {
+      } else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && ids.size === 1) {
+        // ⌘↵ is Run (the node's toolbar); Enter alone renames or edits
         done();
         setEditing([...ids][0]);
       } else if (e.key === "Escape") {
@@ -1759,7 +2271,8 @@ function Canvas({
           setZoomMenu(false);
           setHelp(false);
           setSearch({ open: false, q: "", at: -1 });
-        } else if (live.current.tool !== "move") setTool("move");
+        } else if (drawingRef.current) setDrawing(false);
+        else if (live.current.tool !== "move") setTool("move");
         else if (sel.size) {
           // Inside a section, Escape selects the section, like going up a layer in Figma.
           const one = sel.size === 1 ? all.find((n) => n.id === [...sel][0]) : undefined;
@@ -1774,22 +2287,19 @@ function Canvas({
         else if (code === "KeyH") setTool("hand");
         // the placing tools (the dock's keys): shift gives the variant (a wall)
         else if (code === "KeyF") setTool(e.shiftKey ? "wall" : "section");
-        else if (code === "KeyN" && !e.shiftKey) setTool("note");
+        else if (code === "KeyN" && !e.shiftKey) flowKeys.current.add();
         else if (code === "KeyT") setTool("text");
         else if (code === "KeyI") setTool("swatch");
         else if (code === "KeyX") setTool("connect");
-        else if (code === "KeyL" && ids.size) {
-          const allLiked = all.filter((n) => ids.has(n.id)).every((n) => n.liked);
-          void patchNodes(ids, () => ({ liked: !allLiked }));
-        } else if (code === "KeyR" && ids.size) {
+        // round 5 (B9): no star on the board any more (L does nothing; the data stays readable)
+        else if (code === "KeyR" && ids.size) {
           const allSkipped = all.filter((n) => ids.has(n.id)).every((n) => n.skipped);
           void patchNodes(ids, () => ({ skipped: !allSkipped }));
-        } else if (code === "KeyC" && ids.size === 1) {
-          setPanel(true);
-          setFocusComment((f) => f + 1);
+        } else if (code === "KeyC") {
+          flowKeys.current.annotate();
         } else if (e.key === "/") {
           e.preventDefault();
-          openChat.current();
+          flowKeys.current.ask();
         } else if (code === "KeyP" && ids.size === 1) {
           pickTake.current([...ids][0]);
         } else if (e.key === "?") setHelp((h) => !h);
@@ -1962,7 +2472,7 @@ function Canvas({
     const every = live.current.every;
     const sec = every.find((n) => n.id === secId);
     if (!sec) return;
-    const film = !!filmOfSection(sec, every);
+    const film = !!cutOfSection(sec, every);
     void commit((st) => {
       const s2 = st.nodes.find((n) => n.id === secId);
       if (!s2) return st;
@@ -2001,8 +2511,8 @@ function Canvas({
     }).then(() => {
       const after = live.current.every;
       const m = after.find((x) => x.id === nid);
-      const filmSec = (all: Node[], sid?: string) => (sid && filmOfSection(all.find((s) => s.id === sid) ?? ({} as Node), all) ? sid : undefined);
-      if (n.type === "image" && n.shot) {
+      const filmSec = (all: Node[], sid?: string) => (sid && cutOfSection(all.find((s) => s.id === sid) ?? ({} as Node), all) ? sid : undefined);
+      if (isCard(n)) {
         const was = copy ? undefined : filmSec(before, n.in),
           now = filmSec(after, m?.in);
         const films = [was, now].filter((x): x is string => !!x);
@@ -2048,7 +2558,7 @@ function Canvas({
   const byId = useMemo(() => new Map(shown.map((n) => [n.id, n])), [shown]);
   const everyId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
   // the chain through each film section's shots, in cut order (drawn, never saved); it follows every reflow
-  const chains = useMemo(() => filmChains(nodes.filter((n) => (n.page ?? pages[0].id) === pageId), outOfCut), [nodes, pages, pageId, outOfCut]);
+  // round 4: the thin chain lines between a film section's shot cards are no longer drawn (wires between nodes stay)
   // the edges of each card a wire already leaves or arrives at: no connect dot there
   const wiredSides = useMemo(() => {
     const out = new Map<string, string>();
@@ -2110,7 +2620,7 @@ function Canvas({
   }, [nodes, pages, pageId]);
   const nodeSel = useMemo(() => nodes.filter((n) => selected.has(n.id)), [nodes, selected]);
   const matches = useMemo(() => {
-    const raw = search.q.trim().toLowerCase();
+    const raw = findOpts.matchCase ? search.q.trim() : search.q.trim().toLowerCase();
     if (!search.open || !raw) return null;
     // "is:starred", "is:annotated" (or "is:commented"), "is:skipped" filter; the rest of the words search the text.
     const words = raw.split(/\s+/);
@@ -2119,10 +2629,11 @@ function Canvas({
     return new Set(
       shown
         .filter((n) => flags.every((f) => (f === "liked" || f === "starred" ? n.liked : f === "annotated" || f === "commented" ? n.comments?.length : f === "skipped" ? n.skipped : true)))
-        .filter((n) => !q || [n.title, n.text, n.caption, n.prompt, n.url, n.name && `@${n.name}`, ...(n.comments ?? []).map((c) => c.text)].some((t) => t?.toLowerCase().includes(q)))
+        .filter((n) => inKind(n, findOpts.kind))
+        .filter((n) => !q || [n.title, n.text, n.caption, n.prompt, n.made?.prompt, n.url, n.name && `@${n.name}`, n.say?.text, ...(n.comments ?? []).map((c) => c.text), ...(findOpts.kind === "sound" ? [n.shot?.words, n.shot?.sounds].map((x) => (x == null ? "" : String(x))) : [])].some((t) => t && textHas(t, q, findOpts)))
         .map((n) => n.id),
     );
-  }, [shown, search]);
+  }, [shown, search, findOpts]);
   const wide = useMemo(() => {
     const q = search.q.trim().toLowerCase();
     if (!search.open || !search.all || q.length < 2 || !everywhere) return [];
@@ -2454,10 +2965,10 @@ function Canvas({
       if (!r.ok || d.error) throw new Error(d.error ?? "Could not break the film down");
       const id = uid("section");
       // Top: the whole film (with controls) and the note. Then its sound as a timeline. Then every shot, in order.
-      const W = 240;
-      const per = 6;
+      // every shot at the one card size for its shape (round 20)
+      const { w: W, h: H } = cardSize(d.w / Math.max(1, d.h));
+      const per = Math.max(3, Math.round(1840 / (W + 24)));
       const inner = per * W + (per - 1) * 24;
-      const H = Math.round((W * d.h) / d.w);
       const page = where.id;
       const filmW = Math.round(inner * 0.62);
       const filmH = Math.round((filmW * d.h) / d.w);
@@ -2783,7 +3294,7 @@ function Canvas({
   const madeTarget = nodeSel.length === 1 && nodeSel[0].made ? nodeSel[0] : undefined;
   /* ----- Making pictures: one picture per request, its versions inside it ----- */
 
-  type MakeSpec = { prompt: string; look?: false; model?: string; kind?: "image" | "video"; params?: Record<string, string | number | boolean>; count?: number; refs?: string[]; target?: string; title?: string };
+  type MakeSpec = { prompt: string; look?: false; model?: string; kind?: "image" | "video"; params?: Record<string, string | number | boolean>; count?: number; refs?: string[]; target?: string; title?: string; layer?: LayerSpec };
 
   /**
    * What a request really runs: the user's own choices win (the model they picked, and every setting they set that this
@@ -2798,14 +3309,37 @@ function Canvas({
   };
 
   /** Start versions of a made picture with ElevenLabs; they fill in as they finish. */
-  const startVersions = async (nodeId: string, indices: number[], recipe: NonNullable<Node["made"]>, prompt: string) => {
+  const startVersions = async (nodeId: string, indices: number[], recipe0: NonNullable<Node["made"]>, prompt0: string, extra: { role: string; path: string }[] = []) => {
     const byId = new Map(live.current.every.map((n) => [n.id, n]));
+    // cards named in the words with Shift+click (round 7): the media ones are references like a wired one (no wire is
+    // drawn), a text card brings its words, and the tokens become plain labels for the model
+    const mentioned = mentionIds(prompt0).filter((id) => id !== nodeId && byId.has(id));
+    const recipe = mentioned.length ? { ...recipe0, refs: [...new Set([...(recipe0.refs ?? []), ...mentioned])] } : recipe0;
+    const prompt = plainMentions(prompt0, byId);
     const roles = modelOf(recipe.model)?.refs ?? ["images"];
     const list = roles.find((r) => r === "images" || r === "reference_images") ?? roles[0] ?? "images";
     const refs = (recipe.refs ?? [])
       .map((id) => byId.get(id))
-      .filter((n): n is Node => !!n && (n.type === "image" || n.type === "video") && !!n.src)
-      .map((n, i) => ({ role: recipe.kind === "video" && roles.includes("start_frame") && i === 0 ? "start_frame" : list, ...(n.generation ? { generation: n.generation } : { path: n.src }) }));
+      .filter((n): n is Node => !!n && (n.type === "image" || n.type === "video" || n.type === "audio") && !!n.src)
+      .map((n, i) => {
+        // a wire labelled with a role the model takes says it (a made clip's end frame, from the Studio's Make panel)
+        const wire = live.current.wires.find((w) => w.from === n.id && w.to === nodeId);
+        const said = wire?.label;
+        const role = said && roles.includes(said) ? said : recipe.kind === "video" && roles.includes("start_frame") && i === 0 ? "start_frame" : list;
+        // what the wire carries (round 4): a clip's frame into a picture input, a shot card's stretch of its film into
+        // a clip input, a film's (or a stem's) sound into a sound input; cut by generate.mjs
+        const flow = wire?.kind;
+        const part = filmPart(n);
+        // a clip's picture is its picked still (round 5, `still`), else its first frame
+        if (flow === "picture" && n.type === "video" && !n.generation) return { role, path: n.src, cut: { as: "picture", from: n.still ?? 0.1 } };
+        if (flow === "picture" && n.type === "image" && part && n.still !== undefined) return { role, path: part.film, cut: { as: "picture", from: n.still } };
+        if (flow === "clip" && n.type === "image" && part) return { role, path: part.film, cut: { as: "clip", from: part.from, to: part.to } };
+        if (flow === "sound" && n.type !== "audio" && part) return { role, path: part.film, cut: { as: "sound", from: part.from, to: part.to } };
+        if (flow === "sound" && n.type === "audio" && n.keep?.[0]) return { role, path: n.src, cut: { as: "sound", from: n.keep[0].in, to: n.keep[0].out } };
+        return { role, ...(n.generation ? { generation: n.generation } : { path: n.src }) };
+      })
+      // files a picture tool made for this run (the picture on a larger canvas, a marked area), round 4
+      .concat(extra as never[]);
     // The project's look goes with every picture (its pictures as style references, its note after the prompt), so
     // each round is anchored to the look itself and not only to the last take.
     const styled = recipe.look === false ? { refs, prompt, look: [] } : withLook(recipe.model, refs, prompt, recipe.refs ?? [], live.current.every);
@@ -2823,6 +3357,7 @@ function Canvas({
       });
     } catch (err) {
       if ((err as { code?: string }).code === "key") setKeyOpen(true);
+      else void loadAccepted(); // a refused model family leaves the pickers in this session
       const message = String((err as Error).message ?? err);
       await setVersions((v) => ({ ...v, status: "error", error: message, job: undefined }));
     }
@@ -2914,6 +3449,7 @@ function Canvas({
         shown: 0,
       };
       made.push(node);
+      if (spec.layer?.cut) waitForLayer(node.id, board, spec.layer);
       for (const id of refs) links.push({ id: uid("wire"), from: id, to: node.id });
     }
     if (!made.length) return [];
@@ -2938,7 +3474,7 @@ function Canvas({
       return { ...st, nodes: fitSections(nodes, [...grow]), wires: [...st.wires, ...links] };
     });
     setSelected(new Set(made.map((n) => n.id)));
-    for (const n of made) void startVersions(n.id, n.versions!.map((_, i) => i), n.made!, n.made!.prompt);
+    for (const n of made) void startVersions(n.id, n.versions!.map((_, i) => i), n.made!, n.made!.prompt, layerExtra(n.id, n.made!.model));
     return made;
   };
 
@@ -2992,6 +3528,711 @@ function Canvas({
     void patchNodes(new Set([node.id]), (n) => ({ shown: i, ...(v.src ? { src: v.src, generation: v.generation, ...(v.w && v.h ? { h: Math.round((n.w * v.h) / v.w) } : {}) } : {}) }));
   };
 
+  /* ----- Flows nodes: add a node, run a made node, change its model and settings ----- */
+
+  /** A new node on the board, selected; `at` is its centre (or, wired from a card, its left edge's middle). */
+  /**
+   * Round 5 (B20): a wire let go on empty board makes a made node there with its text field focused ("What should
+   * this become?"), wired from the source. Picture by default; its words decide on Run (src/ports.ts intentOf, then the
+   * small model). Created in one step, so ⌘Z takes the card and its wire away together; Esc on the untouched field too.
+   */
+  const shapeOf = (n: Node, kind: MadeKind, model?: string): Node => {
+    const text = n.made?.prompt ?? n.say?.text ?? "";
+    const { made: _m, say: _s, versions: _v, shown: _sh, ...rest } = n;
+    // a sound's "model" is its kind (round 7): an effect, music or a voice, from the words when not picked
+    const sk = model === "voice" || model === "music" || model === "effect" ? model : n.say?.kind ?? soundKindOf(`${text}\n${wiredWords(n.id)}`);
+    if (kind === "sound") {
+      // a card made from scratch (10 wide until shaped) gets a sound card's own width
+      const w = n.w < 200 ? 360 : n.w;
+      return { ...rest, type: "audio", say: { kind: sk, text }, w, h: Math.max(110, Math.round(w / 3)), view: n.view };
+    }
+    const k = kind === "clip" ? "video" : "image";
+    const m = modelOf(model) ?? modelOf(DEFAULT_MODEL[k])!;
+    const want = String(m.params?.find((p) => p.name === "aspect_ratio")?.default ?? (k === "video" ? "16:9" : "1:1"));
+    const size = cardSize(/^\d+:\d+$/.test(want) ? ratio(want) : 16 / 9);
+    return { ...rest, type: k, made: { prompt: text, model: m.id, kind: k, params: {}, refs: [] }, versions: [], shown: 0, ...size };
+  };
+  /** The wires into a reshaped node, given their roles again for its new kind (and model). */
+  const rewire = (wires: Wire[], n: Node, all: Node[]): Wire[] => {
+    const out: Wire[] = wires.filter((w) => w.to !== n.id);
+    for (const w of wires.filter((x) => x.to === n.id)) {
+      const from = all.find((x) => x.id === w.from);
+      const f = from ? wireFor(from, n, out) : null;
+      out.push(f ? { ...w, label: f.label, kind: f.kind } : w);
+    }
+    return out;
+  };
+  /** The words wired into a node as text (notes, Text nodes, prompts, a sound's description), for guessing its kind. */
+  const wiredWords = (id: string) =>
+    live.current.wires
+      .filter((w) => w.to === id && (w.kind === "text" || w.label === "text"))
+      .map((w) => live.current.every.find((x) => x.id === w.from))
+      .map((x) => (x ? wordsOf(x) : ""))
+      .filter(Boolean)
+      .join("\n");
+  /**
+   * Round 7 (I2): a wire let go on empty board. Words (text, a sound) need no new words: the tab is guessed from them
+   * (intentOf, then the small model while the card is untouched) and the card opens on it, Ready to make. A picture or
+   * clip brings no words: the card opens on its Prompt tab, its field focused, "What should this become?".
+   */
+  const makeUndecided = (from: Node, at: { x: number; y: number }) => {
+    if (locked) return;
+    const flow = outFlowOf(from);
+    const words = flow === "text" || flow === "sound" ? wordsOf(from) : "";
+    const guess: MadeKind = flow === "sound" ? "sound" : (intentOf(words) ?? "picture");
+    const asks = flow !== "text" && flow !== "sound";
+    const base: Node = { id: uid(guess === "sound" ? "audio" : guess === "clip" ? "clip" : "picture"), type: "image", page: live.current.page, x: Math.round(at.x), y: Math.round(at.y), w: 10, h: 10, undecided: true, ...(asks ? { view: "prompt" as const } : {}) };
+    const shaped = shapeOf({ ...base, made: { prompt: "", model: DEFAULT_MODEL.image, kind: "image", params: {}, refs: [] } }, guess, guess === "sound" ? soundKindOf(words) : undefined);
+    const n: Node = { ...shaped, y: Math.round(at.y - shaped.h / 2) };
+    const f = wireFor(from, n, []);
+    if (f && f.kind !== "text" && n.made) n.made.refs = [from.id];
+    putNode(n, f ? { from: from.id, to: n.id, label: f.label, kind: f.kind } : undefined);
+    if (asks) window.setTimeout(() => window.dispatchEvent(new CustomEvent("shutta:focus-prompt", { detail: { id: n.id } })), 60);
+    // the words did not say: the small model guesses once; it switches the card only while nobody touched it
+    else if (flow === "text" && !intentOf(words) && words.trim())
+      void fetch("/api/intent", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ text: words }) })
+        .then((r) => r.json())
+        .then((d: { kind?: MadeKind }) => {
+          const now = live.current.every.find((x) => x.id === n.id);
+          if (!d.kind || d.kind === "picture" || !now?.undecided || (now.made?.prompt ?? now.say?.text ?? "").trim() || madeKind(now) !== guess) return;
+          void setUndecidedKind(n.id, d.kind, d.kind === "sound" ? soundKindOf(words) : undefined, false);
+        })
+        .catch(() => {});
+  };
+  /**
+   * Round 7: ⌘↵ in a made node's prompt field is "done writing". A node whose kind is still a guess takes the kind its
+   * words (and what is wired in) ask for; then its kind's tab shows, Ready to make from the prompt.
+   */
+  const decideKind = async (id: string, typed: string) => {
+    const node = live.current.every.find((x) => x.id === id);
+    if (!node || locked || !isMade(node)) return;
+    if (!node.undecided) return void patchNodes(new Set([id]), () => ({ view: undefined }));
+    const words = [typed, wiredWords(id)].filter((x) => x.trim()).join("\n");
+    let kind = intentOf(typed) ?? intentOf(wiredWords(id));
+    if (!kind && live.current.wires.some((w) => w.to === id && outFlowOf(live.current.every.find((x) => x.id === w.from) ?? node) === "sound")) kind = "sound";
+    if (!kind && words.trim()) kind = ((await fetch("/api/intent", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ text: words }) }).then((r) => r.json()).catch(() => ({ kind: "picture" }))) as { kind?: MadeKind }).kind ?? "picture";
+    await setUndecidedKind(id, kind ?? madeKind(node), kind === "sound" ? soundKindOf(words) : undefined, true, "own");
+  };
+  /** The undecided node's kind (or model) switched by hand: its wires take their roles for the new kind. */
+  const setUndecidedKind = (id: string, kind: MadeKind, model?: string, decided = false, view?: TabId | "own") =>
+    commit((st) => {
+      const n = st.nodes.find((x) => x.id === id);
+      if (!n) return st;
+      // picked by hand: decided (its Run keeps it); from the words while typing: still undecided. Round 7: the open tab
+      // stays (Prompt stays Prompt, a kind tab becomes the new kind's own tab) unless one is asked for
+      const keep = view === "own" ? undefined : (view ?? (n.view === "prompt" ? "prompt" : undefined));
+      const next = { ...shapeOf(n, kind, model), undecided: decided ? undefined : true, view: keep };
+      return { ...st, nodes: st.nodes.map((x) => (x.id === id ? next : x)), wires: rewire(st.wires, next, st.nodes) };
+    }, decided ? "new" : "none"); // the words switching it while typing are not steps of their own: ⌘Z takes the card away
+  /** A wire's role switched from its input chip ("Shot 2 · start frame ▾"); an end frame needs a model that takes one. */
+  const setWireRole = (id: string, label: string, kind: Flow) =>
+    commit((st) => {
+      const w = st.wires.find((x) => x.id === id);
+      const to = w && st.nodes.find((x) => x.id === w.to);
+      if (!w || !to) return st;
+      let node = to;
+      let role = label;
+      if (label === "end_frame" && to.made && !(modelOf(to.made.model)?.refs ?? []).includes("end_frame")) {
+        const m = MODELS.video.find((x) => (x.refs ?? []).includes("end_frame") && (x.refs ?? []).includes("start_frame") && !x.utility);
+        if (m) node = { ...to, made: { ...to.made, model: m.id, params: cleanParams(m.id, to.made.params ?? {}) } };
+        else {
+          setError("This model takes no end frame: it goes in as a reference.");
+          role = portsOf(to).find((p) => p.kind === "picture" && p.role !== "start_frame")?.role ?? "images";
+        }
+      }
+      return { ...st, nodes: st.nodes.map((x) => (x.id === to.id ? node : x)), wires: st.wires.map((x) => (x.id === id ? { ...x, label: role, kind } : x)) };
+    });
+  /** Esc on an undecided node's untouched field: the card and its wire go, as if never made. */
+  const dropUndecided = (id: string) => commit((st) => ({ ...st, nodes: st.nodes.filter((x) => x.id !== id), wires: st.wires.filter((w) => w.to !== id && w.from !== id) }), "none");
+  /**
+   * The shot's description, read once from its picture by Claude when a node needs it as text (it cannot take the
+   * picture, or the words point at it) and it has none: saved as its `prompt`, so its Prompt tab shows it and it is reused.
+   */
+  const readShot = async (src: Node, onto: string, write = false): Promise<string> => {
+    const have = deconstruct(src);
+    const part = filmPart(src);
+    if (have || !src.src || (src.type !== "image" && src.type !== "video")) return have;
+    const working = (t: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: onto, text: t } }));
+    working(write ? "Writing its prompt…" : "Reading the shot…");
+    try {
+      // a clip or a shot card: the frame its picture is (its still), held as a picture Claude can look at
+      let picture = src.src;
+      if (part) {
+        const f = await fetch("/api/studio/freeze", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ src: part.film, t: stillOf(src) ?? part.from + 0.1 }) });
+        const d = (await f.json()) as { src?: string; error?: string };
+        if (!f.ok || !d.src) throw new Error(d.error ?? "Could not read its frame.");
+        picture = d.src;
+      }
+      const what = part ? "This is a frame of a film shot. Describe the shot as a prompt a video generator could use to make it again: subject, action, framing, camera, light, colour, style." : "Describe this picture as a prompt a generator could use to make it again: subject, framing, light, colour, style.";
+      const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction: `${what} One paragraph, only the prompt.`, context: "", pictures: [picture] }) });
+      const d = (await r.json()) as { text?: string; error?: string };
+      const text = d.text?.trim() ?? "";
+      if (!text && write) throw new Error(d.error ?? "Claude did not answer.");
+      if (text) await patchNodes(new Set([src.id]), () => ({ prompt: text, ...(write ? { view: "prompt" as const } : {}) }));
+      return text;
+    } catch (err) {
+      if (write) setError(String((err as Error).message ?? err));
+      return "";
+    } finally {
+      working(null);
+    }
+  };
+  const putNode = (n: Node, wire?: Omit<Wire, "id">) => {
+    setNodes((all) => [...all, n]);
+    const done = commit((s) => ({ ...s, nodes: [...s.nodes, n], wires: wire ? [...s.wires, { ...wire, id: uid("wire") }] : s.wires }));
+    setSelected(new Set([n.id]));
+    return done;
+  };
+  const addNode = (what: AddId, at: { x: number; y: number }, fromId?: string, prompt = "") => {
+    if (locked) return;
+    const from = fromId ? live.current.every.find((n) => n.id === fromId) : undefined;
+    // a new node never lands on another card or in a section's flow: it moves right until it is clear
+    const place = (w: number, h: number) => {
+      // round 8: made from a card (a clip tool): right beside it (or its section), never scanned far away
+      if (from) {
+        let outer: Node = from;
+        const every = live.current.every;
+        for (let p = from.in ? every.find((x) => x.id === from.in) : undefined; p; p = p.in ? every.find((x) => x.id === p!.in) : undefined) outer = p;
+        const room = live.current.nodes.filter((o) => o.page === from.page && (!o.in || o.type === "section"));
+        const spot = freeSpot(room, { x: (outer.id === from.id ? from.x + from.w : outer.x + outer.w) + 80, y: from.y, w, h });
+        return { x: Math.round(spot.x), y: Math.round(spot.y) };
+      }
+      const b = from ? { x: Math.round(at.x), y: Math.round(at.y - h / 2) } : { x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2) };
+      const others = live.current.nodes.filter((n) => n.page === live.current.page && !hiddenOnBoard(n, live.current.nodes));
+      for (let i = 0; i < 200; i++) {
+        const hit = others.find((n) => n.x < b.x + w + 40 && b.x < n.x + n.w + 40 && n.y < b.y + h + 104 && b.y - 40 < n.y + n.h + footOf(n) + 40);
+        if (!hit) break;
+        b.x = Math.round(hit.x + hit.w + 80);
+      }
+      return b;
+    };
+    const madeNode = (kind: "image" | "video", modelId?: string) => {
+      const m = modelOf(modelId) ?? modelOf(DEFAULT_MODEL[kind]);
+      if (!m) return;
+      const shape = m.params?.find((p) => p.name === "aspect_ratio");
+      const want = String(shape?.default ?? (kind === "video" ? "16:9" : "1:1"));
+      const aspect = want === "auto" || !/^\d+:\d+$/.test(want) ? (from && from.type !== "note" ? from.w / Math.max(1, from.h) : 16 / 9) : ratio(want);
+      // the one card size for its shape (a breakdown's shots of that shape are the same size)
+      const { w, h } = cardSize(aspect);
+      const n: Node = { id: uid(kind === "video" ? "clip" : "picture"), type: kind === "video" ? "video" : "image", page: live.current.page, ...place(w, h), w, h, made: { prompt, model: m.id, kind, params: {}, refs: [] }, versions: [], shown: 0, ...(prompt ? { view: "prompt" as const } : {}) };
+      const port = from ? roleOf(from, n, live.current.wires) : undefined;
+      if (port && port.kind !== "text") n.made!.refs = [from!.id];
+      const done = putNode(n, from && port ? { from: from.id, to: n.id, label: port.role, kind: FLOW_OF[port.kind] } : undefined);
+      // a tool that needs no words (Upscale) starts at once: the node is there, wired, loading
+      if (from && port && !prompt && modelOf(m.id)?.utility) void done.then(() => runMade(n, "one", ""));
+    };
+    const soundNode = (kind: "voice" | "effect" | "music") => {
+      const n: Node = { id: uid("audio"), type: "audio", page: live.current.page, ...place(360, 110), w: 360, h: 110, say: { kind, text: prompt } };
+      putNode(n, from && outputOf(from) === "text" ? { from: from.id, to: n.id, label: "text", kind: "text" } : undefined);
+    };
+    if (what.startsWith("model:")) {
+      const id = what.slice(6);
+      const m = modelOf(id);
+      if (m) madeNode(m.kind, id);
+    } else if (what === "image-gen" || what === "edit-picture") madeNode("image", DEFAULT_MODEL.image);
+    else if (what === "video-gen") madeNode("video", DEFAULT_MODEL.video);
+    else if (what === "upscale-picture") madeNode("image", firstModel("image", [...UTILITY.upscalePicture]));
+    else if (what === "remove-bg") madeNode("image", firstModel("image", [...UTILITY.removeBackground]));
+    else if (what === "edit-clip") madeNode("video", firstModel("video", [...UTILITY.editClip]));
+    else if (what === "extend-clip") madeNode("video", firstModel("video", [...UTILITY.extendClip]));
+    else if (what === "upscale-clip") madeNode("video", firstModel("video", [...UTILITY.upscaleClip]));
+    else if (what === "speech") soundNode("voice");
+    else if (what === "effect") soundNode("effect");
+    else if (what === "music") soundNode("music");
+    else if (what === "upload" || what === "document") fileInput.current?.click();
+    else if (what === "note") add([{ type: "note", ...place(280, 140), w: 280, h: 140, text: "" }], true);
+    else if (what === "text-node") {
+      // a Text node: write in it, wire it into a picture or clip and it is their prompt
+      const n: Node = { id: uid("text"), type: "note", page: live.current.page, ...place(320, 180), w: 320, h: 180, plain: true, text: "" };
+      putNode(n);
+    }
+    else if (what === "section") add([{ type: "section", ...place(1200, 800), w: 1200, h: 800, title: "" }], true);
+    else if (what === "link") add([{ type: "link", ...place(440, 56), w: 440, h: 56, url: "", text: "" }], true);
+    else if (what === "colour") {
+      const grey = ["#d9d4cc", "#3a3632", "#8c9a88", "#3f5677", "#a89f91"];
+      const n = live.current.nodes.filter((x) => x.type === "swatch").length;
+      add([{ type: "swatch", title: "", color: grey[n % grey.length], ...place(200, 140), w: 200, h: 140 }]);
+    }
+  };
+  /** Open the Add node menu: at a point on screen (or above the + button), new nodes go to `world`. */
+  const openAdd = (at: { x: number; y: number } | DOMRect, world?: { x: number; y: number }, from?: string) => {
+    if (locked) return;
+    setMenu(null);
+    setAddMenu({ at, world: world ?? centre(), from });
+  };
+  /** Made nodes wired from this one: they run once it has its new version (Run from here). */
+  const downstream = (id: string) => [...new Set(live.current.wires.filter((w) => w.from === id).map((w) => w.to))].filter((x) => {
+    const n = live.current.every.find((k) => k.id === x);
+    return !!n && isMade(n);
+  });
+  const afterRun = useRef(new Map<string, { at: number; next: string[] }>());
+  /** A made sound (Speech, Sound effect, Music): made with ElevenLabs into this node. */
+  const runSound = async (node: Node, typed: string, read = new Map<string, string>()) => {
+    // what is wired in, in words: notes and Text nodes, a picture or clip as Claude read it, a sound by its own words
+    const wired = live.current.wires
+      .filter((w) => w.to === node.id && w.label === "text")
+      .map((w) => live.current.every.find((n) => n.id === w.from))
+      .map((n) => (n ? (n.text ?? read.get(n.id) ?? (n.made?.prompt || n.say?.text || n.prompt || deconstruct(n) || n.caption?.split("\n")[0])) : "") ?? "")
+      .filter(Boolean);
+    const text = [...wired, typed.trim()].filter(Boolean).join("\n\n");
+    if (!text) return setError(node.say?.kind === "voice" ? "Type what to say first." : "Describe the sound first.");
+    const say = { ...node.say!, text: typed.trim() || node.say!.text };
+    await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, say, status: "running" as const, error: undefined } : n)) }));
+    try {
+      const r = await fetch(`/api/make-sound?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ ...say, text }) });
+      const d = (await r.json()) as { src?: string; error?: string };
+      if (!r.ok || !d.src) throw new Error(d.error ?? "Could not make the sound");
+      await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, src: d.src, status: undefined, error: undefined } : n)) }), "none");
+    } catch (err) {
+      await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, status: "error" as const, error: String((err as Error).message ?? err) } : n)) }), "none");
+    }
+  };
+  /**
+   * Run a made node from its prompt band: its own prompt after the text of notes wired into it, its wired pictures and
+   * clips as references in their roles (the wire's label), through `startVersions` like every made picture.
+   */
+  const runMade = async (node: Node, how: RunHow, typed: string): Promise<void> => {
+    if (locked) return;
+    // round 7: the open tab is what Run makes; a guessed kind is kept from the first Run on
+    if (node.undecided) {
+      const kept = { ...node, undecided: undefined };
+      await commit((st) => ({ ...st, nodes: st.nodes.map((x) => (x.id === node.id ? { ...x, undecided: undefined } : x)) }), "none");
+      live.current = { ...live.current, every: live.current.every.map((x) => (x.id === node.id ? kept : x)) };
+      return runMade(kept, how, typed);
+    }
+    // the shot's description goes along as text where the node cannot take its medium, or the words point at it
+    const read = new Map<string, string>();
+    for (const w of live.current.wires.filter((x) => x.to === node.id)) {
+      const src = live.current.every.find((x) => x.id === w.from);
+      // a sound wired in as words: its description, written by Claude first when it has none (round 6)
+      if (src?.type === "audio" && (w.kind === "text" || w.label === "text")) {
+        const d = src.say?.text?.trim() || src.prompt?.trim() || (await describeSound(src));
+        if (d) read.set(src.id, d);
+        continue;
+      }
+      if (!src || (src.type !== "image" && src.type !== "video")) continue;
+      if (w.kind === "text" || POINTS_AT_SOURCE.test(typed)) {
+        const d = await readShot(src, node.id);
+        if (d) read.set(src.id, d);
+        if (d && w.kind !== "text" && !typed.includes(d)) typed = `${typed}\n\nLike this: ${d}`;
+      }
+    }
+    if (node.type === "audio") return void runSound(node, typed, read);
+    if (!node.made) return;
+    if (!setup?.key) return setKeyOpen(true);
+    const all = live.current.every;
+    const ws = live.current.wires.filter((w) => w.to === node.id);
+    // text flows in from notes and Text nodes, and (round 4) from a made node's prompt or a real shot's deconstruction
+    const notes = ws.filter((w) => w.label === "text" || w.kind === "text").map((w) => all.find((n) => n.id === w.from)).map((n) => n?.text ?? n?.url ?? (n?.made?.prompt || (n ? read.get(n.id) || deconstruct(n) || n.prompt || n.say?.text : "")) ?? "").filter(Boolean);
+    const own = typed.trim();
+    const prompt = [...notes, own].filter(Boolean).join("\n\n");
+    if (!prompt && !modelOf(node.made.model)?.utility) return setError("Write what to make first, in the node's prompt.");
+    const refs = ws
+      .filter((w) => w.label !== "text" && w.kind !== "text")
+      .map((w) => all.find((n) => n.id === w.from))
+      .filter((n): n is Node => !!n && (n.type === "image" || n.type === "video" || n.type === "audio") && !!n.src)
+      .map((n) => n.id);
+    const recipe = { ...node.made, prompt: own, refs };
+    const count = node.made.kind === "video" ? 1 : how === "four" ? 4 : 1;
+    const start = node.versions?.length ?? 0;
+    const used = ws.filter((w) => w.label).map((w) => `${w.from}:${w.label}`);
+    const fresh = Array.from({ length: count }, (): Version => ({ status: "queued", job: { id: "", kind: node.made!.kind, started: Date.now() }, ...(used.length ? { from: used } : {}) }));
+    await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, made: recipe, versions: [...(n.versions ?? []), ...fresh], shown: start } : n)) }));
+    if (how === "here") afterRun.current.set(node.id, { at: start, next: downstream(node.id) });
+    void startVersions(node.id, fresh.map((_, i) => start + i), recipe, prompt);
+  };
+  /**
+   * A stem row dragged out of a Sound tab (round 4): on the board it becomes a sound node of just that stem (its
+   * stretch of the film); onto another node's Sound tab it becomes that node's sound, a sound node beside it wired in.
+   */
+  const stemOut = (from: Node, stem: { name: string; src: string; from: number; to: number }, at: { x: number; y: number }, onto?: string) => {
+    if (locked) return;
+    const target = onto ? live.current.every.find((n) => n.id === onto) : undefined;
+    const spot = target ? { x: target.x - 420 + 160, y: target.y + target.h / 2 } : toWorld(at.x, at.y);
+    const n = { ...stemNode(stem, spot, live.current.page, uid("audio")), origin: from.id };
+    void commit((st) => {
+      // a Sound input takes one sound: a new one replaces the one before
+      const wires = target ? [...st.wires.filter((w) => !(w.to === target.id && (w.kind === "sound" || /audio/.test(w.label ?? "")))), { id: uid("wire"), from: n.id, to: target.id, label: "audio", kind: "sound" as const }] : st.wires;
+      const nodes = target ? st.nodes.map((x) => (x.id === target.id ? { ...x, view: "sound" as const } : x)) : st.nodes;
+      return { ...st, nodes: [...nodes, n], wires };
+    });
+    setReceipt(target ? `${stem.name} is now its sound` : `${stem.name}: a sound of its own`);
+  };
+  /**
+   * "Describe this sound" (round 5): a sound taken from a film gets a prompt written from what it is: its name, the
+   * words said in it, what the shot it came from says about its sound, and the film's own sound study for that stretch.
+   */
+  const describeSound = async (node: Node): Promise<string | undefined> => {
+    if (locked) return;
+    const working = (text: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: node.id, text } }));
+    const all = live.current.every;
+    const origin = node.origin ? all.find((x) => x.id === node.origin) : undefined;
+    const part = node.keep?.[0];
+    const facts = origin?.shot ? ["sound", "voice", "words", "sounds", "what"].filter((k) => origin.shot![k] !== undefined).map((k) => `${k}: ${String(origin.shot![k])}`) : [];
+    let study = "";
+    try {
+      const dir = node.src!.match(/^(.*?-studio)\//)?.[1];
+      const m = !dir ? null : (await fetch(`/files/${dir}/manifest.json`).then((r) => (r.ok ? r.json() : null))) as { sounds?: { name: string; t: number; d: number; what?: string; prompt?: string }[] } | null;
+      study = (m?.sounds ?? []).filter((x) => !part || (x.t < part.out && x.t + x.d > part.in)).map((x) => `${x.name}: ${x.prompt || x.what || ""}`).join("\n");
+    } catch {
+      /* no study: the facts alone */
+    }
+    const context = [`The sound is "${node.caption || "a sound"}"${part ? `, ${(part.out - part.in).toFixed(1)} s long` : ""}, taken from a film.`, ...facts, study].filter(Boolean).join("\n");
+    working("Listening...");
+    try {
+      const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction: "Write one prompt (one or two sentences) a sound generator could use to make this sound again. Only the prompt, nothing else.", context, pictures: [] }) });
+      const d = (await r.json()) as { text?: string; error?: string };
+      const text = d.text?.trim() || [node.caption, ...facts.map((f) => f.replace(/^\w+: /, ""))].filter(Boolean).join(". ");
+      if (!text) throw new Error(d.error ?? "Nothing to go on for this sound.");
+      await patchNodes(new Set([node.id]), () => ({ prompt: text, view: "prompt" as const }));
+      return text;
+    } catch (err) {
+      setError(String((err as Error).message ?? err));
+    } finally {
+      working(null);
+    }
+  };
+  /**
+   * Round 6 (N9, N10): a tool whose result is a NEW node (Remove background, Separate layers, any picture tool on a
+   * clip's still): the node is made at once beside the original, wired from it, with the loading state on it (the
+   * original never shows one). Then the tool fills it: a file (`done`), several (`many`: one node each), a model run as
+   * its first version (`model`), or it goes away again with the reason (`fail`).
+   */
+  const spawnFrom = (node: Node, note: string): Spawned => {
+    const id = uid("picture");
+    const all = live.current.nodes;
+    let outer: Node = node;
+    for (let p = node.in ? all.find((x) => x.id === node.in) : undefined; p; p = p.in ? all.find((x) => x.id === p!.in) : undefined) outer = p;
+    const room = all.filter((o) => o.page === node.page && (!o.in || o.type === "section"));
+    const spot = freeSpot(room, { x: (outer.id === node.id ? node.x + node.w : outer.x + outer.w) + 80, y: node.y, w: node.w, h: node.h });
+    const pending: Node = { id, type: "image", page: node.page, x: Math.round(spot.x), y: Math.round(spot.y), w: node.w, h: node.h, status: "running", job: { id: "", kind: "image", started: Date.now() }, origin: node.id };
+    const working = (text: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id, text } }));
+    const ready = commit((st) => ({ ...st, nodes: [...st.nodes, pending], wires: [...st.wires, { id: uid("wire"), from: node.id, to: id, label: "images", kind: "picture" as const }] })).then(() => window.setTimeout(() => working(`${note}...`), 30));
+    // the new node may land off screen: move the view the least it takes to show it whole (not under an open Studio,
+    // where the result shows in the Studio's own view and moving the board would send the film away)
+    if (!studio && !edit) {
+      const r = area.current?.getBoundingClientRect();
+      const v = live.current.view;
+      if (r) {
+        const pad = 40;
+        const sx = pending.x * v.k + v.x, sy = pending.y * v.k + v.y, sw = pending.w * v.k, sh = pending.h * v.k;
+        let dx = 0, dy = 0;
+        if (sx < pad) dx = pad - sx; else if (sx + sw > r.width - pad) dx = Math.max(pad - sx, r.width - pad - (sx + sw));
+        if (sy < pad) dy = pad - sy; else if (sy + sh > r.height - pad) dy = Math.max(pad - sy, r.height - pad - (sy + sh));
+        if (dx || dy) glide({ k: v.k, x: v.x + dx, y: v.y + dy });
+      }
+    }
+    const sizeOf = (src: string) =>
+      new Promise<{ w: number; h: number } | null>((ok) => {
+        const img = new Image();
+        img.onload = () => ok({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => ok(null);
+        img.src = small(src, 320);
+      });
+    const fill = async (src: string, cutout?: boolean, extra?: Partial<Node>) => {
+      const sz = await sizeOf(src);
+      return (n: Node): Node => ({ ...n, src, status: undefined, job: undefined, ...(cutout ? { bg: "transparent" } : {}), ...(sz ? { h: Math.round((n.w * sz.h) / Math.max(1, sz.w)) } : {}), ...extra });
+    };
+    return {
+      id,
+      done: (src, cutout, extra) =>
+        void ready.then(async () => {
+          const f = await fill(src, cutout, extra);
+          await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === id ? f(n) : n)) }), "none");
+          working(null);
+          setReceipt(`${note}: a picture beside it`);
+        }),
+      many: (srcs, cutout) =>
+        void ready.then(async () => {
+          const [first, ...rest] = srcs;
+          const f = await fill(first, cutout);
+          await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === id ? f(n) : n)) }), "none");
+          working(null);
+          if (rest.length) {
+            const made: Node[] = rest.map((src, i) => ({ id: uid("layer"), type: "image", page: node.page, x: pending.x + (node.w + 40) * (i + 1), y: pending.y, w: node.w, h: node.h, src, origin: node.id, ...(cutout ? { bg: "transparent" } : {}) }));
+            await commit((st) => ({ ...st, nodes: [...st.nodes, ...made], wires: [...st.wires, ...made.map((m) => ({ id: uid("wire"), from: node.id, to: m.id, label: "images", kind: "picture" as const }))] }));
+          }
+          setReceipt(`${srcs.length} layer${srcs.length === 1 ? "" : "s"} beside it`);
+        }),
+      model: (model, prompt, refs, local) =>
+        void ready.then(async () => {
+          working(null);
+          if (!setup?.key) {
+            await commit((st) => ({ ...st, nodes: st.nodes.filter((n) => n.id !== id), wires: st.wires.filter((w) => w.to !== id) }), "none");
+            return setKeyOpen(true);
+          }
+          const recipe: NonNullable<Node["made"]> = { prompt, model, kind: "image", params: {}, refs: [], look: false };
+          // round 7 (P3): a local AI edit (Retouch, Select) shows the original in the new node at once, only its masked
+          // area shimmering, and only that area of the result lands on it (electron/retouch.mjs)
+          const v: Version = { status: "queued", job: { id: "", kind: "image", started: Date.now() }, prompt: note, ...(local ? { composite: local } : {}) };
+          await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === id ? { ...n, status: undefined, job: undefined, made: recipe, versions: [v], shown: 0, ...(local ? { src: local.base } : {}) } : n)) }), "none");
+          const role = modelOf(model)?.refs?.[0] ?? "images";
+          void startVersions(id, [0], recipe, prompt, refs.map((path) => ({ role, path })));
+          setReceipt(`${note}: making it beside the original`);
+        }),
+      fail: (msg) =>
+        void ready.then(async () => {
+          working(null);
+          await commit((st) => ({ ...st, nodes: st.nodes.filter((n) => n.id !== id), wires: st.wires.filter((w) => w.to !== id) }), "none");
+          setError(msg);
+        }),
+    };
+  };
+  /**
+   * A picture or clip tool's result (round 4, src/PictureTools.tsx): a new version of the node (the file it had stays
+   * as the first version), a run on a model as a new version, new nodes beside it (Separate layers), a made node wired
+   * from it (Animate, Edit, Extend, Upscale a clip), a cut-out, or the timeline.
+   */
+  const toolAct = async (node: Node, a: ToolAct) => {
+    if (locked) return;
+    const base = (n: Node): Version[] => (n.versions?.length ? n.versions : n.src ? [{ src: n.src, ...(n.generation ? { generation: n.generation } : {}) }] : []);
+    const patchOne = (fn: (n: Node) => Partial<Node>, how?: "none") => commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, ...fn(n) } : n)) }), how);
+    if (a.kind === "version") {
+      await patchOne((n) => ({ versions: [...base(n), { src: a.src, prompt: a.note }], shown: base(n).length, src: a.src, generation: undefined }));
+      return setReceipt(`${a.note}: a new version`);
+    }
+    if (a.kind === "model") {
+      if (!setup?.key) return setKeyOpen(true);
+      const role = modelOf(a.model)?.refs?.[0] ?? "images";
+      const at = base(node).length;
+      // a local edit (round 6) keeps the picture on screen while it runs; only its masked area shimmers
+      await patchOne((n) => ({ versions: [...base(n), { status: "queued", job: { id: "", kind: "image", started: Date.now() }, prompt: a.note, ...(a.local ? { composite: a.local } : {}) }], ...(a.local ? { shown: n.shown ?? Math.max(0, base(n).length - 1) } : { shown: base(n).length }) }));
+      void startVersions(node.id, [at], { prompt: a.prompt, model: a.model, kind: "image", params: {}, refs: [], look: false }, a.prompt, a.refs.map((path) => ({ role, path })));
+      return setReceipt(`${a.note}: making a new version`);
+    }
+    if (a.kind === "layers") {
+      const made: Node[] = a.srcs.map((src, i) => ({ id: uid("layer"), type: "image", page: node.page, x: node.x + (node.w + 40) * (i + 1), y: node.y, w: node.w, h: node.h, src, caption: `Layer ${i + 1}` }));
+      await commit((st) => ({ ...st, nodes: [...st.nodes, ...made], wires: [...st.wires, ...made.map((m) => ({ id: uid("wire"), from: node.id, to: m.id }))] }));
+      setSelected(new Set(made.map((m) => m.id)));
+      return setReceipt(`${made.length} layer${made.length === 1 ? "" : "s"} beside it`);
+    }
+    if (a.kind === "add") return addNode(a.what, { x: node.x + node.w + 90, y: node.y + node.h / 2 }, node.id);
+    if (a.kind === "edit-clip") return addNode(a.what, { x: node.x + node.w + 90, y: node.y + node.h / 2 }, node.id, a.prompt);
+    if (a.kind === "download" || a.kind === "sound" || a.kind === "prompt") return tabAct(node, a);
+    if (a.kind === "duplicate") return void window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", metaKey: true }));
+    if (a.kind === "timeline") return void openStudio.current(node);
+    if (a.kind === "replace") return replaceMedia(node);
+    if (a.kind === "cutout") {
+      const part = filmPart(node);
+      if (!part) return;
+      const working = (text: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: node.id, text } }));
+      // on its Picture tab (round 5): its still, cut out, is a PICTURE node of its own, wired from this clip's picture;
+      // round 6 (N9): the new node is there at once with the loading state on it, the clip never shows one
+      if (a.still) {
+        const h = spawnFrom(node, "Removing the background");
+        try {
+          const t = stillOf(node) ?? (node.type === "video" ? 0.1 : part.from);
+          const r = await fetch("/api/lift", { method: "POST", body: JSON.stringify({ board, src: part.film, t }) });
+          const d = (await r.json()) as { srcs?: string[]; error?: string };
+          if (!r.ok || !d.srcs?.[0]) throw new Error(d.error ?? "No subject found.");
+          h.done(d.srcs[0], true);
+        } catch (err) {
+          h.fail(String((err as Error).message ?? err));
+        }
+        return;
+      }
+      setReceipt("Cutting out the people...");
+      working("Cutting out...");
+      try {
+        const dur = Number.isFinite(part.to) ? part.to - part.from : Number(node.duration ?? 0);
+        const r = await fetch("/api/studio/cutout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ board, film: part.film, in: part.from, dur }) });
+        const d = (await r.json()) as { src?: string; error?: string };
+        if (!r.ok || !d.src) throw new Error(d.error ?? "Could not cut it out.");
+        if (node.type === "video") await patchOne((n) => ({ versions: [...base(n), { src: d.src, prompt: "Background removed" }], shown: base(n).length, src: d.src }));
+        else {
+          const spot = freeSpot(live.current.nodes.filter((o) => o.page === node.page && (!o.in || o.type === "section")), { x: node.x + node.w + 60, y: node.y, w: node.w, h: node.h });
+          const n: Node = { id: uid("clip"), type: "video", page: node.page, x: spot.x, y: spot.y, w: node.w, h: node.h, src: d.src, duration: dur, origin: node.id };
+          await commit((st) => ({ ...st, nodes: [...st.nodes, n], wires: [...st.wires, { id: uid("wire"), from: node.id, to: n.id, label: "reference_videos", kind: "clip" as const }] }));
+        }
+        setReceipt(node.type === "video" ? "Cut out: a new version" : "Cut out: a clip beside it");
+      } catch (err) {
+        setError(String((err as Error).message ?? err));
+      } finally {
+        working(null);
+      }
+    }
+  };
+  /**
+   * The toolbar's tools that follow the open tab (round 5, B21): Download what the tab shows, the Sound tab's tools
+   * and the Prompt tab's.
+   */
+  const tabAct = async (node: Node, a: Extract<ToolAct, { kind: "download" | "sound" | "prompt" }>) => {
+    const tab = node.view ?? firstTab(node);
+    const part = filmPart(node);
+    const name = (node.name || node.caption?.split("\n")[0] || kindName(node)).replace(/ · .*/, "");
+    const text = (node.made ? node.made.prompt : node.say ? node.say.text : node.type === "audio" ? node.prompt : deconstruct(node)) ?? "";
+    const piece = async (body: Record<string, unknown>) => {
+      const r = await fetch("/api/piece", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ name, ...body }) });
+      const d = (await r.json()) as { path?: string; error?: string };
+      if (!r.ok || !d.path) return setError(d.error ?? "Could not save it.");
+      setReceipt(`Saved to Downloads: ${d.path.split("/").pop()}`);
+    };
+    if (a.kind === "download") {
+      if (tab === "prompt") return text.trim() ? piece({ as: "text", text }) : setError("No text in this yet.");
+      if (tab === "picture") return part ? piece({ as: "picture", src: part.film, from: stillOf(node) ?? part.from }) : node.src ? piece({ as: "picture", src: node.src }) : undefined;
+      if (tab === "clip") return part ? piece({ as: "clip", src: part.film, from: part.from, ...(Number.isFinite(part.to) ? { to: part.to } : {}) }) : undefined;
+      if (node.type === "audio" && node.src) return piece({ as: "sound", src: node.src, from: node.keep?.[0]?.in ?? 0, ...(node.keep?.[0] ? { to: node.keep[0].out } : {}) });
+      return part ? piece({ as: "sound", src: part.film, from: part.from, ...(Number.isFinite(part.to) ? { to: part.to } : {}) }) : undefined;
+    }
+    if (a.kind === "prompt") {
+      if (a.what === "copy") return void copyText(text).then(() => setReceipt("Copied"));
+      if (a.what === "picture" || a.what === "clip") return addNode(a.what === "picture" ? "image-gen" : "video-gen", { x: node.x + node.w + 240, y: node.y + node.h / 2 }, undefined, text);
+      if (!text.trim()) return setError("No text to rewrite yet.");
+      const working = (t: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: node.id, text: t } }));
+      working("Rewriting...");
+      try {
+        const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction: "Rewrite this prompt so a generator gets it right: clearer, concrete, the same intent. Only the prompt, nothing else.", context: text, pictures: [] }) });
+        const d = (await r.json()) as { text?: string; error?: string };
+        if (!r.ok || !d.text?.trim()) throw new Error(d.error ?? "Claude did not answer.");
+        const t = d.text.trim();
+        await patchNodes(new Set([node.id]), (n) => (n.made ? { made: { ...n.made, prompt: t } } : n.say ? { say: { ...n.say, text: t } } : { prompt: t }));
+      } catch (err) {
+        setError(String((err as Error).message ?? err));
+      } finally {
+        working(null);
+      }
+      return;
+    }
+    if (a.what === "describe") return describeSound(node);
+    if (a.what === "like") {
+      const said = node.prompt || (typeof node.shot?.sound === "string" ? node.shot.sound : "") || node.caption?.split("\n")[0] || "";
+      return addNode("effect", { x: node.x + node.w + 90, y: node.y + node.h / 2 }, node.id, said);
+    }
+    if (a.what === "isolate") {
+      setReceipt("In the timeline: select the sound clip, then Isolate this sound");
+      return void openStudio.current(node);
+    }
+    // split: a sound node for each of its film's stems, over this card's stretch, in a row under it
+    if (!part) return;
+    const dir = part.film.replace(/\.[^./]+$/, "") + "-studio";
+    const m = (await fetch(`/files/${dir}/manifest.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { stems?: { id: string; label: string; src: string; silent?: boolean }[] } | null;
+    const stems = (m?.stems ?? []).filter((x) => !x.silent);
+    if (!stems.length) return setError("No parts measured for this film yet: open it in the timeline once.");
+    const to = Number.isFinite(part.to) ? part.to : part.from + 600;
+    const made = stems.map((x, i) => ({ ...stemNode({ name: x.label, src: `${dir}/${x.src}`, from: part.from, to }, { x: node.x + 160 + (i % 3) * 340, y: node.y + node.h + 90 + Math.floor(i / 3) * 100 }, node.page ?? live.current.page, uid("audio")), origin: node.id }));
+    await commit((st) => ({ ...st, nodes: [...st.nodes, ...made] }));
+    setSelected(new Set(made.map((x) => x.id)));
+    setReceipt(`${made.length} parts under it`);
+  };
+  // Separate layers (round 7, P4, src/LayeredPicture.tsx): a layer dragged out of its layered node is a PNG picture of
+  // its own where it was let go, wired from the node; the layer hides in the node (⌥ keeps it). One step for ⌘Z.
+  useEffect(() => {
+    const out = (e: Event) => {
+      const d = (e as CustomEvent).detail as { id: string; layer: string; left: number; top: number; width: number; height: number; copy?: boolean };
+      const from = live.current.nodes.find((n) => n.id === d.id);
+      const it = from?.layers?.items.find((x) => x.id === d.layer);
+      const r = area.current?.getBoundingClientRect();
+      if (!from || !it || !r || locked) return;
+      const v = live.current.view;
+      const made: Node = { id: uid("layer"), type: "image", page: from.page, x: Math.round((d.left - r.left - v.x) / v.k), y: Math.round((d.top - r.top - v.y) / v.k), w: Math.max(20, Math.round(d.width / v.k)), h: Math.max(20, Math.round(d.height / v.k)), src: it.src, bg: "transparent", origin: from.id };
+      void commit((st) => ({
+        ...st,
+        nodes: [...st.nodes.map((n) => (n.id === from.id && n.layers && !d.copy ? { ...n, layers: { ...n.layers, items: n.layers.items.map((x) => (x.id === it.id ? { ...x, off: true } : x)) } } : n)), made],
+        wires: [...st.wires, { id: uid("wire"), from: from.id, to: made.id, label: "images", kind: "picture" as const }],
+      })).then(() => setSelected(new Set([made.id])));
+    };
+    window.addEventListener("shutta:layer-out", out);
+    return () => window.removeEventListener("shutta:layer-out", out);
+  });
+  // a tool at work shows on the card at once (round 5): a shimmer and what it does, until it is done
+  const toolsFor =(n: Node): ToolsApi => ({ board, run: (a) => void toolAct(n, a), busy: (t) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: n.id, text: t } })), fail: (t) => setError(t), spawn: (note) => spawnFrom(n, note) });
+  /** A Text node's Run: Claude answers its instruction (with what is wired in as context) into the node. */
+  const runText = async (node: Node, instruction: string) => {
+    if (locked) return;
+    const { context, pictures } = textContext(node, live.current.wires, live.current.every);
+    await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, ask: instruction, asking: true } : n)) }), "none");
+    try {
+      const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction: plainMentions(instruction, new Map(live.current.every.map((x) => [x.id, x]))), context, pictures }) });
+      const d = (await r.json()) as { text?: string; error?: string };
+      if (!r.ok || !d.text) throw new Error(d.error ?? "Claude did not answer.");
+      await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, ask: instruction, asking: undefined, text: d.text } : n)) }));
+    } catch (err) {
+      await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === node.id ? { ...n, asking: undefined } : n)) }), "none");
+      setError(String((err as Error).message ?? err));
+    }
+  };
+  /**
+   * Remake a real picture or clip (its tabs got new inputs): a made node beside it, from it (as its start frame or
+   * reference) and from what was wired into it, with its deconstruction prompt; the wires move over and it runs.
+   */
+  const remakeNode = async (node: Node, kind: "image" | "video") => {
+    if (locked || node.made) return;
+    if (!setup?.key) return setKeyOpen(true);
+    const m = modelOf(DEFAULT_MODEL[kind]);
+    if (!m) return setError("No model for that is open on this key.");
+    const all = live.current.every;
+    const ins = live.current.wires.filter((w) => w.to === node.id && w.label);
+    const size = cardSize(node.w / Math.max(1, node.h));
+    // beside it, outside its sections (a film's section would take the new picture into its cut)
+    let outer: Node = node;
+    for (let p = node.in ? all.find((x) => x.id === node.in) : undefined; p; p = p.in ? all.find((x) => x.id === p!.in) : undefined) outer = p;
+    const at = freeSpot(live.current.nodes.filter((n) => n.page === node.page && (!n.in || n.type === "section")), { x: outer.x + outer.w + 80, y: node.y, ...size });
+    const n: Node = { id: uid(kind === "video" ? "clip" : "picture"), type: kind === "video" ? "video" : "image", page: node.page, x: Math.round(at.x), y: Math.round(at.y), ...size, made: { prompt: deconstruct(node, kind), model: m.id, kind, params: {}, refs: [] }, versions: [], shown: 0 };
+    const wires: Wire[] = [];
+    // round 6: the same rules as a wire let go on the new node (src/ports.ts wireRule): itself as its picture or clip,
+    // then each input as what it carried (an end frame stays the end frame where the model takes one)
+    const own = node.src ? wireRule({ ...node, view: undefined }, n, wires) : undefined;
+    if (own && !refused(own)) wires.push({ id: uid("wire"), from: node.id, to: n.id, label: own.label, kind: own.kind });
+    for (const w of ins) {
+      const from = all.find((x) => x.id === w.from);
+      if (!from) continue;
+      const flow = flowOf(w, from);
+      const as: Node = { ...from, view: flow === "text" ? "prompt" : flow === "sound" ? "sound" : flow === "picture" && filmPart(from) ? "picture" : undefined };
+      const r = wireRule(as, n, wires, { role: w.label && portsOf(n).some((p) => p.role === w.label) ? w.label : undefined });
+      if (!refused(r)) wires.push({ id: uid("wire"), from: from.id, to: n.id, label: r.label, kind: r.kind });
+    }
+    const moved = new Set(ins.map((w) => w.id));
+    await commit((st) => ({ ...st, nodes: [...st.nodes, n], wires: [...st.wires.filter((w) => !moved.has(w.id)), ...wires] }));
+    setSelected(new Set([n.id]));
+    // the inputs as runMade reads them, before the board has drawn the new wires
+    const texts = wires.filter((w) => w.label === "text").map((w) => all.find((x) => x.id === w.from)).map((x) => (x ? (x.text ?? x.url ?? (x.made?.prompt || x.say?.text || deconstruct(x))) : "") ?? "").filter(Boolean);
+    const refs = wires.filter((w) => w.label !== "text").map((w) => w.from);
+    const recipe = { ...n.made!, refs };
+    const v: Version = { status: "queued", job: { id: "", kind, started: Date.now() }, from: wires.map((w) => `${w.from}:${w.label}`) };
+    await commit((st) => ({ ...st, nodes: st.nodes.map((x) => (x.id === n.id ? { ...x, made: recipe, versions: [v], shown: 0 } : x)) }), "none");
+    live.current = { ...live.current, wires: [...live.current.wires.filter((w) => !moved.has(w.id)), ...wires] };
+    void startVersions(n.id, [0], recipe, [...texts, recipe.prompt].filter(Boolean).join("\n\n"));
+  };
+  // Run from here: when a node's new version is in, what is wired from it runs next (and so on down the line).
+  useEffect(() => {
+    for (const [id, wait] of [...afterRun.current]) {
+      const n = nodes.find((x) => x.id === id);
+      const v = n?.versions?.[wait.at];
+      if (!n || v?.status === "error") afterRun.current.delete(id);
+      else if (v?.src && n.src) {
+        afterRun.current.delete(id);
+        for (const next of wait.next) {
+          const k = nodes.find((x) => x.id === next);
+          if (k) void runMade(k, "here", k.made?.prompt ?? k.say?.text ?? "");
+        }
+      }
+    }
+  }, [nodes]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A made node's model or one of its settings, from its toolbar; a node with nothing made yet takes the new shape. */
+  const setMadeModel = (node: Node, id: string) =>
+    void patchNodes(new Set([node.id]), (n) => (n.made ? { made: { ...n.made, model: id, params: cleanParams(id, n.made.params ?? {}) } } : {}));
+  const setMadeParam = (node: Node, name: string, value: string | number | boolean) =>
+    void patchNodes(new Set([node.id]), (n) => {
+      if (!n.made) return {};
+      const params = cleanParams(n.made.model, { ...(n.made.params ?? {}), [name]: value });
+      const reshape = name === "aspect_ratio" && !n.src && /^\d+:\d+$/.test(String(value));
+      return { made: { ...n.made, params }, ...(reshape ? { w: Math.round(Math.min(900, Math.max(160, n.h * ratio(value)))) } : {}) };
+    });
+  /** Replace a picture or clip's file with one from this Mac (the card keeps its place and width). */
+  const replaceMedia = (node: Node) => {
+    const pick = document.createElement("input");
+    pick.type = "file";
+    pick.accept = node.type === "video" ? "video/*" : "image/*";
+    pick.onchange = async () => {
+      const f = pick.files?.[0];
+      if (!f) return;
+      const [path, size] = await Promise.all([upload(f, board), mediaSize(f)]);
+      if (size.look) setInstant(path, size.look);
+      void patchNodes(new Set([node.id]), (n) => ({ src: path, h: Math.round((n.w * size.h) / Math.max(1, size.w)), generation: undefined }));
+    };
+    pick.click();
+  };
+
   /** Run a card: placeholders right away, then the takes fill in as ElevenLabs finishes them. */
   const runCard = async (cardOrId: Node | string) => {
     const card = typeof cardOrId === "string" ? live.current.every.find((n) => n.id === cardOrId) : cardOrId;
@@ -3031,6 +4272,7 @@ function Canvas({
       );
     } catch (err) {
       if ((err as { code?: string }).code === "key") setKeyOpen(true);
+      else void loadAccepted();
       const message = String((err as Error).message ?? err);
       await commit((st) => ({ ...st, nodes: st.nodes.map((n) => (mine.has(n.id) ? { ...n, status: "error" as const, error: message, job: undefined } : n)) }), "none");
     }
@@ -3231,6 +4473,11 @@ function Canvas({
       if (p.beat && !beats.includes(p.beat)) delete p.beat;
       if (p.src && !/^(media|public)\//.test(p.src)) delete p.src;
       // The movement prompt: Claude sends it as words; on a made picture it keeps where it came from.
+      // A picture's edits (the picture editor's rows): Claude sends the whole stack, cleaned and marked as its own.
+      if (Array.isArray(u.edits) && n.type === "image") {
+        const next = cleanEdits(u.edits, n.edits, "claude");
+        p.edits = next.length ? next : undefined;
+      }
       if (typeof u.motion === "string") p.motion = u.motion.trim() ? { ...(n.motion ?? {}), text: u.motion.trim() } : undefined;
       // Shot facts: merged into what is there, marked as Claude's until the user accepts them. Where a shot sits in its
       // film (start, seconds) and the measured words and loudness are never Claude's to change.
@@ -3453,10 +4700,27 @@ function Canvas({
   /** Where a Cosmos search for shots like n starts: its Cosmos id, else what it shows in words (its notes). */
   // Its Cosmos id (its own, its film's, or a picture it was made from) and always a few words (src/cosmosSeed.ts).
   const seedOf = (n: Node): CosmosSeed => seedFor(n, live.current.every);
-  const moreLike = (n: Node) => {
-    browseInto.current = "";
-    setCosmos({ seed: seedOf(n), from: n });
+  const moreLike = (n: Node, drawer = false) => {
+    // over the Studio: the drawer; on the board: the left panel's Cosmos tab, with a chip of what it searches by
+    if (drawer || covered) {
+      browseInto.current = "";
+      return setCosmos({ seed: seedOf(n), from: n });
+    }
+    const pic = n.versions?.[n.shown ?? 0]?.src ?? n.src;
+    railInto.current = "";
+    setSimilar({ seed: seedOf(n), from: n.id, thumb: filmPart(n) ? pictureThumb(n, 96) : pic && !/\.(pdf|svg)$/i.test(pic) ? small(pic, 96, n.type === "video" ? Number(n.shot?.start) || 0.5 : undefined) : undefined });
+    setLeftTab("explore");
+    setNav(true);
   };
+  // round 5 (B18): selecting one picture or clip opens Explore searching for ones like it (its switch turns this off)
+  const followOne = nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") && !!nodeSel[0].src && !nodeSel[0].whole ? nodeSel[0] : null;
+  useEffect(() => {
+    // round 6 (N14): selecting one picture or clip opens the left panel on Inspiration (the card too, when hidden) with
+    // ones like it; "Show similar when I select" turns this off. A double-click on empty board goes back to Layers.
+    if (!exploreFollow || !followOne || covered || dragging || (similar?.from === followOne.id && leftTab === "explore" && nav)) return;
+    const t = window.setTimeout(() => moreLike(followOne), 350);
+    return () => clearTimeout(t);
+  }, [followOne?.id, exploreFollow, covered, dragging]); // eslint-disable-line react-hooks/exhaustive-deps
   // a shot with no notes yet: Claude looks at it and writes them, so the search knows what to look for
   const askedFacts = useRef(new Set<string>());
   // No longer runs by itself: selecting one shot started a Claude turn over every frame of its film, which read as
@@ -3551,8 +4815,24 @@ function Canvas({
     );
   };
 
-  const ask = async (text: string, about?: Node, evenLocked = false, files?: string[]) => {
-    if (writing) return;
+  const ask = async (raw: string, about?: Node, evenLocked = false, files?: string[], stand?: string) => {
+    // round 9: a node shown at once for a drawing's result: Claude's first picture takes its place, or it goes
+    const settleStand = async (made: Node[]) => {
+      if (!stand) return;
+      const ph = live.current.every.find((n) => n.id === stand);
+      if (!ph) return;
+      const first = made[0];
+      await commit((st) => ({
+        ...st,
+        nodes: st.nodes.filter((n) => n.id !== stand).map((n) => (first && n.id === first.id ? { ...n, x: ph.x, y: ph.y } : n)),
+        wires: st.wires.filter((w) => w.to !== stand && w.from !== stand),
+      }));
+      window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: stand, text: null } }));
+    };
+    if (writing) return void settleStand([]);
+    // cards named with Shift+click (round 7) go along like the selection; Claude sees each one's label and id
+    const text = plainMentions(raw);
+    const mentionedNodes = mentionIds(raw).map((id) => live.current.every.find((n) => n.id === id)).filter((n): n is Node => !!n);
     // Links to films in the message go onto the board at once (Claude cannot open links; the board downloads them).
     // They land on the page the message names ("on teaser vids"), or the page you are on.
     const films = [...new Set(text.match(/https?:\/\/[^\s<>"'`)\]]+/g) ?? [])].map((l) => l.replace(/[.,;:!?]+$/, ""));
@@ -3568,7 +4848,7 @@ function Canvas({
     if (setup && !setup.agent.ready) {
       setRightTab("claude");
       setChatOpen(true);
-      return;
+      return void settleStand([]);
     }
     const pointedAt = about ?? target;
     // One picture or shot asked about: show where Claude's picture will land while it thinks
@@ -3597,7 +4877,7 @@ function Canvas({
       } else spot = freeSpot(live.current.nodes.filter((x) => x.page === one.page && (!x.in || x.type === "section")), { x: one.x + one.w + 60, y: one.y, w, h });
       setThinking({ page: one.page ?? pageId, x: Math.round(spot.x), y: Math.round(spot.y), w, h, from: one.id, ...(inSection ? { section: inSection.id, grown: grownBox } : {}) });
     }
-    const context = contextFor({ board, boardName, page: pageId, pageName: current.name, pages, target: pointedAt, selected: about ? [about] : nodeSel, nodes, wires, named, look, autoRun, beats, ...(nextCard.model ? { model: nextCard.model, params: nextCard.params, count: nextCard.count } : {}) });
+    const context = contextFor({ board, boardName, page: pageId, pageName: current.name, pages, target: pointedAt, selected: about ? [about] : [...nodeSel, ...mentionedNodes.filter((m) => !nodeSel.some((n) => n.id === m.id))], nodes, wires, named, look, autoRun, beats, ...(nextCard.model ? { model: nextCard.model, params: nextCard.params, count: nextCard.count } : {}) });
     setChat((c) => [...c, { role: "user", text, ...(files?.length ? { files } : {}) }]);
     const sentAt = Date.now();
     let firstWords = 0;
@@ -3614,8 +4894,10 @@ function Canvas({
     try {
       const note = started.size ? `\n\nThe board is already bringing these films in (downloading, finding the cuts, one frame per shot) onto page "${pages.find((p) => p.id === filmPage)?.name ?? filmPage}": ${[...started].join(", ")}. Do not put them in breakdown. Say in one sentence that they are coming in and that you will fill in the shot facts once the frames are there.` : "";
       // Files dropped in the chat box: uploaded into the project's media (not onto the board); Claude reads them by path.
+      // skills picked for this message (src/Skills.tsx): their instructions go along, and the chips clear
+      const skills = takeSkills();
       const attachedFiles = files?.length ? `\n\nThe user sent these files with the message (paths relative to your working folder; they are not on the board): ${files.join(", ")}. Read each one before you answer (text, Markdown, PDF and pictures open with Read; say so if one does not open). Do not put them on the board unless the user asks.` : "";
-      const r = await fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ text, context: context + note + attachedFiles, model: claudeModel, effort: claudeEffort }), signal: stop.signal });
+      const r = await fetch(`/api/agent?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ text: withMentionIds(raw), context: context + note + attachedFiles + skills, model: claudeModel, effort: claudeEffort }), signal: stop.signal });
       const reader = r.body!.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -3708,6 +4990,7 @@ function Canvas({
         if (n?.made) void again(n, a.prompt);
       }
     }
+    await settleStand(pictures);
     // the placeholder goes once the picture stands in its place (or nothing was made)
     setThinking(null);
     const reply: ChatMessage = { role: "claude", text: full, tools, made: pictures.map((n) => n.id), error: error || undefined, ...(firstWords ? { thought: Math.round((firstWords - sentAt) / 1000) } : {}) };
@@ -3809,12 +5092,18 @@ function Canvas({
       }
     }
     const caption = `${p.name} · from ${p.film.split("/").pop()!.replace(/\.[^.]+$/, "")}`;
+    // C3 (round 8): it lands as big as the board's cards of its film (the default card size when there are none)
+    const likeW = (() => {
+      const pg = live.current.page;
+      const like = live.current.every.filter((n) => (n.type === "image" || n.type === "video") && !n.whole && n.w > 0 && (n.page ?? pages[0].id) === pg && filmOfCard(asShot(n)) === p.film);
+      return like.find((n) => n.in)?.w ?? like[0]?.w;
+    })();
     // While it is cut and brought in, it shows where it was dropped: its first frame at once (a sound: a quiet bar).
     const sounding = p.kind === "stem" || p.kind === "hit" || (p.kind === "clip" && !!p.stem) || /\.(m4a|mp3|wav)$/i.test(p.src);
     const gid = uid("drop");
     let look: string | undefined;
     if (at) {
-      const gw = sounding ? 320 : 240;
+      const gw = sounding ? 320 : likeW ?? 320;
       const gh = sounding ? 76 : 135;
       setGhosts((g) => [...g, { id: gid, page: live.current.page, x: Math.round(at.x - gw / 2), y: Math.round(at.y - gh / 2), w: gw, h: gh }]);
       if (!sounding && p.kind !== "cut") {
@@ -3845,11 +5134,12 @@ function Canvas({
       });
     const place = async (type: "image" | "video", file: string) => {
       const sz = await sizeOf(file);
-      const w = 240;
+      const w = likeW ?? cardSize(sz.w / Math.max(1, sz.h)).w;
       const h = Math.round((w * sz.h) / sz.w);
       if (look) setInstant(file, look);
-      // dropped: centred where it was let go, where its stand-in has been
-      add([{ type, x: at ? Math.round(at.x - w / 2) : pos.x, y: at ? Math.round(at.y - h / 2) : pos.y, w, h, src: file, caption }]);
+      // dropped: centred where it was let go, where its stand-in has been; a clip knows its length (C4: dragged back
+      // into a cut it is exactly that long)
+      add([{ type, x: at ? Math.round(at.x - w / 2) : pos.x, y: at ? Math.round(at.y - h / 2) : pos.y, w, h, src: file, caption, ...(type === "video" && p.kind !== "frame" && p.dur > 0 ? { duration: Math.round(p.dur * 1000) / 1000 } : {}) }]);
     };
     const audioNode = (file: string) => add([{ type: "audio", x: at ? Math.round(at.x - 160) : pos.x, y: at ? Math.round(at.y - 38) : pos.y, w: 320, h: 76, src: file, caption }]);
     const cut = async (edit: unknown) => (await exportCut(board, p.name, edit as Parameters<typeof exportCut>[2], (f) => setBusyNote(`Putting ${p.name} on the board · ${Math.round(f * 100)}%`))).src;
@@ -3957,40 +5247,41 @@ function Canvas({
     const after = live.current.every;
     const b = new Map(before.map((n) => [n.id, n]));
     const a = new Map(after.map((n) => [n.id, n]));
-    const film = (list: Map<string, Node>, all: Node[], id?: string) => (id && list.get(id) && filmOfSection(list.get(id)!, all) ? id : undefined);
+    const film = (list: Map<string, Node>, all: Node[], id?: string) => (id && list.get(id) && cutOfSection(list.get(id)!, all) ? id : undefined);
     const films = new Set<string>();
     const out: Node[] = [];
     for (const id of new Set([...b.keys(), ...a.keys()])) {
       const x = b.get(id),
         y = a.get(id);
       const n = x ?? y!;
-      if (n.type !== "image" || !n.shot || (x && y && x.in === y.in && x.x === y.x && x.y === y.y)) continue;
+      if (!isCard(n) || (x && y && x.in === y.in && x.x === y.x && x.y === y.y)) continue;
       const was = film(b, before, x?.in),
         now = film(a, after, y?.in);
       if (was) films.add(was);
       if (now) films.add(now);
-      if (was && was !== now) out.push(x!);
+      if (was && was !== now && cardOfCut(x!, before)) out.push(x!);
     }
     if (films.size) cutsFollowRef.current([...films], out);
   };
-  const cardsOf = (sec: Node, all: Node[]) => framesInOrder(sec, all).filter((n) => n.type === "image" && n.shot);
   cutsFollowRef.current = (ids, out) => {
     if (guest) return;
     const all = live.current.every;
     for (const id of new Set(ids)) {
       const sec = all.find((n) => n.id === id);
-      const whole = sec && filmOfSection(sec, all);
-      if (!sec || !whole?.src) continue;
-      void cutFollowsBoard(board, whole, cardsOf(sec, all), out.filter((n) => n.in === id)).catch(() => {});
+      const cut = sec && cutOfSection(sec, all);
+      if (!sec || !cut) continue;
+      void cutFollowsBoard(board, cut, cardsOf(sec, all), out.filter((n) => n.in === id).map(asShot)).catch(() => {});
     }
   };
   /** A cut changed on disk (the Studio, Claude): its section follows. Our own board changes only update the dimming. */
-  const boardFollow = async (wholeId: string) => {
+  const boardFollow = async (cutId: string) => {
     const all = live.current.every;
-    const whole = all.find((n) => n.id === wholeId && n.whole);
-    const sec = whole?.in ? all.find((n) => n.id === whole.in) : undefined;
-    if (!whole?.src || !sec || !filmOfSection(sec, all)) return;
-    const e = await readCut(board, whole.id, whole.src);
+    // a film's whole video, or a section's own cut (`cut-<section id>`)
+    const whole = all.find((n) => n.id === cutId && n.whole);
+    const sec = whole?.in ? all.find((n) => n.id === whole.in) : cutId.startsWith("cut-") ? all.find((n) => n.id === cutId.slice(4)) : undefined;
+    const cut = sec && cutOfSection(sec, all);
+    if (!sec || !cut || cut.id !== cutId) return;
+    const e = await readCut(board, cut.id, cut.whole ? cut.film : "");
     if (!e) return;
     const cards = cardsOf(sec, all);
     // the shot pictures of every film in the cut, for clips that have no card on the board yet
@@ -4012,7 +5303,8 @@ function Canvas({
     if (!r.changed || e.history?.at(-1)?.by === "board" || locked) return;
     const added = r.nodes.filter((n) => !all.some((x) => x.id === n.id));
     await commit((st) => {
-      const list = [...st.nodes, ...added.filter((n) => !st.nodes.some((x) => x.id === n.id))];
+      // E9: cards the cut brought go with their clips (the cut's undo brings them back)
+      const list = [...st.nodes.filter((n) => !r.drop.has(n.id)), ...added.filter((n) => !st.nodes.some((x) => x.id === n.id))];
       return { ...st, nodes: sec.flow === false ? list : orderFrames(list, sec.id, r.order) };
     });
   };
@@ -4038,8 +5330,8 @@ function Canvas({
   };
 
   // Items get one handler object for their whole life, so they only redraw when their own props change.
-  const latest = useRef({ startDrag, startConnect, locked, commit, patchNodes, runCard, ask, again, showVersion });
-  latest.current = { startDrag, startConnect, locked, commit, patchNodes, runCard, ask, again, showVersion };
+  const latest = useRef({ startDrag, startConnect, locked, commit, patchNodes, runCard, ask, again, showVersion, runMade, remakeNode, addNode, queueFacts, stemOut, runText, describeSound, setUndecidedKind, setWireRole, dropUndecided, readShot, decideKind, loneClip });
+  latest.current = { startDrag, startConnect, locked, commit, patchNodes, runCard, ask, again, showVersion, runMade, remakeNode, addNode, queueFacts, stemOut, runText, describeSound, setUndecidedKind, setWireRole, dropUndecided, readShot, decideKind, loneClip };
   const handlers = useMemo<Handlers>(
     () => ({
       down: (e, n) => latest.current.startDrag(e, n, "move"),
@@ -4047,9 +5339,46 @@ function Canvas({
       connect: (e, n) => latest.current.startConnect(e, n),
       edit: (n) => {
         setSelected(new Set([n.id]));
-        if (openStudio.current(n)) return;
+        // C5 (round 8): a double-click opens a timeline only for a section's film; a lone clip opens its Details
+        if (!latest.current.loneClip(n) && openStudio.current(n)) return;
+        // round 7 (P1): a picture's panel is its editor
+        if (n.type === "image" && n.src && !n.whole) return openPictureEditor(n.id);
+        // a clip or a made node: its Details (Flows); notes, text and links edit in place
+        if (n.type === "image" || n.type === "video" || n.type === "audio") {
+          setChatOpen(false);
+          setRightTab("details");
+          setPanel(true);
+          return;
+        }
         if (!latest.current.locked) setEditing(n.id);
       },
+      run: (n, how, prompt) => void latest.current.runMade(n, how, prompt),
+      remake: (n, kind) => void latest.current.remakeNode(n, kind),
+      makeClip: (n) => latest.current.addNode("video-gen", { x: n.x + n.w + 90, y: n.y + n.h / 2 }, n.id),
+      stemOut: (from, stem, at, onto) => latest.current.stemOut(from, stem, at, onto),
+      fitSection: (n) => {
+        void latest.current.commit((st) => {
+          const box = fitSection(n, withSections(st.nodes));
+          return box ? { ...st, nodes: st.nodes.map((x) => (x.id === n.id ? { ...x, ...box } : x)) } : st;
+        });
+      },
+      runText: (n, instruction) => void latest.current.runText(n, instruction),
+      wireSet: (id, patch) => void latest.current.commit((st) => ({ ...st, wires: st.wires.map((w) => (w.id === id ? { ...w, ...patch } : w)) })),
+      describeSound: (n) => void latest.current.describeSound(n),
+      kindSet: (id, kind, model, decided, view) => void latest.current.setUndecidedKind(id, kind, model, decided, view),
+      // round 7 (I4): touching a node's tabs or fields selects it; its tab's Run and the field's "done writing"
+      select: (id) => setSelected((s) => (s.size === 1 && s.has(id) ? s : new Set([id]))),
+      runTab: (id) => {
+        const n = live.current.every.find((x) => x.id === id);
+        const r = n && runForRef.current(n);
+        r?.go();
+      },
+      decide: (id, words) => void latest.current.decideKind(id, words),
+      wireRole: (id, label, kind) => void latest.current.setWireRole(id, label, kind),
+      dropUndecided: (id) => void latest.current.dropUndecided(id),
+      fillFacts: (n) => void (n.in && latest.current.queueFacts([n.in])),
+      // round 6 (N7): "Write its prompt" on a real picture's or clip's Prompt tab
+      writePrompt: (n) => void latest.current.readShot(n, n.id, true),
       fit: (n, h, live) => {
         if (live) {
           if (n.in) setNodes((list) => flowFilms(list.map((x) => (x.id === n.id ? { ...x, h } : x)), new Set([n.in!])));
@@ -4060,6 +5389,7 @@ function Canvas({
       save: (n, patch) => {
         const { commit: save, patchNodes: patchAll } = latest.current;
         setEditing(null);
+        setNaming(null);
         const key = Object.keys(patch)[0] as keyof Node;
         const value = patch[key];
         const blank = typeof value === "string" && !value.trim() && !n[key];
@@ -4102,9 +5432,38 @@ function Canvas({
   // Section names: one size on screen at every zoom, like Figma's frame names.
   const sectionPx = 12;
   const sections = shown.filter((n) => n.type === "section").sort((a, b) => b.w * b.h - a.w * a.h);
+  // edit mode: the film being edited and the cards of its cut (they are its clips while it is edited)
+  const editHost = edit ? nodes.find((n) => n.id === edit.host) : undefined;
+  const editCards = useMemo(() => (editHost && editHost.type === "section" ? cardsOf(editHost, nodes).filter((n) => !outOfCut.has(n.id)) : []), [editHost, nodes, outOfCut]); // eslint-disable-line
+  // the section's cards that are not in the cut: they wait by the frame while it is edited
+  const editParked = useMemo(() => (editHost && editHost.type === "section" ? cardsOf(editHost, nodes).filter((n) => outOfCut.has(n.id)) : []), [editHost, nodes, outOfCut]); // eslint-disable-line
   // how many cards each section holds (shown on its name when you hover it)
   const held = new Map<string, number>();
   for (const n of shown) if (n.in && n.type !== "section") held.set(n.in, (held.get(n.in) ?? 0) + 1);
+  // round 5 (B5): the film sections on the page; their cards are clips of the film (no tabs, handle or toolbar)
+  const filmSecs = useMemo(() => new Set(shown.filter((n) => n.type === "section" && !n.wall && cutOfSection(n, nodes)).map((n) => n.id)), [shown, nodes]);
+  // round 5 (B4): each card's hover reach stops halfway to its nearest neighbour on each side ("l,r,t,b", board units)
+  const reachOf = useMemo(() => {
+    const cards = shown.filter((n) => n.type !== "section" && !n.whole);
+    const m = new Map<string, string>();
+    for (const a of cards) {
+      let l = 1e6,
+        r = 1e6,
+        t = 1e6,
+        b = 1e6;
+      for (const o of cards) {
+        if (o === a) continue;
+        const vy = o.y < a.y + a.h + 60 && o.y + o.h > a.y - 60;
+        const vx = o.x < a.x + a.w + 60 && o.x + o.w > a.x - 60;
+        if (vy && o.x + o.w <= a.x + 1) l = Math.min(l, a.x - (o.x + o.w));
+        if (vy && o.x >= a.x + a.w - 1) r = Math.min(r, o.x - (a.x + a.w));
+        if (vx && o.y + o.h <= a.y + 1) t = Math.min(t, a.y - (o.y + o.h));
+        if (vx && o.y >= a.y + a.h - 1) b = Math.min(b, o.y - (a.y + a.h));
+      }
+      m.set(a.id, [l, r, t, b].map((g) => Math.round(Math.max(0, g) / 2)).join(","));
+    }
+    return m;
+  }, [shown]);
   // Only the cards near the screen are drawn (like Figma): what is on screen and half a screen around it, plus the
   // selected and the one being edited. A big page then costs what is in view, not every card on it. Sections stay
   // (few, and they hold the page's shape).
@@ -4147,9 +5506,11 @@ function Canvas({
       setView({ x: r.width / 2 - p.x * kk, y: r.height / 2 - p.y * kk, k: kk });
     }, 30);
   };
-  // A new selection always shows its details, even if the panel was hidden for the one before.
+  // Details follow the selection while they are open (double-click or ⌘J opens them); with nothing selected they close.
   useEffect(() => {
-    setPanel(true);
+    if (!selected.size) setPanel(false);
+  }, [selected.size]);
+  useEffect(() => {
     // with Claude open, selecting attaches to the chat and the chat stays; Details is one tab away
     if (one && !(rightTab === "claude" && chatOpen)) setRightTab("details");
     // A breakdown shot: the film on the board and its timeline jump to where the shot starts.
@@ -4163,9 +5524,30 @@ function Canvas({
     }
   }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
   const showClaude = rightTab === "claude" && chatOpen;
+  // The picture editor (src/PictureEditor.tsx): opened by Edit on a picture, it takes the right panel's place; opening
+  // Claude closes it, and it closes when its picture goes.
+  const peId = usePictureEditorId();
+  const peNode = peId ? everyId.get(peId) : undefined;
+  useEffect(() => {
+    if (peId && (showClaude || !peNode || peNode.type !== "image")) closePictureEditor();
+  }, [peId, showClaude, peNode]);
+  // round 7 (P1): the right panel follows the selection: a picture gets its editor, anything else its Details
+  useEffect(() => {
+    if (showClaude) return;
+    const n = nodeSel.length === 1 ? nodeSel[0] : undefined;
+    const pic = !!n && n.type === "image" && !!n.src && !n.whole;
+    if (peId && n && n.id !== peId) {
+      closePictureEditor();
+      if (pic) openPictureEditor(n.id);
+      else setPanel(true);
+    } else if (panel && pic) {
+      setPanel(false);
+      openPictureEditor(n!.id);
+    }
+  }, [one, panel]); // eslint-disable-line react-hooks/exhaustive-deps
   // The right panel: the details of one selected thing (it opens again for the next thing you select), or Claude.
   // Several selected: the selection bar has what they need, so the details stay shut.
-  const rightOpen = ui && (showClaude || ((panel && nodeSel.length >= 1) || pinned));
+  const rightOpen = ui && (showClaude || (panel && nodeSel.length >= 1));
   /** Close the right panel, whatever it shows. */
   const closePanel = () => {
     setChatOpen(false);
@@ -4173,27 +5555,62 @@ function Canvas({
     setPanel(false);
     setPinned(false);
   };
-  /** Its button (top right, like the left panel's): opens the details of what is selected, or Claude. */
+  /** ⌘J and double-click: the details of what is selected, as a panel on the right (it closes with nothing selected). */
   const togglePanel = () => {
-    if (rightOpen) return closePanel();
+    if (peId && !showClaude) return closePictureEditor();
+    if (panel && !showClaude) return setPanel(false);
+    if (!nodeSel.length) return;
+    // round 7 (P1): a picture's panel is its editor
+    if (nodeSel.length === 1 && nodeSel[0].type === "image" && nodeSel[0].src && !nodeSel[0].whole) return openPictureEditor(nodeSel[0].id);
+    setChatOpen(false);
+    setRightTab("details");
     setPanel(true);
-    setPinned(true);
-    if (nodeSel.length !== 1) {
-      setRightTab("claude");
-      setChatOpen(true);
-    }
   };
+  /** Annotate (C, the tool pill): the selected card's annotation box in Details; with nothing selected, the next card clicked. */
+  const annotate = () => {
+    // Annotate is Draw now (round 5, D1): the pen, on the board and its cards
+    if (!locked) return setDrawing((d) => !d);
+    if (nodeSel.length !== 1) return setAnnotating((a) => !a);
+    setAnnotating(false);
+    setChatOpen(false);
+    setRightTab("details");
+    setPanel(true);
+    setFocusComment((f) => f + 1);
+  };
+  useEffect(() => {
+    if (annotating && one) annotate();
+  }, [one]); // eslint-disable-line react-hooks/exhaustive-deps
+  flowKeys.current = {
+    add: () => {
+      const p = pointer.current;
+      openAdd(p ? { x: p.x, y: p.y } : { x: boardMid - 160, y: window.innerHeight / 2 - 200 }, p ? toWorld(p.x, p.y) : undefined);
+    },
+    annotate,
+    ask: () => (showClaude ? setComposerFocus((f) => f + 1) : setBarFocus((f) => f + 1)),
+    details: togglePanel,
+  };
+  // each right panel's header: Claude's has Chat / Annotations tabs like the Studio's column; Details is its name
   const panelTabs = (
-    <div className="ins-tabs">
-      <button className={!showClaude ? "on" : ""} onClick={() => (setRightTab("details"), setPanel(true), setPinned(true))}>
-        Details
-      </button>
-      <button className={showClaude ? "on" : ""} onClick={() => (setRightTab("claude"), setChatOpen(true), setReceipt(""))}>
-        Claude{writing && !showClaude ? <span className="cp-dot tab-dot" /> : null}
-      </button>
+    <div className="ins-tabs fl-phead">
+      {showClaude ? (
+        <span className="sc-tabs fl-ptabs" role="tablist">
+          {(
+            [
+              ["chat", "Chat"],
+              ["notes", "Annotations"],
+            ] as const
+          ).map(([k, n]) => (
+            <button key={k} role="tab" aria-selected={boardPane === k} className={boardPane === k ? "on" : ""} onClick={() => setBoardPane(k)}>
+              {n}
+            </button>
+          ))}
+        </span>
+      ) : (
+        <span className="fl-ptitle">Details</span>
+      )}
       <span className="ins-tabs-gap" />
-      <button className="icon ins-close" title="Close the panel  ⌘J" onClick={closePanel}>
-        {Icon.close}
+      <button className="icon ins-close fl-ib" title={showClaude ? "Close" : "Close  ⌘J"} aria-label="Close" onClick={closePanel}>
+        {FI.close}
       </button>
     </div>
   );
@@ -4233,35 +5650,18 @@ function Canvas({
     }
     setStepped(film, null);
   };
-  // the side panels are docked to the window's edges: floating things keep 12px off them
-  // Like Figma: the left panel, the board and the right panel are flush columns with hairlines between them; the top
-  // bar runs over the board and the right panel.
-  // Claude and Details share one width: Claude's box keeps one row of controls down to the narrowest panel
+  // Like ElevenLabs Flows: the board runs to the window's edges and everything else floats over it (the groups top left
+  // and top right, the tool pill and chat bar at the bottom, the Structure, Claude and Details panels). Only Assets
+  // makes the board an inset card beside it.
   const panelPx = panelW;
-  // The details of a card you just clicked float over the canvas, so the canvas does not grow and shrink with every
-  // click; the panel takes its own room only when you keep it open (its button, ⌘J) or for Claude.
-  const docked = rightOpen && (showClaude || pinned);
-  const floats = rightOpen && !docked;
-  const inset = ui ? { left: nav ? navW : 0, top: 0, right: docked ? panelPx : 0, bottom: 0 } : { left: 0, top: 0, right: 0, bottom: 0 };
+  const floats = rightOpen;
+  const inset = { left: 0, top: 0, right: 0, bottom: 0 };
   const leftEdge = inset.left + 12;
   const rightEdge = inset.right + 12;
-  // The tool dock sits in the middle of the canvas, but never over the zoom (left), the Claude button or a floating
-  // panel (right): in a small window it moves into the room between them.
-  // When the column is narrower than the whole dock, the dock gets only the room there is (its less used tools go
-  // behind More), so it never runs under the Claude button, a panel or the Claude box.
-  const dockRoom = (() => {
-    const lo = leftEdge + 205 + 12; // the zoom row is 205 wide
-    const hi = floats ? window.innerWidth - panelPx - 16 - 12 : window.innerWidth - rightEdge - (rightOpen ? 0 : 56);
-    // no room beside the zoom row for even a few tools: the dock sits above the zoom row, with the column's width
-    const stacked = hi - lo < 4 * 40 + 8;
-    return stacked ? { lo: leftEdge, hi, room: Math.max(0, hi - leftEdge), stacked } : { lo, hi, room: Math.max(0, hi - lo), stacked };
-  })();
-  const dockCentre = (() => {
-    const mid = inset.left + (window.innerWidth - inset.left - inset.right) / 2;
-    const w = Math.min(dockW, dockRoom.room);
-    if (dockRoom.stacked) return Math.round(dockRoom.lo + w / 2);
-    return Math.round(Math.max(dockRoom.lo + w / 2, Math.min(dockRoom.hi - w / 2, mid)));
-  })();
+  /** The middle of the board on screen: the tool pill and chat bar centre on it. */
+  const boardMid = Math.round(inset.left + (window.innerWidth - inset.left - inset.right) / 2);
+  /** Where a floating right panel's left edge is, so the bottom right buttons keep clear of it. */
+  const rightRoom = rightOpen ? panelPx + 24 : 0;
   const canvasSize = { w: window.innerWidth - inset.left - inset.right, h: window.innerHeight - inset.top - inset.bottom };
   /** Undo or redo one step (⌘Z, ⇧⌘Z, and the buttons by the zoom). */
   const stepBack = (again: boolean) =>
@@ -4273,10 +5673,12 @@ function Canvas({
     });
   startFind.current = () => {
     if (!nav) setNav(true);
+    setLeftTab("layers");
+    setFinding(true);
     setTimeout(() => searchInput.current?.select(), nav ? 0 : 60);
   };
   /** What the left panel's search finds: the cards on this page (Enter steps through them), or on every project. */
-  const foundOnPage = matches ? shown.filter((n) => matches.has(n.id) && n.type !== "section").slice(0, 80) : [];
+  const foundOnPage = matches ? shown.filter((n) => matches.has(n.id) && (n.type !== "section" || findOpts.kind === "sections")).slice(0, 80) : [];
   const foundText = (n: Node) => (n.title || n.caption?.split("\n")[0] || n.text?.split("\n")[0] || n.prompt || (n.name ? `@${n.name}` : "") || n.url || n.type).slice(0, 90);
   const found = (
     <>
@@ -4395,9 +5797,32 @@ function Canvas({
   };
 
   // The box you ask Claude in: at the bottom of the Claude panel (what is selected is attached).
+  const claudePicker = (
+    <ClaudePicker
+      claudeEffort={claudeEffort}
+      onClaudeEffort={(id) => {
+        setClaudeEffort(id);
+        try {
+          localStorage.setItem("claudeEffort", id);
+        } catch {
+          /* remembered next time only */
+        }
+      }}
+      claudeModel={claudeModel}
+      onClaudeModel={(id) => {
+        setClaudeModel(id);
+        try {
+          localStorage.setItem("claudeModel", id);
+        } catch {
+          /* remembered next time only */
+        }
+      }}
+    />
+  );
   const composerEl = (
       <Composer
         askOnly={locked}
+        foot={claudePicker}
         strip={strip}
         onAdd={(what) => {
           if (what === "note" || what === "text" || what === "section") setTool(what);
@@ -4414,7 +5839,7 @@ function Canvas({
         focus={composerFocus}
         onAsk={(text, files) => {
           // asked beside the Studio: about the cut open there, the way ⌘K asks
-          const cut = studio && studioChat && !studioAway ? studioCut.current : null;
+          const cut = studio && (studioChat || !!edit) && !studioAway ? studioCut.current : null;
           void ask(cut ? `${text}\n\n(Studio: this is about the cut open in the Studio. Its edit file is ${cut.path} (id ${cut.id}, film ${cut.film}): read it first, then change it with "studio" in your block. Give the change a short plain label.)` : text, undefined, false, files);
         }}
         board={board}
@@ -4447,8 +5872,44 @@ function Canvas({
   );
 
   // The Claude panel: on the board's right, or beside the Studio (studioChat), the same conversation either way.
+  /** Asked beside the Studio: about the cut open there, the way ⌘K asks. */
+  const askBeside = (text: string, files?: string[]) => {
+    const cut = studio && (studioChat || !!edit) && !studioAway ? studioCut.current : null;
+    void ask(cut ? `${text}\n\n(Studio: this is about the cut open in the Studio. Its edit file is ${cut.path} (id ${cut.id}, film ${cut.film}): read it first, then change it with "studio" in your block. Give the change a short plain label.)` : text, undefined, false, files);
+  };
+  // Beside the Studio: one header row (Chat, Annotations), an empty state about the cut, the box asks about the cut
+  const besideTabs = (
+    <span className="sc-tabs" role="tablist">
+      {(
+        [
+          ["chat", "Chat"],
+          ["notes", "Annotations"],
+        ] as const
+      ).map(([k, n]) => (
+        <button key={k} role="tab" aria-selected={studioPane === k} className={studioPane === k ? "on" : ""} onClick={() => setStudioPane(k)}>
+          {n}
+        </button>
+      ))}
+    </span>
+  );
+  const besideEmpty = (
+    <div className="sc-empty">
+      <span className="sc-empty-ic">{Icon.sparkle}</span>
+      <b>Direct Claude</b>
+      <p>Say what you want. Claude can look through this film&apos;s clips and help you think through the cut.</p>
+      <div className="sc-ideas">
+        {["What's in this film?", "Help me plan this cut", "Suggest a look"].map((t) => (
+          <button key={t} onClick={() => askBeside(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
   const chatFor = (onClose: () => void, beside = false) => (
     <Chat
+      empty={beside ? besideEmpty : undefined}
+      body={beside ? (studioPane === "notes" ? <div className="studio-notes-host" /> : undefined) : boardPane === "notes" ? <NotesList nodes={nodes} pages={pages} onGo={goNode} /> : undefined}
       extra={
         <>
           {!guest ? (
@@ -4464,30 +5925,10 @@ function Canvas({
               {Icon.eye}
             </button>
           ) : null}
-          <ClaudePicker
-            claudeEffort={claudeEffort}
-            onClaudeEffort={(id) => {
-              setClaudeEffort(id);
-              try {
-                localStorage.setItem("claudeEffort", id);
-              } catch {
-                /* remembered next time only */
-              }
-            }}
-            claudeModel={claudeModel}
-            onClaudeModel={(id) => {
-              setClaudeModel(id);
-              try {
-                localStorage.setItem("claudeModel", id);
-              } catch {
-                /* remembered next time only */
-              }
-            }}
-          />
         </>
       }
-      tabs={beside ? undefined : panelTabs}
-      composer={composerEl}
+      tabs={beside ? besideTabs : panelTabs}
+      composer={beside ? <Composer {...composerEl.props} askOnly placeholder="Describe what you want to change..." foot={claudePicker} onAsk={askBeside} /> : composerEl}
       messages={chat}
       live={liveReply}
       writing={writing}
@@ -4520,16 +5961,134 @@ function Canvas({
   );
   // Claude's placeholder is wired to the shot it is made from from the start, as the picture will be
   const thinkingWire = thinking?.from && thinking.page === pageId && byId.has(thinking.from) ? thinking : null;
+  // what is wired into each node's tabs, with the node it comes from
+  const wiredInto = useMemo(() => {
+    const m = new Map<string, Wired[]>();
+    for (const w of wires) {
+      const from = w.label ? everyId.get(w.from) : undefined;
+      if (from) m.set(w.to, [...(m.get(w.to) ?? []), { w, from }]);
+    }
+    return m;
+  }, [wires, everyId]);
+  /**
+   * The Run of a node, now in its toolbar (round 4: the prompt band under made nodes is gone) and on ⌘↵: a made node
+   * runs its prompt, a Text node answers its instruction, a real picture or clip with inputs wired in is remade.
+   */
+  const runFor = (n: Node): { name: string; tip: string; go: () => void; four?: () => void } | undefined => {
+    // round 7: the open tab is what Run makes. Prompt writes text (a better prompt, in place); another kind's tab on a
+    // card that already has its own makes a new card of that kind beside it, wired from it
+    const tab = tabsOf(n).length ? (n.view ?? firstTab(n)) : undefined;
+    const kindName7 = (t: TabId) => (t === "clip" ? "clip" : t === "sound" ? "sound" : "picture");
+    if (tab === "prompt" && isMade(n)) return { name: "Improve", tip: `Rewrite your words into a better ${madeKind(n)} prompt  ⌘↵`, go: () => void improvePrompt(n) };
+    if (tab && tab !== "prompt" && tab !== firstTab(n) && !freshMade(n) && (isMade(n) || ((n.type === "image" || n.type === "video") && !!n.src)) && !(n.type === "audio" && tab !== "sound")) {
+      const k = kindOfTab(tab)!;
+      return { name: `Make a ${kindName7(tab)}`, tip: `A new ${kindName7(tab)} beside it, made from this  ⌘↵`, go: () => void runAs(n, k) };
+    }
+    if (n.made) {
+      const again = !!n.versions?.some((v) => v.src) && (wiredInto.get(n.id) ?? []).some((x) => !(n.versions?.[n.shown ?? 0]?.from ?? n.made!.refs ?? []).some((k) => k === x.from.id || k === `${x.from.id}:${x.w.label}`));
+      return { name: again ? "Rerun" : "Run", tip: "Run  ⌘↵", go: () => void runMade(n, "one", n.made!.prompt ?? ""), four: n.made.kind === "image" ? () => void runMade(n, "four", n.made!.prompt ?? "") : undefined };
+    }
+    if (n.type === "audio" && n.say) return { name: "Run", tip: "Run  ⌘↵", go: () => void runMade(n, "one", n.say!.text ?? "") };
+    if (n.type === "note" && n.plain) {
+      const instruction = (n.ask ?? n.text ?? "").trim();
+      return instruction ? { name: n.ask ? "Run again" : "Run", tip: "Claude answers it, with what is wired in  ⌘↵", go: () => void runText(n, instruction) } : undefined;
+    }
+    if ((n.type === "image" || n.type === "video") && n.src && wiredInto.get(n.id)?.length)
+      return { name: "Remake", tip: "Make a new one beside it, with what is wired in  ⌘↵", go: () => void remakeNode(n, n.type === "video" || (wiredInto.get(n.id) ?? []).some((x) => x.w.kind === "clip") ? "video" : "image") };
+    return undefined;
+  };
+  /**
+   * Round 7: Run on a Prompt tab writes text: the node's own words rewritten into a better prompt for its kind, in place
+   * (one ⌘Z back). What is wired in goes along as context; it is not copied into the prompt.
+   */
+  const improvePrompt = async (n: Node) => {
+    if (locked) return;
+    const own = (n.made?.prompt ?? n.say?.text ?? "").trim();
+    const context = wiredWords(n.id);
+    if (!own && !context) return setError("Write something to improve first.");
+    const kind = madeKind(n);
+    const how =
+      kind === "clip"
+        ? "a video generator: who or what, the action over time, the camera and its movement, light, pace"
+        : kind === "sound"
+          ? n.say?.kind === "voice"
+            ? "a text to speech voice: keep every word that is said exactly, only fix punctuation so it reads naturally"
+            : n.say?.kind === "music"
+              ? "a music generator: genre, mood, tempo, instruments, how it builds"
+              : "a sound effect generator: the sound itself, its source, texture, space and length, nothing visual"
+          : "a picture generator: subject, setting, framing, light, colour, style";
+    const instruction = own
+      ? `Rewrite the user's words into one strong prompt for ${how}. Keep their intent and any @names. Only the prompt, nothing else.`
+      : `Write one strong prompt for ${how}, from what is wired in (it stays wired in, so add what it leaves open rather than repeating it). Only the prompt, nothing else.`;
+    const working = (t: string | null) => window.dispatchEvent(new CustomEvent("shutta:working", { detail: { id: n.id, text: t } }));
+    working("Improving the prompt...");
+    try {
+      const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction, context: [own ? `The user's words:\n${own}` : "", context ? `Wired in:\n${context}` : ""].filter(Boolean).join("\n\n"), pictures: [] }) });
+      const d = (await r.json()) as { text?: string; error?: string };
+      const t = d.text?.trim();
+      if (!r.ok || !t) throw new Error(d.error ?? "Claude did not answer.");
+      await patchNodes(new Set([n.id]), (x) => (x.made ? { made: { ...x.made, prompt: t } } : x.say ? { say: { ...x.say, text: t } } : {}));
+      setReceipt("Prompt improved  ⌘Z to undo");
+    } catch (err) {
+      setError(String((err as Error).message ?? err));
+    } finally {
+      working(null);
+    }
+  };
+  /**
+   * Round 7: Run on another kind's tab of a card that has its own (a made picture's Clip tab, a clip's Sound tab): a new
+   * made node of that kind beside it, wired from it by the one wiring rule, with its prompt; selected, and it runs.
+   */
+  const runAs = async (n: Node, kind: MadeKind) => {
+    if (locked) return;
+    const all = live.current.nodes;
+    let outer: Node = n;
+    for (let p = n.in ? all.find((x) => x.id === n.in) : undefined; p; p = p.in ? all.find((x) => x.id === p!.in) : undefined) outer = p;
+    const prompt = kind === "sound" ? "" : (n.made?.prompt ?? deconstruct(n, kind === "clip" ? "video" : "image") ?? "");
+    const base: Node = { id: uid(kind === "sound" ? "audio" : kind === "clip" ? "clip" : "picture"), type: "image", page: n.page, x: 0, y: 0, w: 10, h: 10, made: { prompt, model: DEFAULT_MODEL.image, kind: "image", params: {}, refs: [] }, versions: [], shown: 0 };
+    const shaped = shapeOf(base, kind, kind === "sound" ? soundKindOf(wordsOf(n)) : undefined);
+    const spot = freeSpot(all.filter((o) => o.page === n.page && (!o.in || o.type === "section")), { x: outer.x + outer.w + 80, y: n.y, w: shaped.w, h: shaped.h });
+    const node: Node = { ...shaped, x: Math.round(spot.x), y: Math.round(spot.y), view: undefined };
+    // what it gives: itself as it is (a clip its clip, a picture its picture), never the tab Run was pressed on
+    const land = wireRule({ ...n, view: undefined }, node, []);
+    const wire: Wire | undefined = refused(land) ? undefined : { id: uid("wire"), from: n.id, to: node.id, label: land.label, kind: land.kind };
+    if (wire && wire.kind !== "text" && node.made) node.made.refs = [n.id];
+    await commit((st) => ({ ...st, nodes: [...st.nodes, node], wires: wire ? [...st.wires, wire] : st.wires }));
+    setSelected(new Set([node.id]));
+    live.current = { ...live.current, every: [...live.current.every, node], wires: wire ? [...live.current.wires, wire] : live.current.wires };
+    await runMade(node, "one", prompt);
+  };
+  const runForRef = useRef(runFor);
+  runForRef.current = runFor;
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.defaultPrevented) return;
+      if (e.target instanceof Element && e.target.closest("textarea, input")) return;
+      const ids = [...live.current.selected];
+      if (ids.length !== 1 || live.current.locked) return;
+      const n = live.current.every.find((x) => x.id === ids[0]);
+      const r = n && runForRef.current(n);
+      if (!r) return;
+      e.preventDefault();
+      r.go();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const wiresEl = (
     <Wires
       key="wires"
       zoom={k}
-      chains={chains}
       wires={thinkingWire ? [...wires, { id: "claude-thinking", from: thinkingWire.from!, to: "claude-thinking" }] : wires}
       nodes={thinkingWire ? new Map([...byId, ["claude-thinking", { id: "claude-thinking", type: "image", page: pageId, x: thinkingWire.x, y: thinkingWire.y, w: thinkingWire.w, h: thinkingWire.h } as Node]]) : byId}
       selected={selected}
       draft={draft}
       onSelect={(id, addTo) => setSelected((s) => (addTo ? new Set([...s, id]) : new Set([id])))}
+      onLift={(id, x, y) => {
+        const w = wires.find((v) => v.id === id);
+        const from = w && nodes.find((n) => n.id === w.from);
+        if (w && from && !locked) startConnectRef.current({ clientX: x, clientY: y }, from, w);
+      }}
       onDelete={
         locked
           ? undefined
@@ -4565,23 +6124,52 @@ function Canvas({
         if ((e.target as Element).closest(".bar button, .zoom-chip button, .sidebar button, .inspector button, .strip button, .top-where button, .top-tools button")) e.preventDefault();
       }}
       onDoubleClick={(e) => {
+        // a section's outline under a card's reach zone (the hover ring around a card near the edge): still the outline
+        // (and a selected section's resize handles, which sit on its outline)
+        const tg = e.target as Element;
+        if (!editRef.current && !locked && (tg.classList.contains("fl-reach") || (tg.classList.contains("rz") && tg.closest(".section")))) {
+          const p = toWorld(e.clientX, e.clientY),
+            band = 8 / view.k;
+          const sec = shown
+            .filter((n) => n.type === "section" && p.x > n.x - band && p.x < n.x + n.w + band && p.y > n.y - band && p.y < n.y + n.h + band)
+            .filter((n) => p.x - n.x < band || n.x + n.w - p.x < band || p.y - n.y < band || n.y + n.h - p.y < band)
+            .sort((a, b) => a.w * a.h - b.w * b.h)[0];
+          if (sec) return handlers.fitSection?.(sec);
+        }
         let hitId = (e.target as Element).closest("[data-id]")?.getAttribute("data-id");
+        const onCard = !!hitId;
         if (!hitId && (e.target === e.currentTarget || (e.target as Element).classList.contains("world"))) {
           // a section's empty inside lets clicks through: the smallest film section under the pointer
           const p = toWorld(e.clientX, e.clientY);
           hitId = shown
-            .filter((n) => n.type === "section" && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && (filmOfSection(n, nodes) || oneFilmIn(n)))
+            .filter((n) => n.type === "section" && p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h && (cutOfSection(n, nodes) || oneFilmIn(n)))
             .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id;
           // a section that holds one film (a vlog and its note): its empty inside opens that film too
           const only = hitId ? oneFilmIn(nodes.find((n) => n.id === hitId)!) : undefined;
-          if (only && !filmOfSection(nodes.find((n) => n.id === hitId)!, nodes)) hitId = only.id;
+          if (only && !cutOfSection(nodes.find((n) => n.id === hitId)!, nodes)) hitId = only.id;
         }
-        const sv = hitId ? studioVideoOf(nodes.find((n) => n.id === hitId)) : null;
-        if (sv && !(e.target as Element).closest("textarea, input, .player")) return void openFilm(sv);
-        if (locked) return;
-        if (e.target !== e.currentTarget && !(e.target as Element).classList.contains("world")) return;
-        const at = toWorld(e.clientX, e.clientY);
-        add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text: "" }], true);
+        const hitNode = hitId ? nodes.find((n) => n.id === hitId) : undefined;
+        // a card that is no film itself (a sound, a still) opens the film of the section it sits in
+        const hostOfHit = hitNode ? editHostOf(hitNode) : undefined;
+        const sv = hitNode ? (studioVideoOf(hitNode) ?? (hostOfHit ? studioVideoOf(hostOfHit) : null)) : null;
+        // a section's outline (the band along its edge, ~8 px on screen, and its title row) is the section's own
+        // double-click (fit it); only its inside opens the film
+        const onOutline = (() => {
+          if (hitNode?.type !== "section") return false;
+          if ((e.target as Element).closest(".section-title")) return true;
+          const p = toWorld(e.clientX, e.clientY),
+            band = 8 / view.k;
+          return p.x - hitNode.x < band || hitNode.x + hitNode.w - p.x < band || p.y - hitNode.y < band || hitNode.y + hitNode.h - p.y < band;
+        })();
+        // C5: a lone clip card is a card (its Details), not a timeline; a section's empty inside still opens its film
+        if (sv && !onOutline && !(onCard && loneClip(hitNode!)) && !(e.target as Element).closest("textarea, input, .player")) return void (enterEdit(hitNode!, sv) || openFilm(sv));
+        // in edit mode, a double-click on empty board goes back to the board
+        if (editRef.current && !hitId) return exitEdit(true);
+        // and it closes the picture editor (round 6)
+        if (!hitId && peId) return closePictureEditor();
+        // round 6 (N14): on empty board it brings the left panel back to its own tab, Layers
+        if (!hitId && leftTab === "explore") setLeftTab("layers");
+        // double-click on empty canvas does nothing (a note comes from the Add menu or N)
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -4640,6 +6228,7 @@ function Canvas({
             near={k > 0.3}
             tiny={n.type === "section" && (n.w * k < 48 || (!!n.in && k < 0.15))}
             count={n.type === "section" ? (held.get(n.id) ?? 0) : undefined}
+            film={n.type === "section" && !n.wall && !!cutOfSection(n, nodes)}
             selected={selected.has(n.id)}
             handle={one === n.id && editing !== n.id && !locked}
             editing={editing === n.id}
@@ -4652,6 +6241,13 @@ function Canvas({
             takes={n.type === "generate" ? (cardInfo.get(n.id)?.takes ?? 0) : 0}
             unknown={n.type === "generate" ? (cardInfo.get(n.id)?.unknown ?? "") : ""}
             on={handlers}
+            locked={locked}
+            naming={naming === n.id}
+            wired={wiredInto.get(n.id)}
+            chromeless={n.type !== "section" && (n.w * k < 120 || n.h * k < 48)}
+            narrow={n.w * k < 250}
+            inFilm={!!n.in && filmSecs.has(n.in) && n.type !== "section"}
+            reach={reachOf.get(n.id)}
           />
           );
           return i === sections.length ? [wiresEl, el] : [el];
@@ -4693,7 +6289,52 @@ function Canvas({
 
       {marquee ? <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} /> : null}
 
-      {ui && selBox && !editing && !marquee && !dragging ? (
+      {ui && nodeSel.length === 1 && !editing && !marquee && !dragging && !covered && peId !== nodeSel[0].id && !(nodeSel[0].in && filmSecs.has(nodeSel[0].in) && nodeSel[0].type !== "section") && !(nodeSel[0].type !== "section" && (nodeSel[0].w * k < 120 || nodeSel[0].h * k < 48))
+        ? (() => {
+            // the node toolbar above the selected node (round 5), over its label row; under it only when there is no room above
+            const n = nodeSel[0];
+            const H = window.innerHeight - inset.top - inset.bottom;
+            const W = window.innerWidth - inset.left - inset.right;
+            // round 6 (N11): the label row is under the card now, so the toolbar sits close over it (under: past the label)
+            // the tab row on top of a picture, clip or made sound (round 9) takes its own room over the card
+            const above = view.y + n.y * k - 10 - 41 - 6 - (tabbed(n) && !(n.in && filmSecs.has(n.in)) ? TAB_ROW : 0);
+            const top = Math.round(above >= 60 ? above : Math.max(60, Math.min(H - 124, view.y + (n.y + n.h + footOf(n, wires)) * k + (n.type === "section" ? 12 : 34))));
+            const left = Math.round(Math.max(120, Math.min(W - 120, view.x + (n.x + n.w / 2) * k)));
+            const sv = n.type === "section" ? studioVideoOf(n) : null;
+            return (
+              <NodeToolbar
+                key={n.id}
+                node={n}
+                left={left}
+                top={top}
+                locked={locked}
+                isWall={!!n.wall}
+                film={!!sv}
+                onModel={(id) => setMadeModel(n, id)}
+                onParam={(name, v) => setMadeParam(n, name, v)}
+                onReveal={() => n.src && void fetch(`/api/reveal?path=${encodeURIComponent(n.src)}`, { method: "POST" })}
+                onDelete={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }))}
+                onMore={(r) => setMenu({ x: r.left, y: r.bottom + 6, above: r.height + 12 })}
+                onReplace={() => replaceMedia(n)}
+                onMakeClip={() => addNode("video-gen", { x: n.x + n.w + 90, y: n.y + n.h / 2 }, n.id)}
+                onEdit={() => setEditing(n.id)}
+                onFill={(fill) => void patchNodes(new Set([n.id]), () => ({ fill }))}
+                onWall={() => {
+                  const on = !n.wall;
+                  void commit((st) => {
+                    // the layout it had before is kept on it (`unwall`) and comes back when it stops being a wall
+                    const next = toggleWall(withSections(st.nodes), n.id, on, wallWidth);
+                    return { ...st, nodes: on ? flowFilms(next, new Set([n.id])) : next };
+                  });
+                }}
+                onFilm={() => sv && openFilm(sv)}
+                run={runFor(n)}
+                tools={toolsFor(n)}
+              />
+            );
+          })()
+        : null}
+      {ui && selBox && nodeSel.length > 1 && !editing && !marquee && !dragging ? (
         <SelectionBar
           lift={nodeSel.some((n) => n.type === "section")}
           locked={locked}
@@ -4716,18 +6357,17 @@ function Canvas({
           onPick={() => nodeSel[0] && pickTake.current(nodeSel[0].id)}
           section={nodeSel.length === 1 && nodeSel[0].type === "section" ? nodeSel[0].id : undefined}
           onArrangeSection={(id) => arrangeOne(id)}
-          flow={nodeSel.length === 1 && nodeSel[0].type === "section" ? (filmOfSection(nodeSel[0], nodes) ? nodeSel[0].flow !== false : !!nodeSel[0].wall) : undefined}
+          flow={nodeSel.length === 1 && nodeSel[0].type === "section" ? (cutOfSection(nodeSel[0], nodes) ? nodeSel[0].flow !== false : !!nodeSel[0].wall) : undefined}
           onFlow={() => {
             const sec = nodeSel[0];
             if (!sec) return;
-            if (!filmOfSection(sec, nodes)) {
+            if (!cutOfSection(sec, nodes)) {
               // any other section: a wall stacks its cards in one column (or stops doing so)
               const on = !sec.wall;
               // a new wall is as wide as its widest card plus the padding: the cards keep their own size
               // (stacked here, from what it held before it narrowed, so no card falls out of it)
               void commit((st) => {
-                const held = withSections(st.nodes);
-                const next = held.map((n) => (n.id === sec.id ? { ...n, wall: on || undefined, ...(on ? { w: wallWidth(n, held) } : {}) } : n));
+                const next = toggleWall(withSections(st.nodes), sec.id, on, wallWidth);
                 return { ...st, nodes: on ? flowFilms(next, new Set([sec.id])) : next };
               });
               setReceipt(on ? "A wall now: its cards stack in one column" : "Not a wall: place the cards where you like");
@@ -4752,8 +6392,9 @@ function Canvas({
 
       {ui ? (
         <>
-          {nav ? (
+          {(
             <Sidebar
+              open={nav}
               board={board}
               boards={boards}
               boardName={boardName}
@@ -4767,7 +6408,7 @@ function Canvas({
               pageId={pageId}
               locked={locked}
               sections={shown.filter((n) => n.type === "section")}
-              films={new Set(shown.filter((n) => n.type === "section" && filmOfSection(n, nodes)).map((n) => n.id))}
+              films={new Set(shown.filter((n) => n.type === "section" && cutOfSection(n, nodes)).map((n) => n.id))}
               sectionThumbs={sectionThumbs}
               counts={counts}
               selected={selected}
@@ -4801,9 +6442,14 @@ function Canvas({
                 setSearch((s) => ({ ...s, at }));
               }}
               onEndSearch={() => setSearch({ open: false, q: "", at: -1 })}
+              finding={finding}
+              onFinding={setFinding}
+              findOpts={findOpts}
+              onFindOpts={setFindOpts}
               searchRef={searchInput}
               found={found}
               onHide={() => setNav(false)}
+              onShow={() => setNav(true)}
               cards={shown.filter((n) => n.type !== "section" && n.in)}
               cardThumb={(n) =>
                 n.src && (n.type === "image" || n.type === "video") && !/\.(pdf|svg)$/i.test(n.src) ? small(n.src, 64, n.type === "video" ? 0.5 : undefined) : n.type === "doc" && n.src && /\.pdf$/i.test(n.src) ? small(n.src, 64) : undefined
@@ -4811,98 +6457,106 @@ function Canvas({
               onCard={goNode}
               onCardOrder={orderCards}
               onCardOut={cardOut}
+              tab={leftTab}
+              onTab={setLeftTab}
+              follow={exploreFollow}
+              onFollow={setExploreFollow}
+              similar={similar}
+              onSimilar={(x) => {
+                railInto.current = "";
+                setSimilar(x);
+              }}
+              onBring={async (ids, label) => {
+                const n = await bringCosmos(ids.map((id) => ({ id })), undefined, label, railInto.current || undefined);
+                if (!n) return;
+                railInto.current = lastCosmos.current;
+                const sec = live.current.every.find((x) => x.id === lastCosmos.current);
+                if (sec) frame([sec]);
+              }}
+            />
+          )}
+          {/* round 8: the Structure card's drawer handle on its inner edge (src/DrawerHandle.tsx); edit mode has the Studio's */}
+          {nav && !edit ? (
+            <DrawerHandle
+              side="left"
+              at={76}
+              open={!!leftTab}
+              width={leftTab === "explore" ? Math.max(navW, 320) : navW}
+              min={200}
+              max={440}
+              top={65}
+              bottom={12}
+              onWidth={(w) => setNavW(w)}
+              preview={(w) => document.querySelector<HTMLElement>(".canvas")?.style.setProperty("--nav-w", `${w}px`)}
+              onOpen={(o) => setLeftTab(o ? (lastLeftTab.current ?? "layers") : (leftTab && (lastLeftTab.current = leftTab), null))}
+              label="Structure"
             />
           ) : null}
-          {/* No bar across the top: the board runs to the window's top edge. Where you are floats top left of the
-              board, the tools top right as small pills; a thin strip where the bar was keeps the window draggable. */}
-          <div className="drag-strip" style={{ left: nav ? navW : 0, right: rightOpen ? panelPx : 0 }} />
-          <div
-            className="topbar top-where"
-            // never under the pills on the right (about 200 px with their gaps)
-            style={{ left: (nav ? navW : 0) + 10, maxWidth: Math.max(120, window.innerWidth - (nav ? navW : 0) - (rightOpen ? panelPx : 0) - 230) }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {nav ? null : (
-              <span className="top-pill">
-                <button className="icon nav-toggle" title="Show panel  ⌘." aria-label="Show the left panel" onClick={() => setNav(true)}>
-                  {Icon.sidebar}
+          {/* Like ElevenLabs Flows: no bar across the top. The project and board float top left (src/Sidebar.tsx), the
+              zoom and the right panels' buttons top right; a thin strip along the top still moves the window. */}
+          <div className="drag-strip" style={{ left: 0, right: 0 }} />
+          <div className="fl-group fl-tr" style={{ right: rightEdge, top: inset.top + 12 }} onPointerDown={(e) => e.stopPropagation()}>
+            <button className={`fl-gbtn fl-zoom${zoomAt ? " on" : ""}`} aria-label="Zoom" onClick={(e) => setZoomAt(zoomAt ? null : e.currentTarget.getBoundingClientRect())}>
+              {Math.round(view.k * 100)}%{FI.caret}
+            </button>
+            <span className="fl-gicons">
+              {guest ? null : (
+                <button className={`fl-ib${showClaude ? " on" : ""}`} data-tip="Claude  /" aria-label="Claude" onClick={() => (showClaude ? closePanel() : openChat.current())}>
+                  {writing && !showClaude ? <span className="cp-dot" /> : FI.claude}
                 </button>
-                <button className="icon" title="Find  ⌘F" aria-label="Find" onClick={() => startFind.current()}>
-                  {Icon.search}
-                </button>
-              </span>
-            )}
-            <span className="crumbs top-pill">
-              {/* the project's name is in the left panel; only with the panel hidden does it show here (once) */}
-              {nav ? null : (
-                <>
-                  <button
-                    className="crumb"
-                    title="Projects"
-                    onClick={() => {
-                      // the project switcher lives in the left panel: open it there
-                      setNav(true);
-                      setTimeout(() => window.dispatchEvent(new Event("shutta:projects")), 60);
-                    }}
-                  >
-                    {boardName}
-                  </button>
-                  <span className="crumb-sep">/</span>
-                </>
               )}
-              <span
-                className="crumb on"
-                title="Double-click to rename"
-                onDoubleClick={() => {
-                  const go = () => window.dispatchEvent(new Event("shutta:rename-page"));
-                  if (nav) go();
-                  else (setNav(true), setTimeout(go, 60));
+            </span>
+            {!guest && writing ? (
+              <button
+                className={`fl-gtxt follow-btn${follow ? " on" : ""}`}
+                title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
+                onClick={() => {
+                  localStorage.setItem("follow-claude", follow ? "off" : "on");
+                  setFollow(!follow);
                 }}
               >
-                {current.name}
-              </span>
-              {locked ? <span className="crumb-lock" title="This page is locked">{Icon.lock}</span> : null}
+                {follow ? "Following" : "Follow Claude"}
+              </button>
+            ) : null}
+            {/* feedback in a few seconds: words, screenshots, send (src/Feedback.tsx) */}
+            {!guest ? <FeedbackButton className="fl-gtxt" /> : null}
+            {/* sharing is the project's: not shown while a film is open in the Studio (Export is the Studio's) */}
+            {!guest && !edit && !(studio && !studioAway) ? (
+              <button className={`fl-gtxt share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project">
+                Share
+              </button>
+            ) : null}
+            <span className="together fl-people">
+              <People people={people} me={me} onGo={goToPerson} />
             </span>
+            {shareOpen && !guest ? <SharePop board={board} boardName={boardName} people={people} onClose={closeShare} /> : null}
             {/* the Studio, stepped aside for the board, shows its open films here (src/studio/Studio.tsx portals into it) */}
             <span className="topbar-films" />
           </div>
-          <div className="top-tools" style={{ right: (rightOpen ? panelPx : 0) + 10 }} onPointerDown={(e) => e.stopPropagation()}>
-            <span className="tool-pair top-pill">
-              <button className={`icon${tool !== "hand" ? " on" : ""}`} title="Select  V" aria-label="Select" onClick={() => setTool("move")}>
-                {Icon.move}
-              </button>
-              <button className={`icon${tool === "hand" ? " on" : ""}`} title="Hand  H" aria-label="Hand" onClick={() => setTool("hand")}>
-                {Icon.hand}
-              </button>
-            </span>
-            <div className="together top-pill" onPointerDown={(e) => e.stopPropagation()}>
-              <People people={people} me={me} onGo={goToPerson} />
-              {!guest && writing ? (
-                <button
-                  className={`follow-btn${follow ? " on" : ""}`}
-                  title={follow ? "Following Claude: what Claude changes opens here. Click to stay put." : "Not following Claude. Click to watch what Claude changes, live."}
-                  onClick={() => {
-                    localStorage.setItem("follow-claude", follow ? "off" : "on");
-                    setFollow(!follow);
-                  }}
-                >
-                  {follow ? "Following Claude" : "Follow Claude"}
-                </button>
-              ) : null}
-              {!guest ? (
-                <button className={`icon share-btn${shareOpen ? " on" : ""}`} onClick={() => setShareOpen((o) => !o)} title="Share this project" aria-label="Share">
-                  {Icon.share}
-                </button>
-              ) : null}
-              {shareOpen && !guest ? <SharePop board={board} boardName={boardName} people={people} onClose={closeShare} /> : null}
-            </div>
-            <span className="top-pill">
-              <ThemeButton />
-              <button className={`icon panel-toggle${rightOpen ? " on" : ""}`} title="Right panel  ⌘J" aria-label="Right panel" onPointerDown={(e) => e.stopPropagation()} onClick={togglePanel}>
-                {Icon.sidebarRight}
-              </button>
-            </span>
-          </div>
+          {zoomAt ? (
+            <Pop at={zoomAt} align="end" onClose={() => setZoomAt(null)} keep=".fl-zoom" className="menu fl-menu">
+              {(
+                [
+                  ["Zoom in", "⌘+", () => zoomTo(k * 1.5)],
+                  ["Zoom out", "⌘−", () => zoomTo(k / 1.5)],
+                  ["Zoom to fit", "⇧1", () => frame(shown)],
+                  "-",
+                  ["50%", "", () => zoomTo(0.5)],
+                  ["100%", "⇧0", () => zoomTo(1)],
+                  ["150%", "", () => zoomTo(1.5)],
+                ] as const
+              ).map((r, i) =>
+                r === "-" ? (
+                  <span key={i} className="menu-sep" />
+                ) : (
+                  <button key={r[0]} onClick={() => (setZoomAt(null), r[2]())}>
+                    {r[0]}
+                    {r[1] ? <kbd>{r[1]}</kbd> : null}
+                  </button>
+                ),
+              )}
+            </Pop>
+          ) : null}
 
           {strip && blocks.length ? (
             <Strip
@@ -4937,39 +6591,23 @@ function Canvas({
             />
           ) : null}
 
-          <MapAndZoom
-            view={view}
-            left={leftEdge}
-            menuOpen={zoomMenu}
-            onMenu={() => setZoomMenu((z) => !z)}
-            onZoom={zoomTo}
-            onFit={() => frame(shown)}
-            onUndo={() => stepBack(false)}
-            onRedo={() => stepBack(true)}
-            menu={
-              <div className="menu up" onClick={() => setZoomMenu(false)}>
-                <button onClick={() => zoomTo(k * 1.5)}>
-                  Zoom in<kbd>⌘+</kbd>
-                </button>
-                <button onClick={() => zoomTo(k / 1.5)}>
-                  Zoom out<kbd>⌘−</kbd>
-                </button>
-                <button onClick={() => zoomTo(1)}>
-                  Zoom to 100%<kbd>⇧0</kbd>
-                </button>
-                <button onClick={() => frame(shown)}>
-                  Fit all<kbd>⇧1</kbd>
-                </button>
-                <span className="menu-sep" />
-                <button onClick={() => setHelp((h) => !h)}>
-                  Shortcuts<kbd>?</kbd>
-                </button>
-              </div>
-            }
-          />
-
-          {rightOpen && showClaude ? (
-            studio && studioChat ? null : chatFor(() => toggleChat.current())
+          {peNode && ui && !showClaude ? (
+            <PictureEditor
+              key={peNode.id}
+              node={peNode}
+              board={board}
+              locked={locked}
+              tools={toolsFor(peNode)}
+              // round 8 (A1): the node's toolbar hides while the editor is open; its Run, model, Delete and ⋯ are here
+              made={peNode.made ? <MadeControls node={peNode} locked={locked} onModel={(id) => setMadeModel(peNode, id)} onParam={(name, v) => setMadeParam(peNode, name, v)} run={runFor(peNode)} sep={false} /> : undefined}
+              onDelete={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }))}
+              onMore={(r) => setMenu({ x: r.left, y: r.bottom + 6, above: r.height + 12 })}
+              onPatch={(fn) => void patchNodes(new Set([peNode.id]), fn)}
+              onClaude={() => (closePictureEditor(), setRightTab("claude"), setChatOpen(true))}
+              onClose={closePictureEditor}
+            />
+          ) : rightOpen && showClaude ? (
+            studio && studioChat && !studioAway && !edit ? null : chatFor(() => toggleChat.current())
           ) : rightOpen ? (
             <Inspector
               tabs={panelTabs}
@@ -5040,16 +6678,56 @@ function Canvas({
             />
           ) : null}
 
+          <BoardDraw
+            on={drawing && !studio && !locked}
+            area={area.current}
+            view={() => live.current.view}
+            nodes={() => live.current.nodes}
+            board={board}
+            locked={locked}
+            patch={(change) => void commit((st) => ({ ...st, nodes: change(st.nodes) }))}
+            ask={(text, files, stand) => void ask(text, undefined, false, files, stand)}
+            stand={(id) => {
+              const n = live.current.every.find((x) => x.id === id);
+              return n ? spawnFrom(n, "Claude is reading the drawing").id : undefined;
+            }}
+            make={(prompt, refs, model) => void make([{ prompt, refs, model, kind: "image", count: 1 }])}
+            say={(s) => setError(s)}
+            leave={() => setDrawing(false)}
+          />
+          {/* bottom middle: the tool pill and the chat bar (it gives way to the Claude panel once you send) */}
           <div
-            className="dock"
-            style={{ left: dockCentre, ...(dockRoom.stacked ? { bottom: 62 } : {}) }}
+            className="dock fl-bottom"
+            style={{ left: boardMid, bottom: inset.bottom + 16 }}
+            onPointerDown={(e) => e.stopPropagation()}
             ref={(el) => {
               if (!el || (el as HTMLDivElement & { watched?: boolean }).watched) return;
               (el as HTMLDivElement & { watched?: boolean }).watched = true;
               new ResizeObserver(() => (setDockH(el.offsetHeight), setDockW(el.offsetWidth))).observe(el);
             }}
           >
-            <ToolDock tool={tool} locked={locked} room={dockRoom.room} onAction={dockAction} />
+            <div className="fl-pill fl-tools">
+              <ToolPick hand={tool === "hand"} on={!annotating && !drawing} onPick={(t) => (setAnnotating(false), setDrawing(false), setTool(t))} />
+              {locked ? null : (
+                <button className={`fl-plus${addMenu && !addMenu.from && "width" in addMenu.at ? " on" : ""}`} data-tip="Add node  N" aria-label="Add node" onClick={(e) => (addMenu ? setAddMenu(null) : openAdd(e.currentTarget.getBoundingClientRect()))}>
+                  {FI.plus}
+                </button>
+              )}
+            </div>
+            {showClaude || guest || covered ? null : (
+              <ChatBar
+                board={board}
+                attached={nodeSel}
+                writing={writing}
+                focus={barFocus}
+                onDetach={(id) => setSelected((sel) => new Set([...sel].filter((x) => x !== id)))}
+                onSend={(text, files) => {
+                  // the bar gives way to Claude's panel, which shows the message and the answer
+                  openChat.current();
+                  void ask(text, undefined, false, files);
+                }}
+              />
+            )}
             <input
               ref={fileInput}
               type="file"
@@ -5057,19 +6735,80 @@ function Canvas({
               accept="image/*,video/*,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
               style={{ display: "none" }}
               onChange={(e) => {
-                void addFiles([...(e.target.files ?? [])], centre());
+                void addFiles([...(e.target.files ?? [])], addAt.current ?? centre());
+                addAt.current = null;
                 e.target.value = "";
               }}
             />
           </div>
-          {!rightOpen ? (
-            <button className="ai-btn" style={{ right: rightEdge }} title="Ask Claude  /" aria-label="Ask Claude" onPointerDown={(e) => e.stopPropagation()} onClick={() => openChat.current()}>
-              {writing ? <span className="cp-dot" /> : Icon.sparkle}
+          {/* the living pen (round 8, D1): at rest above settings and ?, picked up on hover (src/draw/LivingPen.tsx) */}
+          <LivingPen
+            on={drawing}
+            setOn={(v) => (v ? setAnnotating(false) : undefined, setDrawing(v))}
+            hidden={!!studio || !!edit || locked}
+            spot={() => {
+              const r = document.querySelector(".fl-corner")?.getBoundingClientRect();
+              return r && r.width > 2 ? new DOMRect(r.right - 56, r.top - 66, 60, 60) : null;
+            }}
+          />
+          {/* bottom right: settings (theme, shortcuts) and the shortcuts list */}
+          <div className="fl-corner" style={{ right: rightRoom + 16, bottom: inset.bottom + 24, ...(peNode?.type === "image" && !showClaude ? { display: "none" } : {}) }} onPointerDown={(e) => e.stopPropagation()}>
+            <button className={`fl-outline fl-gear${settingsAt ? " on" : ""}`} data-tip="Settings" aria-label="Settings" onClick={(e) => setSettingsAt(settingsAt ? null : e.currentTarget.getBoundingClientRect())}>
+              {FI.gear}
             </button>
+            <button className={`fl-outline fl-keys${help ? " on" : ""}`} data-tip="Keyboard shortcuts  ?" aria-label="Keyboard shortcuts" onClick={() => setHelp((h) => !h)}>
+              ?
+            </button>
+          </div>
+          {settingsAt ? <Settings at={settingsAt} onClose={() => setSettingsAt(null)} onKeys={() => (setSettingsAt(null), setHelp(true))} onHideAll={() => (setSettingsAt(null), setUi(false))} onStorage={guest !== false ? undefined : () => (setSettingsAt(null), setStorage(true))} /> : null}
+          {storage ? <Storage onClose={() => setStorage(false)} /> : null}
+          {addMenu ? (
+            <AddNodeMenu
+              at={addMenu.at}
+              from={addMenu.from ? outputOf(everyId.get(addMenu.from) ?? ({ type: "note" } as Node)) : undefined}
+              onClose={() => setAddMenu(null)}
+              onPick={(id) => {
+                const m = addMenu;
+                setAddMenu(null);
+                if (id === "upload" || id === "document") addAt.current = m.world;
+                addNode(id, m.world, m.from);
+              }}
+              onBreakdown={(url) => {
+                const m = addMenu;
+                setAddMenu(null);
+                void breakDown(url, m.world);
+              }}
+            />
           ) : null}
 
-          {nav ? <div className="resizer nav" style={{ left: navW - 4 }} onPointerDown={resize("nav")} onDoubleClick={() => setNavW(240)} title="Drag to resize" /> : null}
-          {rightOpen ? <div className="resizer panel" style={{ right: panelPx - 4 }} onPointerDown={resize("panel")} onDoubleClick={() => setPanelW(300)} title="Drag to resize" /> : null}
+          {/* round 8: the right panel's drawer handle (Claude, Details): drag resizes, click closes, click again opens */}
+          <DrawerHandle
+            side="right"
+            at={12}
+            open={!!rightOpen}
+            width={panelPx}
+            min={260}
+            max={560}
+            top={65}
+            bottom={12}
+            onWidth={(w) => setPanelW(w)}
+            preview={(w) => {
+              document.querySelector<HTMLElement>(".canvas")?.style.setProperty("--panel-w", `${w}px`);
+              if (document.body.classList.contains("fb-edit")) document.body.style.setProperty("--em-right", `${w + 24}px`);
+            }}
+            onOpen={(o) => {
+              if (!o) {
+                lastRight.current = showClaude ? "claude" : "details";
+                return closePanel();
+              }
+              if (lastRight.current === "details" && nodeSel.length) {
+                setChatOpen(false);
+                setRightTab("details");
+                setPanel(true);
+              } else openChat.current();
+            }}
+            label={showClaude ? "Claude" : "Details"}
+          />
           {help ? <Help /> : null}
           {joinOpen ? <JoinDialog onJoin={onJoin} onClose={() => setJoinOpen(false)} /> : null}
         </>
@@ -5126,17 +6865,55 @@ function Canvas({
           onClose={() => setReview(null)}
         />
       ) : null}
-      {studio ? (
+      {studio || warm ? (
         <Studio
           board={board}
           videos={studioVideos}
-          open={studio}
-          mode={studioMode}
+          open={studio ?? warm!.v}
+          mode={edit ? "full" : studioMode}
           onMode={(m) => {
             setStudioMode(m);
             localStorage.setItem("studio-mode", m);
           }}
-          onClose={() => (setStudio(null), setStudioAway(false), setReview(null))}
+          onClose={() => (edit ? exitEdit() : (setStudio(null), setStudioAway(false), setReview(null)))}
+          embed={
+            edit || !studio
+              ? {
+                  onAspect: setEditAr,
+                  warm: !edit,
+                  api: editApi,
+                  onShown: () => document.body.classList.add("fb-edit-shown"),
+                  // clips let go over the board: a card each where they were dropped (the cut keeps them)
+                  onDragOut: (ps, at) => {
+                    // the pictures (their own sound stays in the cut); sound alone when only sound was held
+                    const pics = ps.filter((p) => p.kind !== "stem");
+                    (pics.length ? pics : ps).forEach((p, i) => {
+                      const w = toWorld(at.x + i * 24, at.y + i * 24);
+                      // a text card lands as a note
+                      if (p.said != null && !p.src) void add([{ type: "note", x: Math.round(w.x - 120), y: Math.round(w.y - 60), w: 240, h: 120, text: p.said }]);
+                      else void pieceToBoard(p, w);
+                    });
+                  },
+                  undoBoard: (again) => {
+                    // the board's half of a drop between the board and the cut (Studio.tsx links them)
+                    void queue.current.then(() => {
+                      const from = again ? redo : undo;
+                      const step = from.current.pop();
+                      const every = live.current.every;
+                      if (step) void commit(applyStep(step, 1), again ? "redo" : "undo").then(() => followCuts(every));
+                    });
+                  },
+                  films: edit
+                    ? nodes
+                        // every film on this page, on screen or not: a section that is a cut, or one that holds one film
+                        .filter((n) => n.type === "section" && n.id !== edit.host && (n.page ?? pages[0].id) === page)
+                        .map((n) => ({ n, f: cutOfSection(n, nodes) ? n : oneFilmIn(n) }))
+                        .filter((x): x is { n: Node; f: Node } => !!x.f && editHostOf(x.f)?.id !== edit.host)
+                        .map(({ n, f }) => ({ id: n.id, name: n.title || "Film", open: () => void enterEdit(f) }))
+                    : [],
+                }
+              : undefined
+          }
           onReview={setReview}
           reviewing={!!review}
           onAway={setStudioAway}
@@ -5146,21 +6923,73 @@ function Canvas({
             const whole = all.find((k) => k.type === "video" && k.src === film && k.whole);
             const shot = whole && all.find((k) => k.type === "image" && k.in === whole.in && k.shot && Number(k.shot.start) <= at && at < Number(k.shot.start) + Number(k.shot.seconds ?? 0));
             const n = shot ?? whole ?? all.find((k) => k.type === "video" && k.src === film);
-            if (n) moreLike(n);
+            if (n) moreLike(n, true);
           }}
           onBoard={(p, at) => void pieceToBoard(p, at)}
-          onAsk={(text, cut) =>
+          onAsk={(text, cut, files) =>
             void ask(
               `${text}\n\n(Studio: this is about the cut open in the Studio. Its edit file is ${cut.path} (id ${cut.id}, film ${cut.film}): read it first, then change it with "studio" in your block. Give the change a short plain label.)`,
+              undefined,
+              false,
+              files,
             )
           }
           themeToggle={<ThemeToggle className="st-ib" />}
+          maker={
+            guest || locked
+              ? undefined
+              : {
+                  nodes,
+                  wires,
+                  page: pageId,
+                  key: !!setup?.key,
+                  askKey: () => setKeyOpen(true),
+                  commit: (change) => void commit((st) => ({ ...st, ...change({ nodes: st.nodes, wires: st.wires }) })),
+                  tools: toolsFor,
+                  run: (n) => void runMade(n, "one", n.made?.prompt ?? ""),
+                }
+          }
           chat={
             guest
               ? undefined
-              : {
+              : edit
+                ? {
+                    // in edit mode Claude is the board's own right panel, the same in both modes
+                    on: false,
+                    width: panelW,
+                    toggle: () => toggleChat.current(),
+                    cut: (c) => (studioCut.current = c),
+                    put: (text) => {
+                      openChat.current();
+                      setTimeout(() => {
+                        const el = document.querySelector<HTMLTextAreaElement>(".cp-input");
+                        if (!el) return;
+                        const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+                        set?.call(el, el.value.trim() ? `${el.value.trimEnd()}\n${text}\n` : `${text}\n`);
+                        el.dispatchEvent(new Event("input", { bubbles: true }));
+                        el.focus();
+                      }, 60);
+                    },
+                  }
+                : {
                   on: studioChat,
                   width: panelW,
+                  setWidth: (w) => setPanelW(Math.round(w)),
+                  pane: studioPane,
+                  setPane: setStudioPane,
+                  put: (text) => {
+                    // into the box beside the Studio, after what is already there (once the column is open)
+                    let n = 0;
+                    const go = () => {
+                      const el = document.querySelector<HTMLTextAreaElement>(".studio-chat .cp-input");
+                      if (!el) return void (++n < 30 && setTimeout(go, 50));
+                      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+                      set?.call(el, el.value.trim() ? `${el.value.trimEnd()}\n${text}\n` : `${text}\n`);
+                      el.dispatchEvent(new Event("input", { bubbles: true }));
+                      el.focus();
+                    };
+                    go();
+                  },
                   cut: (c) => (studioCut.current = c),
                   toggle: () =>
                     setStudioChat((v) => {
@@ -5171,7 +7000,52 @@ function Canvas({
           }
         />
       ) : null}
-      {studio && studioChat && !studioAway && !guest ? (
+      {edit && editHost ? (
+        <EditMode
+          state={edit}
+          host={editHost}
+          cards={editCards}
+          parked={editParked}
+          api={editApi}
+          view={view}
+          area={area.current}
+          ar={editAr}
+          right={rightOpen ? panelPx + 24 : 12}
+          setView={setView}
+          onFit={(f) => void (editFit.current = f)}
+          paint={(v) => {
+            // the camera's glide in edit mode, drawn straight onto the board (as the render below would draw it)
+            const a = area.current,
+              w = a?.querySelector<HTMLElement>(".world");
+            if (!a || !w) return;
+            w.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`;
+            w.style.setProperty("--cap", String(smooth(v.k, 0.16, 0.3)));
+            w.style.setProperty("--body", String(smooth(v.k, 0.12, 0.22)));
+            w.style.setProperty("--label", `${sectionPx / v.k}px`);
+            w.style.setProperty("--inv", String(1 / v.k));
+            w.style.setProperty("--ww", String(wireWeight(v.k)));
+            const g = dotGrid(v);
+            a.style.backgroundImage = g.backgroundImage;
+            a.style.backgroundSize = g.backgroundSize;
+            a.style.backgroundPosition = g.backgroundPosition;
+          }}
+          onExit={() => exitEdit()}
+          onPhase={(p) => {
+            if (p === "on") setEdit((x) => (x && x.phase === "enter" ? { ...x, phase: "on" } : x));
+            else {
+              // the Studio stays set up, out of sight, for going straight back in
+              const ed = editRef.current,
+                st = studioRef.current;
+              setWarm(ed && st && !st.make ? { host: ed.host, v: st } : null);
+              setEdit(null);
+              setStudio(null);
+              setStudioAway(false);
+              setReview(null);
+            }
+          }}
+        />
+      ) : null}
+      {studio && studioChat && !studioAway && !guest && !edit ? (
         <div className="studio-chat" style={{ width: panelW }}>
           {chatFor(() => (localStorage.setItem("studio-chat", "off"), setStudioChat(false)), true)}
         </div>
@@ -5257,8 +7131,8 @@ function Canvas({
                   const similar: MenuRow[] =
                     one && (one.type === "image" || one.type === "video") && one.src
                       ? [
-                          ["More like this, on Cosmos", "", () => moreLike(one)],
-                          ["Ask Claude for the best like this", "", writing ? null : () => findSimilar(one)],
+                          ["Find similar", "", () => moreLike(one), { icon: Icon.search }],
+                          ["Ask Claude for the best like this", "", writing ? null : () => findSimilar(one), { icon: Icon.sparkle }],
                         ]
                       : [];
                   const film: MenuRow[] = [
@@ -5270,9 +7144,71 @@ function Canvas({
                     ...group("Breakdown", Icon.sound, breakdown),
                     ...group("Look", Icon.image, look),
                     ...group("Use in project", Icon.folder, useIn),
-                    ...group("Find similar", Icon.search, similar),
+                    // Find similar opens the left panel's Cosmos tab searching by this picture (not a submenu)
+                    ...similar,
                   ];
+                  // a node's own rows first (Flows' node menu): run it, keep it as an asset, ask Claude about it
+                  const node: MenuRow[] = one
+                    ? [
+                        ...(isMade(one) ? ([["Run", "⌘↵", locked ? false : () => void runMade(one, "one", one.made?.prompt ?? one.say?.text ?? ""), { icon: FI.up }]] as MenuRow[]) : []),
+                        ...((one.type === "image" || one.type === "video") && one.src
+                          ? ([[one.name ? "Rename asset" : "Save as asset", "", locked ? false : () => setNaming(one.id), { icon: FI.folder }]] as MenuRow[])
+                          : []),
+                        ["Ask Claude about it", "", guest ? null : () => (openChat.current(), setComposerFocus((f) => f + 1)), { icon: FI.claude }],
+                        ["Details", "⌘J", () => togglePanel(), { icon: Icon.panel }],
+                        "-",
+                      ]
+                    : [];
+                  // round 5 (B21): the open tab's tools, as in the node toolbar
+                  const tabRows: MenuRow[] = (() => {
+                    if (!one || locked || !tabsOf(one).length) return [];
+                    const tab = one.view ?? firstTab(one);
+                    const part = filmPart(one);
+                    const t = toolsFor(one);
+                    const go = (a: ToolAct) => () => t.run(a);
+                    const rows: MenuRow[] =
+                      tab === "picture"
+                        ? [
+                            ["Edit picture", "", one.src ? () => openPictureEditor(one.id) : null, { icon: FI.edit }],
+                            [
+                              "Remove background",
+                              "",
+                              part ? go({ kind: "cutout", still: true }) : one.type === "image" && one.src
+                                ? () => {
+                                    t.busy("Removing the background...");
+                                    void fetch("/api/lift", { method: "POST", body: JSON.stringify({ board, src: one.src }) })
+                                      .then((r) => r.json())
+                                      .then((d: { srcs?: string[]; error?: string }) => (d.srcs?.[0] ? t.run({ kind: "version", src: d.srcs[0], note: "Background removed" }) : setError(d.error ?? "No subject found.")))
+                                      .finally(() => t.busy(null));
+                                  }
+                                : null,
+                              { icon: FI.cutout },
+                            ],
+                            ["Download picture", "", go({ kind: "download" }), { icon: FI.download }],
+                          ]
+                        : tab === "clip"
+                          ? [
+                              ["Remove background (cut-out)", "", part ? go({ kind: "cutout" }) : null, { icon: FI.cutout }],
+                              ["Open in the timeline", "", part ? go({ kind: "timeline" }) : null, { icon: FI.film }],
+                              ["Download clip", "", part ? go({ kind: "download" }) : null, { icon: FI.download }],
+                            ]
+                          : tab === "sound"
+                            ? [
+                                ...(one.type !== "audio" ? ([["Split into its parts", "", part ? go({ kind: "sound", what: "split" }) : null, { icon: FI.layers }]] as MenuRow[]) : []),
+                                ...(one.type === "audio" && !one.say ? ([["Describe this sound", "", go({ kind: "sound", what: "describe" }), { icon: FI.text }]] as MenuRow[]) : []),
+                                ["Make a sound like this", "", go({ kind: "sound", what: "like" }), { icon: FI.spark }],
+                                ["Download sound", "", go({ kind: "download" }), { icon: FI.download }],
+                              ]
+                            : [
+                                ["Copy text", "", go({ kind: "prompt", what: "copy" }), { icon: FI.duplicate }],
+                                ["Rewrite with Claude", "", guest ? null : go({ kind: "prompt", what: "rewrite" }), { icon: FI.claude }],
+                                ["Download text", "", go({ kind: "download" }), { icon: FI.download }],
+                              ];
+                    return [...rows, "-"];
+                  })();
                   return [
+                    ...node,
+                    ...tabRows,
                     ["Copy", "⌘C", () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyC", key: "c", metaKey: true })), { icon: Icon.copy }],
                     ["Duplicate", "⌘D", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyD", key: "d", metaKey: true })), { icon: Icon.duplicate }],
                     ["Wrap in section", "⌘G", locked ? false : wrapInSection, { icon: Icon.wrap }],
@@ -5280,7 +7216,6 @@ function Canvas({
                     ["Bring to front", "⌥⌘]", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketRight", key: "]", metaKey: true, altKey: true })), { icon: Icon.front }],
                     ["Send to back", "⌥⌘[", locked ? false : () => window.dispatchEvent(new KeyboardEvent("keydown", { code: "BracketLeft", key: "[", metaKey: true, altKey: true })), { icon: Icon.back }],
                     "-",
-                    [nodeSel.every((n) => n.liked) ? "Unstar" : "Star", "L", () => void patchNodes(new Set(nodeSel.map((n) => n.id)), () => ({ liked: !nodeSel.every((n) => n.liked) })), { icon: Icon.star(false) }],
                     [
                       "Annotate",
                       "C",
@@ -5300,9 +7235,18 @@ function Canvas({
                 })()
               : (() => {
                   const miss = missingFacts(live.current.every);
+                  const at = toWorld(menu.x, menu.y);
+                  const addHere = (id: AddId) => (locked ? false : () => addNode(id, at));
                   return [
+                    ["Add nodes", "", null, { head: true }],
+                    ["Image", "", addHere("image-gen"), { icon: FI.imageGen }],
+                    ["Video", "", addHere("video-gen"), { icon: FI.videoGen }],
+                    ["Sound", "", addHere("effect"), { icon: FI.sound }],
+                    ["Text", "", addHere("note"), { icon: FI.note }],
+                    ["View all nodes", "N", locked ? false : () => openAdd({ x: menu.x, y: menu.y }, at), { icon: FI.plus }],
+                    "-",
                     [
-                      "Paste here",
+                      "Paste",
                       "⌘V",
                       locked
                         ? false
@@ -5317,32 +7261,13 @@ function Canvas({
                               .catch(() => {}),
                       { icon: Icon.copy },
                     ],
-                    [
-                      "Add note",
-                      "N",
-                      locked
-                        ? false
-                        : () => {
-                            const at = toWorld(menu.x, menu.y);
-                            add([{ type: "note", x: Math.round(at.x), y: Math.round(at.y), w: 280, h: 140, text: "" }], true);
-                          },
-                      { icon: Icon.note },
-                    ],
-                    [
-                      "Add section",
-                      "F",
-                      locked
-                        ? false
-                        : () => {
-                            const at = toWorld(menu.x, menu.y);
-                            add([{ type: "section", x: Math.round(at.x), y: Math.round(at.y), w: 1200, h: 800, title: "" }], true);
-                          },
-                      { icon: Icon.section },
-                    ],
-                    ["Add image or video", "⇧⌘K", locked ? false : () => fileInput.current?.click(), { icon: Icon.image }],
+                    [locked ? "Annotate" : "Draw", "C", () => annotate(), { icon: locked ? FI.bubble : FI.edit }],
                     "-",
-                    ["Fit all", "⇧1", () => frame(shown), { icon: Icon.fit }],
-                    [nav ? "Hide pages panel" : "Show pages panel", "⌘.", () => setNav((v) => !v), { icon: Icon.sidebar }],
+                    [showClaude ? "Hide Claude" : "Show Claude", "/", guest ? null : () => (showClaude ? closePanel() : openChat.current()), { icon: FI.claude }],
+                    ["Quick actions", "⌘K", guest || showClaude ? null : () => setBarFocus((f) => f + 1), { icon: FI.search }],
+                    "-",
+                    ["Zoom to fit", "⇧1", () => frame(shown), { icon: Icon.fit }],
+                    [nav ? "Hide Structure" : "Show Structure", "⌘\\", () => setNav((v) => !v), { icon: FI.tree }],
                     ...(miss.length
                       ? ([[`Fill missing shot facts (${miss.length} ${miss.length === 1 ? "film" : "films"})`, "", writing || factsRunning.current ? null : () => void queueFacts(miss.map((x) => x.sec.id))]] as MenuRow[])
                       : []),
@@ -5356,27 +7281,24 @@ function Canvas({
   );
 }
 
-/**
- * The dot grid. Levels sit at 8 x 4^n board units, endless in both directions. A level fades in as its dots
- * spread apart on screen (from 7 to 18 px), so there is always one even grid of 18 to 72 px, the next finer one
- * fading in between its dots, and every fourth dot a touch brighter. Zooming only changes opacity: nothing jumps.
- */
+/** The dot grid (ElevenLabs Flows' canvas). */
 function dotGrid(v: View) {
+  // 1 px dots 20 board units apart, scaling with the zoom; far out they fade, and a coarser grid (4 times as far
+  // apart) takes over so the board never looks empty
   const layers: { gap: number; alpha: number }[] = [];
-  const first = Math.floor(Math.log(7 / (8 * v.k)) / Math.log(4)) + 1;
-  for (let n = first; n < first + 3; n++) {
-    const gap = 8 * 4 ** n * v.k;
-    const alpha = 0.085 * smooth(gap, 7, 18);
-    if (alpha > 0.002) layers.push({ gap, alpha });
+  for (const unit of [20, 80, 320]) {
+    const gap = unit * v.k;
+    const alpha = 0.12 * smooth(gap, 5, 10) * (1 - smooth(gap / 4, 5, 10));
+    if (alpha > 0.004) layers.push({ gap, alpha });
   }
   const dpr = typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
-  const r = dpr > 1 ? 0.8 : 1;
+  const r = dpr > 1 ? 0.75 : 1;
   return {
     backgroundImage:
-      layers.map((l) => `radial-gradient(circle at ${r}px ${r}px, color-mix(in srgb, var(--ink) ${(l.alpha * 100).toFixed(1)}%, transparent) ${r}px, transparent ${r + 0.5}px)`).join(", ") ||
+      layers.map((l) => `radial-gradient(circle at ${r}px ${r}px, color-mix(in srgb, var(--fl-ink) ${(l.alpha * 100).toFixed(1)}%, transparent) ${r}px, transparent ${r + 0.5}px)`).join(", ") ||
       "none",
     backgroundSize: layers.map((l) => `${l.gap}px ${l.gap}px`).join(", "),
-    backgroundPosition: layers.map(() => `${v.x - 0.8}px ${v.y - 0.8}px`).join(", "),
+    backgroundPosition: layers.map(() => `${v.x - r}px ${v.y - r}px`).join(", "),
   };
 }
 
@@ -5502,9 +7424,6 @@ function SelectionBar({
         ) : null
       ) : count === 1 ? (
         <>
-          <button className={liked ? "icon on" : "icon"} title="Star  L" onClick={onLike}>
-            {Icon.heart(liked)}
-          </button>
           {media && canPick && made ? (
             <button className={picked ? "icon on" : "icon"} title={picked ? "In the film  P" : "Use in the film  P"} onClick={onPick} disabled={locked}>
               {Icon.film}
@@ -5518,9 +7437,6 @@ function SelectionBar({
         </>
       ) : (
         <>
-          <button className={liked ? "icon on" : "icon"} title="Star all  L" onClick={onLike}>
-            {Icon.heart(liked)}
-          </button>
           {locked ? null : (
             <>
               <span className="selbar-tidy">
@@ -5564,7 +7480,7 @@ function SelectionBar({
  * A right-click row: label, shortcut, action, and optionally an icon or a submenu. An action of null means the row does
  * not apply and is left out; false means it is there but not allowed here (a locked page), so it shows greyed.
  */
-type MenuRow = [string, string, (() => void) | null | false, { icon?: React.ReactNode; sub?: MenuRow[] }?] | "-";
+type MenuRow = [string, string, (() => void) | null | false, { icon?: React.ReactNode; sub?: MenuRow[]; head?: boolean }?] | "-";
 
 /** Rows that show: the ones that apply, with no separator at either end or twice in a row. */
 function visibleRows(rows: MenuRow[]) {
@@ -5574,6 +7490,10 @@ function visibleRows(rows: MenuRow[]) {
       if (out.length && out[out.length - 1] !== "-") out.push(r);
       continue;
     }
+    if (r[3]?.head) {
+      out.push(r);
+      continue;
+    }
     if (r[3]?.sub ? !visibleRows(r[3].sub).some((x) => x !== "-") : r[2] === null) continue;
     out.push(r);
   }
@@ -5581,15 +7501,24 @@ function visibleRows(rows: MenuRow[]) {
   return out;
 }
 
-function ContextMenu({ at, actions, onClose }: { at: { x: number; y: number }; actions: MenuRow[]; onClose: () => void }) {
+function ContextMenu({ at, actions, onClose }: { at: { x: number; y: number; above?: number }; actions: MenuRow[]; onClose: () => void }) {
   const rows = visibleRows(actions);
   const [sub, setSub] = useState<number | null>(null);
-  // Keep the menu on screen near the right and bottom edges.
-  const height = rows.reduce((h, a) => h + (a === "-" ? 9 : 30), 10);
-  const left = Math.max(8, Math.min(at.x, window.innerWidth - 228));
-  const top = Math.max(8, Math.min(at.y, window.innerHeight - height - 8));
+  // Keep the menu on screen (round 5: measured, not guessed): it flips above the point when there is no room under it,
+  // else it is clamped to the window and scrolls when it is taller than the window.
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) setSize((o) => (o && o.w === el.offsetWidth && o.h === el.scrollHeight ? o : { w: el.offsetWidth, h: el.scrollHeight }));
+  });
+  const H = window.innerHeight;
+  const height = Math.min(size?.h ?? rows.reduce((h, a) => h + (a === "-" ? 9 : 32), 10), H - 16);
+  const left = Math.max(8, Math.min(at.x, window.innerWidth - (size?.w ?? 228) - 8));
+  const top = at.y + height > H - 8 && at.y - height >= 8 ? at.y - height - (at.above ?? 0) : Math.max(8, Math.min(at.y, H - height - 8));
   const flip = left > window.innerWidth - 470;
   const row = (a: Exclude<MenuRow, "-">, i: number, inSub: boolean) => {
+    if (a[3]?.head) return <span key={`h:${a[0]}`} className="fl-menu-head">{a[0]}</span>;
     const kids = a[3]?.sub;
     const button = (
       <button
@@ -5620,7 +7549,7 @@ function ContextMenu({ at, actions, onClose }: { at: { x: number; y: number }; a
     );
   };
   return (
-    <div className="menu ctx-menu" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={box} className="menu ctx-menu fl-menu" style={{ left, top, maxHeight: H - 16, overflowY: size && size.h > H - 16 ? "auto" : undefined, visibility: size ? undefined : "hidden" }} onPointerDown={(e) => e.stopPropagation()}>
       {rows.map((a, i) => (a === "-" ? <span key={i} className="menu-sep" /> : row(a, i, false)))}
     </div>
   );
@@ -5734,14 +7663,16 @@ function Help() {
     ["Pan", "Two fingers · WASD (shift to go fast) · space-drag · H"],
     ["Zoom", "Pinch or ⌘ scroll · ⌘+ ⌘− · ⇧0 100% · ⇧1 fit all · ⇧2 selection"],
     ["Select", "Drag on empty space · shift-click · ⌘A · Esc"],
-    ["Make", "N note (type / for to-dos, lists and more) · T text · F section · ⇧F wall · I colour · X connect · ⇧⌘K files · double-click a note · drop or paste anything"],
+    ["Make", "N or Tab add a node (search, models) · T text · F section · ⇧F wall · I colour · ⇧⌘K files · double-click empty board for a note · drop or paste anything"],
+    ["Wire", "Drag from a card's right port onto a made node's input · drop it on empty board to pick a node that takes it · X connect"],
+    ["Run", "Write in a made node's prompt · ⌘Enter or Run · ▾ Run from here, Run 4 versions"],
     ["Place", "Click places it at its own size · drag draws its box (text: click grows with the words, drag sets the width) · Esc lets go of the tool"],
     ["Move", "Drag · shift locks the axis · alt-drag duplicates · ⌘ while dragging stops snapping · arrows (shift 10)"],
     ["Edit", "Double-click or Enter · ⌘D duplicate · ⌘C ⌘X ⌘V · ⌫ delete · ⌘Z ⇧⌘Z"],
     ["Arrange", "⌥A ⌥D ⌥W ⌥S align · ⌥H ⌥V centre · ⌃⌥T tidy · ⌘G wrap in section · ⌘] ⌘[ order"],
     ["Mark", "L star · R skip · C annotate"],
-    ["View", "⌘F find · ⌘. pages panel · ⌘\\ hide the interface · right-click for more"],
-    ["Prompt", "/ the bar · Enter asks Claude · ⌘Enter runs the prompt · hold ⌥Space to talk · ⌘J the Claude chat"],
+    ["View", "⌘F find · ⌘\\ or ⌘. Structure · ⌘J Details · ⇧⌘\\ hide the interface · right-click for more"],
+    ["Claude", "/ or ⌘K the chat bar · Enter asks Claude (its panel opens) · hold ⌥Space to talk"],
     ["Takes", "Space plays or pauses · ← → step frames · P picks for the film · L star · R skip"],
     ["Panel", "Drag pages and sections to reorder · drop a section on another to nest it · click a section to open it · drag its cards to reorder, or out onto the board (⌥ copies) · double-click renames · right-click for more"],
   ];
@@ -5754,5 +7685,45 @@ function Help() {
         </div>
       ))}
     </div>
+  );
+}
+
+/** Bottom right settings (Flows' place for them): the theme, the keyboard shortcuts, hiding everything but the board. */
+function Settings({ at, onClose, onKeys, onHideAll, onStorage }: { at: DOMRect; onClose: () => void; onKeys: () => void; onHideAll: () => void; onStorage?: () => void }) {
+  const theme = useThemePref();
+  return (
+    <Pop at={at} side="above" align="end" onClose={onClose} keep=".fl-gear" className="menu fl-menu fl-settings">
+      <span className="fl-menu-head">Theme</span>
+      {(
+        [
+          ["system", "Follow the Mac", FI.system],
+          ["light", "Light", FI.sun],
+          ["dark", "Dark", FI.moon],
+        ] as const
+      ).map(([id, name, icon]) => (
+        <button key={id} className={theme === id ? "check" : ""} onClick={() => (setThemePref(id), onClose())}>
+          <span className="fl-add-ic">{icon}</span>
+          <span className="fl-add-name">{name}</span>
+          <span className="fl-ck">{theme === id ? FI.check : null}</span>
+        </button>
+      ))}
+      <span className="menu-sep" />
+      {onStorage ? (
+        <button onClick={onStorage}>
+          <span className="fl-add-ic">{FI.folder}</span>
+          <span className="fl-add-name">Storage and add-ons</span>
+        </button>
+      ) : null}
+      <button onClick={onKeys}>
+        <span className="fl-add-ic">{FI.key}</span>
+        <span className="fl-add-name">Keyboard shortcuts</span>
+        <kbd>?</kbd>
+      </button>
+      <button onClick={onHideAll}>
+        <span className="fl-add-ic">{FI.tree}</span>
+        <span className="fl-add-name">Hide everything but the board</span>
+        <kbd>{"⇧⌘\\"}</kbd>
+      </button>
+    </Pop>
   );
 }

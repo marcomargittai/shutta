@@ -1,0 +1,129 @@
+/*
+ * The board's left panel as a rail and one card, like the Studio's (src/studio/el.css .el-rail): a slim column of icon
+ * tabs (Layers, Explore) at the card's left, and beside it what the open tab shows. The open tab again
+ * closes the card to the rail alone; ⌘\ hides both. Edit mode (src/editmode.css) grows this card into the Studio's
+ * library card, which has the same 64 px rail.
+ */
+.sidebar.fl-structure.sb-railed { flex-direction: row; width: calc(64px + var(--nav-w, 260px)); padding: 0; overflow: hidden; }
+.sidebar.fl-structure.sb-railed.no-panel { width: 64px; bottom: auto; height: auto; }
+/* round 9: the card folds to its rail and back with an ease, never a jump (not while its handle is dragged) */
+.sidebar.fl-structure.sb-railed { transition: width .28s cubic-bezier(.2, .8, .2, 1); overflow: hidden; }
+body.dh-dragging .sidebar.fl-structure.sb-railed { transition: none; }
+/* Cosmos and Pinterest want room for two columns of shots */
+.sidebar.fl-structure.sb-railed.tab-explore { width: calc(64px + max(var(--nav-w, 260px), 320px)); }
+
+.sidebar.fl-structure .sb-rail { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--fl-line); }
+.sidebar.fl-structure.no-panel .sb-rail { border-right: 0; }
+.sidebar.fl-structure .sb-rail-b { width: 48px; height: 52px; display: grid; justify-items: center; align-content: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--fl-ink-3); cursor: pointer; }
+.sidebar.fl-structure .sb-rail-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; transition: background 0.12s; }
+.sidebar.fl-structure .sb-rail-ic svg { width: 18px; height: 18px; }
+.sidebar.fl-structure .sb-rail-l { font: 500 10px/12px var(--font-sans, Inter, system-ui, sans-serif); }
+.sidebar.fl-structure .sb-rail-b:hover { color: var(--fl-ink); }
+.sidebar.fl-structure .sb-rail-b:hover .sb-rail-ic { background: var(--fl-hover); }
+.sidebar.fl-structure .sb-rail-b.on { color: var(--fl-ink); }
+.sidebar.fl-structure .sb-rail-b.on .sb-rail-ic { background: var(--fl-on); }
+
+.sidebar.fl-structure .sb-card { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding-top: 6px; }
+
+/* Cosmos and Pinterest in the card: the More like this panel without its drawer frame, in the board's look */
+.sidebar.fl-structure .sb-browse { padding-top: 10px; }
+.sidebar.fl-structure .cz.bare { position: static; inset: auto; width: auto; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; animation: none; z-index: auto; color: var(--fl-ink); }
+.sidebar.fl-structure .cz.bare .mono { font: 500 11px/16px var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--fl-ink-3); }
+.sidebar.fl-structure .cz.bare .cz-trail { padding: 0 12px 8px; }
+.sidebar.fl-structure .cz.bare .cz-trail button { border-radius: 6px; border-color: var(--fl-line); }
+.sidebar.fl-structure .cz.bare .cz-trail button.on { box-shadow: 0 0 0 1px var(--fl-ink); }
+.sidebar.fl-structure .cz.bare .cz-search { padding: 0 12px 10px; gap: 8px; border-bottom: 0; }
+.sidebar.fl-structure .cz.bare .cz-search input { height: 32px; border-radius: 8px; border: 0; background: var(--fl-field); color: var(--fl-ink); padding: 0 10px; font: 400 13px/20px var(--font-sans); }
+.sidebar.fl-structure .cz.bare .cz-search input::placeholder { color: var(--fl-ink-3); }
+.sidebar.fl-structure .cz.bare .cz-kind { flex-wrap: wrap; }
+.sidebar.fl-structure .cz.bare .cz-kind button { height: 26px; padding: 0 9px; border-radius: 8px; color: var(--fl-ink-3); font: 500 12px/16px var(--font-sans); text-transform: none; letter-spacing: 0; }
+.sidebar.fl-structure .cz.bare .cz-kind button:hover { color: var(--fl-ink); }
+.sidebar.fl-structure .cz.bare .cz-kind button.on { background: var(--fl-on); color: var(--fl-ink); }
+.sidebar.fl-structure .cz.bare .cz-grid { padding: 0 12px 12px; scrollbar-width: thin; }
+.sidebar.fl-structure .cz.bare .cz-tile { border-radius: 8px; box-shadow: 0 0 0 1px var(--fl-line) inset; cursor: grab; }
+.sidebar.fl-structure .cz.bare .cz-tile.picked { box-shadow: 0 0 0 2px var(--fl-ink) inset; }
+.sidebar.fl-structure .cz.bare .cz-tile.picked::after { display: none; }
+.sidebar.fl-structure .cz.bare .cz-n { background: var(--fl-primary); color: var(--fl-on-primary); }
+.sidebar.fl-structure .cz.bare .cz-like { text-transform: none; letter-spacing: 0; font: 500 11px/1 var(--font-sans); height: 24px; padding: 0 8px; }
+.sidebar.fl-structure .cz.bare .cz-note { color: var(--fl-ink-3); font: 400 13px/18px var(--font-sans); }
+.sidebar.fl-structure .cz.bare .cz-foot { padding: 10px 12px; border-top: 1px solid var(--fl-line); }
+.sidebar.fl-structure .cz.bare .cz-bring { height: 32px; padding: 0 12px; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 13px/1 var(--font-sans); text-transform: none; letter-spacing: 0; }
+
+/* what a Find similar search started from: the picture, its name, × back to a plain search */
+.cz-chip { display: flex; align-items: center; gap: 8px; align-self: flex-start; max-width: calc(100% - 24px); margin: 0 12px 8px; padding: 3px 3px 3px 3px; border-radius: 10px; background: var(--fl-field, var(--surface-2)); color: var(--fl-ink, var(--ink)); font: 500 12px/16px var(--font-sans); }
+.cz-chip img { width: 26px; height: 26px; border-radius: 7px; object-fit: cover; flex: none; }
+.cz-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 2px; }
+.cz-chip button { width: 24px; height: 24px; flex: none; border: 0; border-radius: 7px; background: none; color: var(--fl-ink-3, var(--ink-muted)); font-size: 15px; line-height: 1; cursor: pointer; }
+.cz-chip button:hover { background: var(--fl-hover, var(--hover)); color: var(--fl-ink, var(--ink)); }
+/* round 7 (R1): the picture a search is about, and how its results were put in order */
+.cz-chip.own { padding-right: 10px; }
+.cz-chip .cz-matched { display: block; color: var(--fl-ink-3, var(--ink-muted)); font: 400 11px/14px var(--font-sans); }
+
+/* Pinterest before it is connected: one line and Connect */
+.sidebar.fl-structure .sb-connect { padding: 8px 16px; display: grid; gap: 10px; justify-items: start; }
+.sidebar.fl-structure .sb-connect p { margin: 0; color: var(--fl-ink-2); font: 400 13px/18px var(--font-sans); }
+.sidebar.fl-structure .sb-connect .sb-connect-err { color: var(--fl-ink-3); font-size: 12px; }
+.sidebar.fl-structure .sb-connect-b { height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 13px/1 var(--font-sans); cursor: pointer; }
+.sidebar.fl-structure .sb-connect-b:disabled { opacity: 0.5; cursor: default; }
+
+/* the Claude panel's head is one row: Chat / Annotations, then its icons (src/Chat.tsx) */
+.inspector.chat .chat-head.one-row { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 8px 0 16px; flex: none; }
+.inspector.chat .chat-head.one-row > .ins-tabs { display: contents; }
+.inspector.chat .chat-head.one-row .ins-tabs-gap { flex: 1; order: 1; }
+.inspector.chat .chat-head.one-row .chat-head-gap { flex: 1; order: 1; }
+.inspector.chat .chat-head.one-row .chat-sub-actions { order: 2; display: flex; align-items: center; gap: 2px; }
+.inspector.chat .chat-head.one-row .ins-close { order: 3; }
+.inspector.chat .chat-head.one-row .chat-sub-actions button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: 8px; color: var(--fl-ink-3, var(--ink-muted)); }
+.inspector.chat .chat-head.one-row .chat-sub-actions button.has-n { width: auto; display: inline-flex; gap: 4px; padding: 0 7px; font-size: 12px; }
+.inspector.chat .chat-head.one-row .chat-sub-actions button:hover:not(:disabled) { background: var(--fl-hover, var(--hover)); color: var(--fl-ink, var(--ink)); }
+.inspector.chat .chat-head.one-row .chat-sub-actions button.on { background: var(--fl-on, var(--active)); color: var(--fl-ink, var(--ink)); }
+.inspector.chat .chat-head.one-row .chat-sub-actions svg { width: 15px; height: 15px; }
+/* Chat / Annotations: a small segmented switch, like the Studio's (fl-tabs is now the tab row on top of a card) */
+.inspector .fl-ptabs { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 2px; border-radius: 8px; background: var(--fl-field); }
+.inspector .fl-ptabs button { height: 28px !important; padding: 0 10px !important; border: 0; border-radius: 6px !important; background: transparent; color: var(--fl-ink-3) !important; font: 500 12px/16px var(--font-sans) !important; cursor: pointer; white-space: nowrap; }
+.inspector .fl-ptabs button:hover:not(.on) { color: var(--fl-ink) !important; }
+.inspector .fl-ptabs button.on { background: var(--fl-on) !important; color: var(--fl-ink) !important; }
+
+/* Explore (round 5): one tab, a Cosmos / Pinterest switch and "Show similar when I select" at its head */
+.sidebar.fl-structure .sb-explore-head { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 10px; }
+.sidebar.fl-structure .sb-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border-radius: 9px; background: var(--fl-field); }
+.sidebar.fl-structure .sb-seg button { height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--fl-ink-3); font: 500 12px/16px var(--font-sans); cursor: pointer; }
+.sidebar.fl-structure .sb-seg button:hover:not(.on) { color: var(--fl-ink); }
+.sidebar.fl-structure .sb-seg button.on { background: var(--fl-on); color: var(--fl-ink); }
+.sidebar.fl-structure .sb-follow { display: flex; align-items: center; gap: 8px; color: var(--fl-ink-2); font: 400 12px/16px var(--font-sans); cursor: pointer; }
+.sidebar.fl-structure .sb-follow input { margin: 0; accent-color: var(--fl-ink); }
+
+/* Connecting Cosmos and Pinterest from inside Shutta (round 8, G): one quiet line and Connect over Cosmos results while
+   signed out; Pinterest's one-time setup as three short steps (src/Connectors.tsx PinterestSetup, also in Connectors). */
+.sidebar.fl-structure .sb-cos-line { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: var(--fl-field); color: var(--fl-ink-2); font: 400 12px/16px var(--font-sans); }
+.sidebar.fl-structure .sb-cos-line span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidebar.fl-structure .sb-cos-line.done { color: var(--fl-ink); }
+.sidebar.fl-structure .sb-cos-b { flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--fl-primary); color: var(--fl-on-primary); font: 500 12px/1 var(--font-sans); cursor: pointer; }
+.sidebar.fl-structure .sb-cos-b:disabled { opacity: 0.5; cursor: default; }
+.pin-setup { display: grid; gap: 12px; width: 100%; }
+.pin-step { display: flex; gap: 10px; align-items: flex-start; }
+.pin-step > div { flex: 1; min-width: 0; display: grid; gap: 6px; justify-items: start; }
+.pin-step p { margin: 0; color: var(--fl-ink-2); font: 400 12.5px/17px var(--font-sans); }
+.pin-n { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--fl-field); color: var(--fl-ink-2); font: 500 11px/20px var(--font-sans); text-align: center; }
+.pin-link { display: flex; align-items: center; gap: 4px; width: 100%; padding: 2px 2px 2px 8px; border-radius: 6px; background: var(--fl-field); }
+.pin-link code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fl-ink); font: 11px/20px var(--font-mono); }
+.pin-link button { flex: none; height: 20px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--fl-ink-2); font: 500 11.5px/1 var(--font-sans); cursor: pointer; }
+.pin-link button:hover { color: var(--fl-ink); background: var(--fl-line); }
+.pin-step input { width: 100%; height: 28px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--fl-line); background: transparent; color: var(--fl-ink); font: 12px var(--font-sans); }
+.pin-step input:focus { outline: none; border-color: var(--fl-ink-3); }
+.pin-b { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--fl-line); background: transparent; color: var(--fl-ink); font: 500 12px/1 var(--font-sans); cursor: pointer; }
+.pin-b.primary { border-color: transparent; background: var(--fl-primary); color: var(--fl-on-primary); }
+.pin-b:disabled { opacity: 0.45; cursor: default; }
+.pin-err { color: var(--fl-ink) !important; }
+:is(.conn-pop, .stg-conn) .pin-setup { margin: 10px 2px 2px; }
+:is(.conn-pop, .stg-conn) .conn-link { margin: 4px 0 0 44px; padding: 0; border: 0; background: none; color: var(--fl-ink-3); font: 400 11.5px var(--font-sans); cursor: pointer; }
+:is(.conn-pop, .stg-conn) .conn-link:hover { color: var(--fl-ink); }
+.sidebar.fl-structure .sb-connect { min-width: 0; box-sizing: border-box; width: 100%; }
+.sidebar.fl-structure .sb-connect > * { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.pin-setup, .pin-setup * { box-sizing: border-box; }
+.pin-setup button { text-transform: none; letter-spacing: 0; font-family: var(--font-sans); }
+.pin-step p { overflow-wrap: anywhere; }
+.pin-step > div { justify-items: stretch; }
+.pin-step > div > .pin-b { justify-self: start; }
+.pin-setup, .pin-step > div { grid-template-columns: minmax(0, 1fr); }
+.sidebar.fl-structure .sb-rail-foot { margin-top: auto; }

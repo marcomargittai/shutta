@@ -1,0 +1,39 @@
+/*
+ * The one loading shimmer (round 8, F4): a soft light band moving across a quiet well.
+ * Use it on anything still loading: board cards (agent E), timeline clips, the film's loading card.
+ *
+ *   <div class="shimmer" />                     a well with the band
+ *   <div class="shimmer shimmer-over" />        only the band, laid over what is already there (a blurred sketch)
+ *
+ * The band is a pseudo-element moved by transform, so it runs on the compositor (no repaint per frame).
+ * Override the tones per place with --shim-base and --shim-band. Add .shimmer-off to pause it
+ * (an off-screen card); prefers-reduced-motion stops it and leaves the still well.
+ */
+:where(.shimmer) { position: relative; }
+.shimmer {
+  overflow: hidden;
+  background-color: var(--shim-base, var(--shimmer-a));
+  isolation: isolate;
+}
+.shimmer.shimmer-over { background-color: transparent; }
+.shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, var(--shim-band, var(--shimmer-b)) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: shutta-shimmer 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  will-change: transform;
+}
+.shimmer.shimmer-over::after { --shim-band: rgba(255, 255, 255, 0.08); }
+:root[data-theme="light"] .shimmer.shimmer-over::after { --shim-band: rgba(255, 255, 255, 0.35); }
+.shimmer.shimmer-off::after { animation-play-state: paused; }
+@keyframes shutta-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer::after { animation: none; opacity: 0; }
+}

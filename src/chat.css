@@ -156,3 +156,4 @@ button.cs-row:hover:not(:disabled) { background: var(--tint-2); border-color: va
 /* the narrowest box: the model chip gives up its caret before its name */
 .chat-compose { container-type: inline-size; }
 @container (max-width: 290px) { .cp-foot .cp-caret { display: none; } }
+.fl-chat-att.cp-thumbs { max-width: 100%; margin: 0 0 6px; padding: 0 2px; }

@@ -11,6 +11,7 @@ import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 import { Chip, ColorPicker, parseColour, rgbToHsl, setBoardColours, toHex } from "./ColorPicker";
 import { FONTS, TEXT_DEFAULTS, WEIGHTS } from "./textStyle";
 import "./details.css";
+import { plainMentions } from "./mentionText";
 
 /*
  * The Details panel, one system for every kind of card (like Figma's right panel):
@@ -629,11 +630,7 @@ function Many({ picked, locked, onSelect, onPatchAll }: Props) {
         title={`${picked.length} selected`}
         sub={countLine(picked)}
         actions={
-          locked ? null : (
-            <Act title={allStarred ? "Unstar them all  L" : "Star them all  L"} on={allStarred} onClick={() => onPatchAll(() => ({ liked: !allStarred }))}>
-              {Icon.heart(allStarred)}
-            </Act>
-          )
+          null
         }
       />
       {media.length ? (
@@ -903,13 +900,9 @@ function One(p: Props) {
             {G.skip}
           </Act>
         ) : null}
-        <Act title={n.liked ? "Starred  L" : "Star  L"} on={n.liked} onClick={() => onPatch(n.id, { liked: !n.liked })}>
-          {Icon.heart(!!n.liked)}
-        </Act>
       </>
     );
 
-  const more = cosmos ? <MoreLike key={`more:${n.id}`} cosmos={cosmos} id={n.id} /> : null;
   // A breakdown's sound design, measured: on its section and on its sound strip.
   const study = n.type === "sound" ? n.audio?.study : n.type === "section" ? kids.find((k) => k.type === "sound" && k.audio?.study)?.audio?.study : undefined;
 
@@ -937,11 +930,10 @@ function One(p: Props) {
       )}
       {(n.versions?.length ?? 0) > 1 ? <Versions n={n} onVersion={p.onVersion} /> : null}
 
-      {/* 2. the kind's own controls. A picture, a clip, a shot and a made picture share one layout: More like this
-          right under the preview, then closed drawers (Prompt, Facts, then Layout, Caption and name, Annotations). */}
+      {/* 2. the kind's own controls. A picture, a clip, a shot and a made picture share one layout: closed drawers
+          under the preview (More like this lives in the left Inspiration tab now, round 7) (Prompt, Facts, then Layout, Caption and name, Annotations). */}
       {media && !n.whole ? (
         <>
-          {more}
           <PromptFold n={n} locked={locked} everyId={everyId} onPatch={onPatch} onSelect={onSelect} onAgain={p.onAgain} onMake={p.onMake} onWritePrompt={p.onWritePrompt} />
           <ShotFacts n={n} locked={locked} onPatch={onPatch} />
         </>
@@ -1414,9 +1406,10 @@ function Field({
  */
 function PromptFold({ n, locked, everyId, onPatch, onSelect, onAgain, onMake, onWritePrompt }: { n: Node; locked: boolean; everyId: Map<string, Node>; onPatch: Props["onPatch"]; onSelect: Props["onSelect"]; onAgain: Props["onAgain"]; onMake: Props["onMake"]; onWritePrompt: Props["onWritePrompt"] }) {
   const made = !!n.made;
-  const prompt = (made ? (n.versions?.[n.shown ?? 0]?.prompt ?? n.made?.prompt) : undefined) ?? n.prompt ?? "";
+  const raw = (made ? (n.versions?.[n.shown ?? 0]?.prompt ?? n.made?.prompt) : undefined) ?? n.prompt ?? "";
+  const prompt = plainMentions(raw);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(prompt);
+  const [draft, setDraft] = useState(raw);
   const m = modelOf(n.made?.model ?? n.model);
   const settings = [m?.name, ...Object.entries(n.made?.params ?? n.params ?? {}).map(([k, v]) => (k === "duration_secs" ? `${v} s` : String(v)))].filter(Boolean).join(" · ");
   const from = (n.made?.refs ?? []).map((id) => everyId.get(id)).filter((r): r is Node => !!r);
@@ -1444,7 +1437,7 @@ function PromptFold({ n, locked, everyId, onPatch, onSelect, onAgain, onMake, on
           <Text value={n.prompt ?? ""} long placeholder="What the frame shows, for a generator" locked={locked} onSave={(v) => onPatch(n.id, { prompt: v.trim() || undefined })} />
         ) : editing ? (
           <div className="dp-stack">
-            <textarea className="ins-text-edit" value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setEditing(false), setDraft(prompt))} />
+            <textarea className="ins-text-edit" value={draft} autoFocus onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setEditing(false), setDraft(raw))} />
             <div className="dp-buttons">
               <button className="primary" disabled={!draft.trim() || locked} onClick={() => (setEditing(false), onAgain(draft))}>
                 Make a version

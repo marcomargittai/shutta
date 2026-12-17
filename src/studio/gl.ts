@@ -32,14 +32,27 @@ export type Grade = {
  * picture next to this pixel, `h(vec2)` is noise.
  */
 export type CodeFx = { name: string; code: string; params?: [number, number, number, number] };
-export type Transform = { scale?: number; x?: number; y?: number; rot?: number; shake?: number };
+/** px, py: a pan of the picture inside the clip's own frame (auto reframe), in frame units; x and y move the frame itself. */
+export type Transform = { scale?: number; x?: number; y?: number; rot?: number; shake?: number; px?: number; py?: number };
 /** The frame u (0..1) of the way through a clip that glides from a to b. */
 export function tfAt(a: Transform | undefined, b: Transform | undefined, u: number): Transform | undefined {
   if (!b) return a;
   const e = u * u * (3 - 2 * u);
   const l = (k: keyof Transform, d: number) => (a?.[k] ?? d) + ((b[k] ?? a?.[k] ?? d) - (a?.[k] ?? d)) * e;
-  return { scale: l("scale", 1), x: l("x", 0), y: l("y", 0), rot: l("rot", 0), shake: l("shake", 0) };
+  return { scale: l("scale", 1), x: l("x", 0), y: l("y", 0), rot: l("rot", 0), shake: l("shake", 0), px: l("px", 0), py: l("py", 0) };
 }
+
+/** Parts of the clip's own frame cut away: left, top, right, bottom (0..1 of its width or height). */
+export type Crop = [number, number, number, number];
+/**
+ * A mask over a clip, in its own frame (0..1 from the top left): a shape at x, y, w by h, turned rot degrees, its edge
+ * softened by feather (a part of the frame's height); invert keeps the outside. linear keeps what is above a line through
+ * x, y; mirror keeps a band h high along it.
+ */
+export type Mask = { shape: "rect" | "ellipse" | "linear" | "mirror"; x?: number; y?: number; w?: number; h?: number; rot?: number; feather?: number; invert?: boolean };
+export const BLEND_MODES = ["normal", "multiply", "screen", "overlay", "soft-light", "darken", "lighten", "difference", "add"] as const;
+export type BlendMode = (typeof BLEND_MODES)[number];
+const MASK_SHAPES = ["none", "rect", "ellipse", "linear", "mirror"] as const;
 
 export type Layer = {
   src: TexImageSource;
@@ -53,6 +66,11 @@ export type Layer = {
   fit?: "cover" | "contain";
   /** "invert": drawn in negative ink, black over light picture and white over dark. */
   blend?: "invert";
+  /** Quick fixes (src/studio/QuickFix.tsx): edges cut away, mirrored, a mask, how it mixes with what is under it. */
+  crop?: Crop;
+  flip?: [boolean, boolean];
+  mask?: Mask;
+  mode?: BlendMode;
   /** A stable key for the texture: the same element keeps its texture. */
   key: string;
 };
@@ -67,7 +85,7 @@ precision highp float;
 in vec2 v;
 out vec4 o;
 uniform sampler2D tex;
-uniform vec2 uvScale, uvOff;
+uniform vec2 uvScale, uvOff, uvPan;
 uniform float rot, opacity, time, aspect;
 uniform vec3 mgain, moff;
 uniform float exposure, temp, tint, contrast, saturation, lift, gamma, gain, fade, vignette, grain, blur, sharpen;
@@ -84,6 +102,41 @@ vec3 fx(vec3 c, vec2 uv, float t){
   float a = knobs.x, b = knobs.y, cc = knobs.z, d = knobs.w;
   ${fx || "return c;"}
 }
+uniform vec4 crop;
+uniform vec2 flip;
+uniform float bscale;
+uniform int mshape;
+uniform vec4 mrect;
+uniform vec2 mopt;
+uniform float minv;
+uniform int mode;
+float maskAt(vec2 b){
+  if (mshape == 0) return 1.0;
+  vec2 d = b - mrect.xy;
+  d.x *= aspect;
+  float cs = cos(mopt.x), sn = sin(mopt.x);
+  d = vec2(cs * d.x + sn * d.y, -sn * d.x + cs * d.y);
+  vec2 e = max(vec2(mrect.z * aspect, mrect.w) * 0.5, vec2(1e-4));
+  float sd;
+  if (mshape == 1) { vec2 r = abs(d) - e; sd = length(max(r, 0.0)) + min(max(r.x, r.y), 0.0); }
+  else if (mshape == 2) sd = (length(d / e) - 1.0) * min(e.x, e.y);
+  else if (mshape == 3) sd = d.y;
+  else sd = abs(d.y) - e.y;
+  float f = max(mopt.y, 1e-4);
+  float m = 1.0 - smoothstep(-f, f, sd);
+  return minv > 0.5 ? 1.0 - m : m;
+}
+vec3 blendWith(vec3 b, vec3 s){
+  if (mode == 1) return b * s;
+  if (mode == 2) return 1.0 - (1.0 - b) * (1.0 - s);
+  if (mode == 3) return mix(2.0 * b * s, 1.0 - 2.0 * (1.0 - b) * (1.0 - s), step(0.5, b));
+  if (mode == 4) return (1.0 - 2.0 * s) * b * b + 2.0 * s * b;
+  if (mode == 5) return min(b, s);
+  if (mode == 6) return max(b, s);
+  if (mode == 7) return abs(b - s);
+  if (mode == 8) return min(b + s, 1.0);
+  return s;
+}
 void main(){
   // the layer's own frame: centred, rotated, scaled, moved, then cropped to cover
   vec2 q = v - 0.5;
@@ -91,9 +144,17 @@ void main(){
   float cs = cos(rot), sn = sin(rot);
   q = mat2(cs, -sn, sn, cs) * q;
   q.x /= aspect;
-  vec2 uv = (q - uvOff) / uvScale + 0.5;
+  // the clip's own frame, 0..1 from its top left: crop and mask are drawn in it
+  vec2 bq = (q - uvOff) / bscale + 0.5;
+  bq.y = 1.0 - bq.y;
+  if (bq.x < crop.x || bq.x > 1.0 - crop.z || bq.y < crop.y || bq.y > 1.0 - crop.w) { o = vec4(0.0); return; }
+  float mk = maskAt(bq);
+  if (mk <= 0.0) { o = vec4(0.0); return; }
+  vec2 uv = (q - uvOff - uvPan) / uvScale + 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { o = vec4(0.0); return; }
   uv.y = 1.0 - uv.y;
+  if (flip.x > 0.5) uv.x = 1.0 - uv.x;
+  if (flip.y > 0.5) uv.y = 1.0 - uv.y;
   suv = uv;
   vec4 s = texture(tex, uv);
   // textures arrive premultiplied: grade the real colour, multiply by alpha once at the end
@@ -128,7 +189,8 @@ void main(){
     for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) bk += texture(back, v + vec2(float(i), float(j)) * backPx * 2.5).rgb;
     c = vec3(dot(bk / 25.0, vec3(0.299, 0.587, 0.114)) > 0.5 ? 18.0 / 255.0 : 244.0 / 255.0);
   }
-  o = vec4(clamp(c, 0.0, 1.0) * opacity * s.a, opacity * s.a);
+  if (mode > 0) c = blendWith(texture(back, v).rgb, clamp(c, 0.0, 1.0));
+  o = vec4(clamp(c, 0.0, 1.0) * opacity * s.a * mk, opacity * s.a * mk);
 }`;
 
 const N: Required<Omit<Grade, "mgain" | "moff">> = { exposure: 0, temp: 0, tint: 0, contrast: 0, saturation: 0, lift: 0, gamma: 0, gain: 0, fade: 0, vignette: 0, grain: 0, blur: 0, sharpen: 0 };
@@ -216,7 +278,10 @@ export class Picture {
       };
       // negative ink reads what is drawn so far
       gl.uniform1f(u("ink"), L.blend === "invert" ? 1 : 0);
-      if (L.blend === "invert") {
+      // a blend mode reads what is drawn so far, as the ink does
+      const mode = Math.max(0, BLEND_MODES.indexOf(L.mode ?? "normal"));
+      gl.uniform1i(u("mode"), mode);
+      if (L.blend === "invert" || mode > 0) {
         gl.activeTexture(gl.TEXTURE1);
         if (!this.back) {
           this.back = gl.createTexture()!;
@@ -273,7 +338,17 @@ export class Picture {
       const jy = sh ? sh * 0.012 * (Math.sin(time * 6.3 + 2.1) + 0.6 * Math.sin(time * 11.9 + 0.4) + 0.3 * Math.sin(time * 19.1)) : 0;
       if (sh) gl.uniform2f(u("uvScale"), sx * k * (1 + sh * 0.05), sy * k * (1 + sh * 0.05));
       gl.uniform2f(u("uvOff"), (tf.x ?? 0) + jx, -(tf.y ?? 0) + jy);
+      gl.uniform2f(u("uvPan"), tf.px ?? 0, -(tf.py ?? 0));
       gl.uniform1f(u("rot"), ((tf.rot ?? 0) * Math.PI) / 180);
+      // quick fixes: crop, flip and mask in the clip's own frame
+      gl.uniform1f(u("bscale"), k * (1 + sh * 0.05));
+      gl.uniform4fv(u("crop"), L.crop ?? [0, 0, 0, 0]);
+      gl.uniform2f(u("flip"), L.flip?.[0] ? 1 : 0, L.flip?.[1] ? 1 : 0);
+      const mk = L.mask;
+      gl.uniform1i(u("mshape"), mk ? Math.max(0, MASK_SHAPES.indexOf(mk.shape)) : 0);
+      gl.uniform4f(u("mrect"), mk?.x ?? 0.5, mk?.y ?? 0.5, mk?.w ?? 0.5, mk?.h ?? 0.5);
+      gl.uniform2f(u("mopt"), ((mk?.rot ?? 0) * Math.PI) / 180, mk?.feather ?? 0.02);
+      gl.uniform1f(u("minv"), mk?.invert ? 1 : 0);
       gl.uniform1f(u("aspect"), fa);
       gl.uniform1f(u("opacity"), L.opacity);
       gl.uniform1f(u("time"), time);
@@ -387,7 +462,12 @@ export type TextCard = {
   track?: number;
   lead?: number;
   ink?: "invert";
+  /** Live captions: the word being said (its index in `value`, words split on spaces) drawn in this colour. */
+  hl?: string;
+  hlAt?: number;
 };
+/** A text card's `font` can name a font file in the data folder, or one of the Mac's own: "system:serif". */
+const SYSTEM_FONTS: Record<string, string> = { "system:serif": "ui-serif, 'New York', Georgia, serif", "system:rounded": "ui-rounded, 'SF Pro Rounded', Inter, system-ui, sans-serif" };
 const textCache = new Map<string, HTMLCanvasElement>();
 const fonts = new Map<string, Promise<void> | true>();
 const familyOf = (path: string) => `F${[...path].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7).toString(36)}`;
@@ -416,14 +496,15 @@ export function textCanvas(t: TextCard, w: number, h: number) {
   const key = JSON.stringify([t, w, h]);
   let c = textCache.get(key);
   if (c) return c;
-  const pending = !!t.font && fonts.get(t.font) !== true;
+  const sys = t.font ? SYSTEM_FONTS[t.font] : undefined;
+  const pending = !!t.font && !sys && fonts.get(t.font) !== true;
   if (pending) void loadFont(t.font!);
   c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const g = c.getContext("2d")!;
   const size = Math.round(((t.size ?? 8) / 100) * h);
-  g.font = `${t.weight ?? 600} ${size}px ${t.font && !pending ? `${familyOf(t.font)}, ` : ""}${t.mono ? "'TV Mono', ui-monospace, monospace" : "Inter, system-ui, sans-serif"}`;
+  g.font = `${t.weight ?? 600} ${size}px ${sys ? `${sys}, ` : t.font && !pending ? `${familyOf(t.font)}, ` : ""}${t.mono ? "'TV Mono', ui-monospace, monospace" : "Inter, system-ui, sans-serif"}`;
   if (t.track) g.letterSpacing = `${t.track * size}px`;
   const lead = t.lead ?? 1.08;
   g.textAlign = t.align ?? "center";
@@ -440,7 +521,24 @@ export function textCanvas(t: TextCard, w: number, h: number) {
     g.fill();
   }
   g.fillStyle = t.color ?? "#ffffff";
-  lines.forEach((l, i) => g.fillText(l, x, y0 + i * size * lead));
+  if (t.hl && t.hlAt != null && t.hlAt >= 0) {
+    // word by word, so the one being said can take its own colour
+    let n = 0;
+    const align = g.textAlign;
+    const space = g.measureText(" ").width;
+    lines.forEach((l, i) => {
+      const words = l.split(" ");
+      const wd = g.measureText(l).width;
+      let wx = align === "center" ? x - wd / 2 : align === "right" ? x - wd : x;
+      g.textAlign = "left";
+      for (const w of words) {
+        g.fillStyle = n++ === t.hlAt ? t.hl! : (t.color ?? "#ffffff");
+        g.fillText(w, wx, y0 + i * size * lead);
+        wx += g.measureText(w).width + space;
+      }
+      g.textAlign = align;
+    });
+  } else lines.forEach((l, i) => g.fillText(l, x, y0 + i * size * lead));
   if (pending) return c; // drawn again once its font is in
   if (textCache.size > 40) textCache.delete(textCache.keys().next().value!);
   textCache.set(key, c);

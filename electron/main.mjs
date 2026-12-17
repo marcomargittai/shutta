@@ -3,8 +3,8 @@
 // The built app (`pnpm app`) serves the prebuilt UI from dist/.
 
 import "./threads.mjs";
-import { app, BrowserWindow, clipboard, Menu, session, shell } from "electron";
-import { cpSync, existsSync, renameSync } from "node:fs";
+import { app, BrowserWindow, clipboard, dialog, Menu, session, shell } from "electron";
+import { appendFileSync, cpSync, existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +16,13 @@ import { accepted, acceptedKnown } from "./generate.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dev = !app.isPackaged;
+/** Startup steps with their times, in <userData>/startup.log (finding a launch that stalls). */
+const t0 = Date.now();
+function mark(step) {
+  try {
+    appendFileSync(path.join(app.getPath("userData"), "startup.log"), `${new Date().toISOString()} +${Date.now() - t0}ms ${step}\n`);
+  } catch {}
+}
 
 // The app is called Shutta ("productName" in package.json). The boards live in ~/Documents/Shutta (or
 // FILM_BOARD_DATA); they used to be in ~/Documents/Film Board and move over on the first start (see below). The
@@ -133,19 +140,28 @@ async function agentOptions() {
     )
     .join("\n\n");
   void accepted().catch(() => {});
+  mark("agent: prompt read");
   const cosmos = await cosmosTools();
+  mark("agent: cosmos tools");
   return () => ({ system: `${prompt}\n\n${catalogNow()}`, allowedTools: [...AGENT_TOOLS, ...(cosmos?.tools ?? [])], mcpConfig: cosmos?.config, model: process.env.FILM_BOARD_CLAUDE_MODEL || undefined });
 }
 
 async function serve() {
   const makeUi = dev ? devUi : builtUi;
-  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openFile: (full) => void shell.openPath(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com|shutta\.marcomargittai\.com|github\.com\/marcomargittai\/shutta|([a-z0-9-]+\.)?lemonsqueezy\.com)\//.test(u) && (shell.openExternal(u), true), copy: (text) => clipboard.writeText(text), agent: await agentOptions() };
-  try {
-    return await startServer({ ...options, port, share, join: openRemote });
-  } catch (error) {
-    if (error?.code !== "EADDRINUSE") throw error;
-    return startServer({ ...options, port: 0, share, join: openRemote });
+  mark("serve: agent options");
+  const options = { data, cosmos: () => cosmos, makeUi, reveal: (full) => shell.showItemInFolder(full), openFile: (full) => void shell.openPath(full), openUrl: (u) => /^https:\/\/(claude\.ai|console\.anthropic\.com|shutta\.marcomargittai\.com|github\.com\/marcomargittai\/shutta|([a-z0-9-]+\.)?lemonsqueezy\.com)\//.test(u) && (shell.openExternal(u), true), copy: (text) => clipboard.writeText(text), trashItem: (full) => shell.trashItem(full), clearWeb: async () => (await session.defaultSession.clearCache(), await session.defaultSession.clearCodeCaches({})), agent: await agentOptions() };
+  // the usual port may still be held for a moment by a copy that is quitting (a reinstall): wait for it a few seconds
+  // before taking any free port, so links back to this Mac (sign-ins, the API) keep working
+  mark("serve: starting the server");
+  for (let i = 0; i < 8; i++) {
+    try {
+      return await startServer({ ...options, port, share, join: openRemote, mark });
+    } catch (error) {
+      if (error?.code !== "EADDRINUSE") throw error;
+      await new Promise((r) => setTimeout(r, 500));
+    }
   }
+  return startServer({ ...options, port: 0, share, join: openRemote, mark });
 }
 
 function openWindow() {
@@ -174,9 +190,38 @@ function openWindow() {
       shell.openExternal(url);
     }
   });
-  win.webContents.on("render-process-gone", (_e, d) => console.error("renderer gone:", d.reason));
+  win.webContents.on("render-process-gone", (_e, d) => (console.error("renderer gone:", d.reason), mark(`renderer gone: ${d.reason}`)));
+  // A page that could not load (the server busy for a moment) would stay an empty window: try again, a few times.
+  let tries = 0;
+  win.webContents.on("did-fail-load", (_e, code, desc, url, main) => {
+    if (!main || code === -3) return; // -3: a load we replaced ourselves
+    mark(`window failed to load (${code} ${desc})`);
+    if (tries++ < 5) setTimeout(() => !win.isDestroyed() && win.loadURL(url || base), 800 * tries);
+  });
   win.loadURL(base);
   return win;
+}
+
+/** The start is taking too long (or Shutta was clicked again meanwhile): offer a restart, once at a time. */
+let asking = false;
+async function stalled(clicked) {
+  if (asking || base || hidden) return;
+  asking = true;
+  mark(clicked ? "clicked again while starting" : "start is slow (20 s)");
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    message: "Shutta is taking longer than usual to start",
+    detail: "It may be waiting for iCloud to bring the Shutta folder back. Restarting usually helps.",
+    buttons: ["Restart Shutta", "Keep waiting"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  asking = false;
+  if (response === 0 && !base) {
+    mark("restart asked");
+    app.relaunch();
+    app.exit(0);
+  }
 }
 
 // Sharing: invites and the tunnel to this Mac's server (see share.mjs). The port is known once the server listens.
@@ -211,16 +256,41 @@ function openRemote(link) {
   win.loadURL(link);
 }
 
+/** Opens Storage and add-ons in the front window (App.tsx listens for shutta:storage). */
+function openStorage() {
+  const w = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  if (!w) return;
+  w.show();
+  void w.webContents.executeJavaScript(`window.dispatchEvent(new Event("shutta:storage"))`).catch(() => {});
+}
+
 function menu() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      { role: "appMenu" },
+      {
+        role: "appMenu",
+        submenu: [
+          { role: "about" },
+          { type: "separator" },
+          // Settings > Storage and add-ons (src/Storage.tsx), also under the board's gear
+          { label: "Storage and Add-ons…", accelerator: "CmdOrCtrl+,", click: () => openStorage() },
+          { type: "separator" },
+          { role: "services" },
+          { type: "separator" },
+          { role: "hide" },
+          { role: "hideOthers" },
+          { role: "unhide" },
+          { type: "separator" },
+          { role: "quit" },
+        ],
+      },
       {
         label: "File",
         submenu: [
           { label: "New Window", accelerator: "CmdOrCtrl+N", click: () => openWindow() },
           { label: "Show Data Folder", accelerator: "CmdOrCtrl+Shift+D", click: () => shell.openPath(data) },
           { label: "Connect Cosmos…", click: () => void cosmos?.connect() },
+          { label: "Storage and Add-ons…", click: () => openStorage() },
           { type: "separator" },
           { role: "close" },
         ],
@@ -232,10 +302,10 @@ function menu() {
   );
 }
 
-process.on("unhandledRejection", (e) => console.error("unhandled:", e));
+process.on("unhandledRejection", (e) => (console.error("unhandled:", e), mark(`unhandled: ${e?.stack ?? e}`)));
 // Without this, Electron shows an uncaught error as a modal dialog, and the whole app (its server, so every video
 // and board) waits behind it until someone clicks OK. Log it and keep going.
-process.on("uncaughtException", (e) => console.error("uncaught:", e));
+process.on("uncaughtException", (e) => (console.error("uncaught:", e), mark(`uncaught: ${e?.stack ?? e}`)));
 // The sharing tunnel never outlives the app, however it ends.
 process.on("exit", () => share.stop());
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => (share.stop(), app.exit(0)));
@@ -249,22 +319,43 @@ if (!app.requestSingleInstanceLock()) {
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
-    }
+    } else if (base) openWindow();
+    // still starting: clicking Shutta again must not do nothing (the stall check below asks what to do)
+    else stalled(true);
   });
 
   if (hidden) app.setActivationPolicy("accessory");
 
+  mark("launch");
   app.whenReady().then(async () => {
-    // Allowed: the microphone (talking to Claude in the board) and the clipboard (copy, paste). Nothing else.
-    const allowed = new Set(["media", "clipboard-sanitized-write", "clipboard-read"]);
+    // Allowed: the microphone (talking to Claude in the board), the clipboard (copy, paste) and full screen for a
+    // picture (the Studio's viewer, a film's player: without it their Full screen buttons did nothing). Nothing else.
+    const allowed = new Set(["media", "clipboard-sanitized-write", "clipboard-read", "fullscreen"]);
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(allowed.has(permission)));
     session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
     // The same for windows of projects shared with you.
     const shared = session.fromPartition("persist:shared");
     shared.setPermissionRequestHandler((_wc, permission, done) => done(allowed.has(permission)));
     shared.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    mark("ready");
     cosmos = createCosmos();
-    const server = await serve();
+    mark("cosmos made");
+    // A start that stalls left Shutta in the Dock with no window and no way out: after a while, say so and offer a
+    // restart. Every step is in <userData>/startup.log, so the step it stalled on is known.
+    const check = setTimeout(() => stalled(false), 20000);
+    let server;
+    try {
+      server = await serve();
+    } catch (error) {
+      clearTimeout(check);
+      mark(`serve failed: ${error?.stack ?? error}`);
+      const { response } = await dialog.showMessageBox({ type: "error", message: "Shutta could not start", detail: String(error?.message ?? error), buttons: ["Restart Shutta", "Quit"], defaultId: 0 });
+      if (response === 0) app.relaunch();
+      app.exit(0);
+      return;
+    }
+    clearTimeout(check);
+    mark("serving");
     base = server.url;
     listening = Number(new URL(base).port);
     console.log(`${app.getName()}: ${base} (data: ${data})`);

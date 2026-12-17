@@ -1,0 +1,33 @@
+// Types for warp.mjs (keyframes and speed curves), as the Studio's TypeScript sees them.
+export type Ease = "linear" | "ease" | "in" | "out";
+export type Key = { t: number; v: number; ease?: Ease };
+export type Keys = Record<string, Key[]>;
+export type Curve = { name?: string; pts: [number, number][] };
+type Warpable = { in: number; dur: number; speed?: number; curve?: Curve; keepPitch?: boolean; keys?: Keys };
+
+export const EASES: Record<Ease, (u: number) => number>;
+export function propDefault(p: string): number;
+export function getProp(c: object, p: string): number;
+export function setProp(c: object, p: string, v: number): void;
+export function keyValue(keys: Key[] | undefined, t: number): number | undefined;
+export function hasKeys(c: { keys?: Keys }): boolean;
+export function valueAt(c: object, p: string, t: number): number;
+export function resolveAt<T extends object>(c: T, t: number): T;
+export function setKey<T extends object>(c: T, p: string, t: number, v: number, ease?: Ease): T;
+export function removeKey<T extends object>(c: T, p: string, t: number): T;
+export function keyTimes(c: { keys?: Keys }, props?: string[]): number[];
+export function moveKeys(c: { keys?: Keys }, from: number, to: number): void;
+export const CURVES: Record<string, [number, number][]>;
+export const SPEED_MIN: number;
+export const SPEED_MAX: number;
+export function curveAt(pts: [number, number][], x: number): number;
+export function curveInt(pts: [number, number][], x: number): number;
+export function curveMean(pts: [number, number][]): number;
+export function srcAt(c: Warpable, u: number): number;
+export function rateAt(c: Warpable, u: number): number;
+export function warped(c: Warpable): boolean;
+export function applyCurve<T extends Warpable>(c: T, pts: [number, number][] | null, name?: string, sourceDur?: number): T;
+export function scaleKeys(c: { keys?: Keys }, f: number): void;
+export function splitWarp(a: Warpable, b: Warpable, cut: number): number;
+export function warpSound(chs: Float32Array[], sr: number, c: Warpable, t0?: number): Float32Array[];
+export function keyGain(chs: Float32Array[], sr: number, c: Warpable, base?: number): Float32Array[];

@@ -1,23 +1,65 @@
 import type React from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent as RDragEvent, type PointerEvent as RPointerEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as RDragEvent, type PointerEvent as RPointerEvent } from "react";
+import { DrawerHandle } from "../DrawerHandle";
 import { createPortal } from "react-dom";
 import { Engine, filmNames, HW, RULER, type Tool } from "./engine";
 import { ClipPlayer, playClip } from "./ClipPlayer";
 import { Isolate, openIsolate } from "./Isolate";
+import type { Node as BoardNode } from "../types";
+import { deconstruct } from "../ports";
+import { bestCard, filmOfCard } from "../filmSync";
+import { freezeFrame } from "./fixes";
+import { frameOf, linkedNode, MakeEntry, makeKeys, MakePanel, useMakeFollow, type MakeApi, type MakeSeed, type Role } from "./Make";
 import { onFileChange } from "../live";
+import { AiRangeBar, AiRangeHandles, useAiFollow, useAiRange } from "./AiRange";
+import { outGhost } from "./outGhost";
+import { AiTools, BrushLayer, EditsButton, smartEsc } from "./AiTools";
+import { useCompare } from "./aiLayer";
+import { TrackPick } from "./SmartTools";
+import { reframeEdit } from "./smart";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, saveLines, setVideoHost, soundFile, spriteCell, spriteOf, spriteReady, spriteUrl } from "./media";
 import { base, clamp, defaultEdit, end, fileUrl, FPS, fromDb, liftLayers, once, pieceIsPic, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
-import { CODE_FX, LOOKS, MOVES, Picture, type Grade, type Transform } from "./gl";
+import { CODE_FX, LOOKS, MOVES, Picture, type Grade, type TextCard, type Transform } from "./gl";
 import { exportCut, sizeOf } from "./render";
+import { CaptionFiles, ScriptPanel } from "./Words";
 import { success } from "../Support";
 import { caption } from "./scene";
+import { NumBox, ResetArrow, useHead, useKeyed } from "./Keyframes";
+import { resolveAt, setKey } from "../../electron/warp.mjs";
+import { SpeedPanel } from "./SpeedCurve";
 import { small } from "../Item";
+import { previewOf } from "../previews";
 import type { MediaScope } from "../review/scope";
+import { CosmosPanel, type CosmosLib, type CosmosSeed, type CosmosTile } from "../CosmosPanel";
+import { seedFor } from "../cosmosSeed";
 import "./studio.css";
+import "./el.css";
+import { ClipActions, clipActs, type MoreRow, CropFrame, croppingId, QP, QuickFixPanel, toggleSkim, useQuick } from "./QuickFix";
+import { StudioDraw, type DrawKeys } from "../draw/StudioDraw";
+import { openDescribe } from "../draw/api";
+import { LivingPen } from "../draw/LivingPen";
+import { FeedbackButton } from "../Feedback";
+import { againOnOpener, openerNow } from "../dismiss";
+import { useDrawFollow } from "../draw/follow";
+import { LanePill, type LaneAt } from "./LaneMake";
+import { MediaFull, PieceHover } from "./MediaFull";
 
 /** A video to open; `at` (seconds in the film) opens it on that shot; `make` starts a new film from shots on the board. */
-export type StudioVideo = { id: string; film: string; name: string; at?: number; /** The board page its node is on: Media lists that page's videos only. */ page?: string; /** A piece of footage the cut uses that is not a node on the board itself (no timeline of its own). */ piece?: boolean; /** shot number → its notes from the board (what it shows), for search */ facts?: Record<number, string>; make?: { name: string; shots: { film: string; in: number; dur: number; name: string; thumb?: string }[] } };
+export type StudioVideo = { id: string; film: string; name: string; at?: number; /** The board page its node is on: Media lists that page's videos only. */ page?: string; /** A piece of footage the cut uses that is not a node on the board itself (no timeline of its own). */ piece?: boolean; /** shot number → its notes from the board (what it shows), for search */ facts?: Record<number, string>; make?: { /** a section's own cut: opened under this id (no new "~" cut) */ id?: string; name: string; shots: { /** "frame": a still picture (film is the picture) */ kind?: "shot" | "frame"; film: string; in: number; dur: number; name: string; thumb?: string }[] } };
 export const PIECE_MIME = "application/x-shutta-piece";
+/** What edit mode (src/EditMode.tsx) asks of the Studio placed on the board. */
+export type EmbedApi = {
+  /** Space is held for the hand and the board was dragged: letting go of Space does not play. */
+  spaceMoved: () => void;
+  /** A board card dragged over the timeline (screen coordinates): shows where it would land. False: not over it. */
+  over: (p: Piece, x: number, y: number) => boolean;
+  /** ...and let go there: it goes into the cut. */
+  drop: (p: Piece, x: number, y: number) => boolean;
+  leave: () => void;
+  tabs: () => { id: string; name: string; film: string }[];
+  /** A drop between the board and the cut changed both: one ⌘Z takes back both (cut: the cut changed too). */
+  linkBoard: (cut: boolean) => void;
+};
 /** The piece being dragged right now (dataTransfer cannot be read while dragging over). */
 export let dragging: Piece | null = null;
 /** The library piece clicked last: Q, W, E and D put it in. */
@@ -66,6 +108,7 @@ const I = memo(function I({ n }: { n: string }) {
     blade: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     unlink: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/><path d="M4 4l16 16"/>',
+    snapedge: '<path d="M4 8.5V5a1 1 0 0 1 1-1h3.5M15.5 4H19a1 1 0 0 1 1 1v3.5M20 15.5V19a1 1 0 0 1-1 1h-3.5M8.5 20H5a1 1 0 0 1-1-1v-3.5"/><path d="M11 4h2M11 20h2M4 11v2M20 11v2"/>',
     magnet: '<path d="M5 4h4v7a3 3 0 0 0 6 0V4h4v7a7 7 0 0 1-14 0z" stroke-linejoin="round"/><path d="M5 8h4M15 8h4"/>',
     split: '<path d="M12 3v18"/><path d="M8 8l-3.5 4L8 16M16 8l3.5 4L16 16"/>',
     zin: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M11 8v6M8 11h6"/>',
@@ -105,8 +148,55 @@ const I = memo(function I({ n }: { n: string }) {
     stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>',
     claude: '<path d="M4.5 6.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 3.5v-3.5a2 2 0 0 1-2-2z" stroke-linejoin="round"/><path d="M9 10.5h6"/>',
     run: '<path d="M8 5.5v13l10-6.5z" stroke-linejoin="round"/><path d="M4 8v8"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    upload: '<path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    library: '<path d="M4 8.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.5"/><path d="M4 8.5L6 4h12l2 4.5z" stroke-linejoin="round"/><path d="M12 11v5M9.5 13.5L12 11l2.5 2.5"/>',
+    script: '<path d="M4 5h9M8.5 5v14"/><path d="M15 12v3M18 10v7M21 12.5v2"/>',
+    captions: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 10.2a2 2 0 1 0 0 3.6M16.5 10.2a2 2 0 1 0 0 3.6"/>',
+    chevdown: '<path d="M7 10l5 5 5-5"/>',
+    updown: '<path d="M8.5 9.5L12 6l3.5 3.5M8.5 14.5L12 18l3.5-3.5"/>',
+    minus: '<path d="M6 12h12"/>',
+    expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+    collapse: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18"/><path d="M7 17h10" stroke-width="2.6"/>',
+    more: '<circle cx="6" cy="12" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="18" cy="12" r="1.1" fill="currentColor"/>',
+    // round 3 AI and smart tools (AiTools.tsx, SmartTools.tsx)
+    wand: '<path d="M4 20L15 9"/><path d="M14 4l1 2.5L17.5 7.5 15 8.5 14 11l-1-2.5L10.5 7.5 13 6.5z" stroke-linejoin="round"/><path d="M19 13v3M17.5 14.5h3"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" stroke-linejoin="round"/><circle cx="12" cy="12" r="3"/>',
+    eyeoff: '<path d="M2.5 12S6 5.5 12 5.5c1.6 0 3 .4 4.2 1M21.5 12s-1.2 2.2-3.5 4M12 18.5c-1.6 0-3-.4-4.2-1"/><path d="M4 20L20 4"/>',
+    move: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10.5l5-3v9l-5-3"/>',
+    target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+    person: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M17 7l3 3-3 3M20 10h-5"/>',
+    angle: '<path d="M4 18l6-12 10 6"/><circle cx="4" cy="18" r="1.5"/><path d="M8 14a5 5 0 0 1 3 3.5"/>',
+    voice: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+    brush: '<path d="M14.5 4.5l5 5-7.5 7.5-5-5z" stroke-linejoin="round"/><path d="M7 12c-2.5 0-3.5 2-3.5 4.5V20H7c2.5 0 4.5-1.5 4.5-3.5"/>',
+    download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/>',
+    history: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 2"/>',
+    aspect: '<rect x="3" y="7" width="18" height="11" rx="2.5"/>',
+    // each frame shape drawn in its own ratio (round 8, the aspect menu and its trigger)
+    "ar-16:9": '<rect x="3" y="6.9" width="18" height="10.2" rx="2"/>',
+    "ar-9:16": '<rect x="6.9" y="3" width="10.2" height="18" rx="2"/>',
+    "ar-1:1": '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+    "ar-4:5": '<rect x="5.6" y="4" width="12.8" height="16" rx="2"/>',
+    image: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9.5" cy="9.5" r="1.6"/><path d="M20 15.5l-4.5-4.5L6 20"/>',
+    video: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.2-2.5z" stroke-linejoin="round"/>',
+    speech: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+    sfx: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" stroke-linejoin="round"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
+    music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+    text: '<path d="M5 7V5h14v2M12 5v14M9 19h6"/>',
+    cutout: '<path d="M7 20c0-3 2.2-5 5-5s5 2 5 5"/><circle cx="12" cy="9" r="3.5"/><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2" stroke-dasharray="0"/>',
+    match: '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/>',
+    isolate: '<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/><circle cx="11" cy="12" r="9" stroke-dasharray="2 3"/>',
+    animfrom: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 9v6"/><path d="M11 9.5v5l4-2.5z" stroke-linejoin="round"/>',
+    endon: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M16 9v6"/><path d="M9 9.5v5l4-2.5z" stroke-linejoin="round"/>',
+    ref: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="10" cy="10" r="1.6"/><path d="M20 15l-4-4-6 6"/><path d="M14 4v-1M4 14H3"/>',
+    again: '<path d="M4.5 12a7.5 7.5 0 0 1 13-5.1L19.5 9"/><path d="M19.5 4.5V9H15"/><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1L4.5 15"/><path d="M4.5 19.5V15H9"/>',
+    chatadd: '<path d="M4.5 6.5a2 2 0 0 1 2-2h7M19.5 11v3.5a2 2 0 0 1-2 2H11l-4.5 3.5v-3.5a2 2 0 0 1-2-2z" stroke-linejoin="round"/><path d="M18 3v6M15 6h6"/>',
+    explore: '<circle cx="12" cy="12" r="9"/><path d="m15.9 8.1-2.1 5.7-5.7 2.1 2.1-5.7 5.7-2.1Z"/>',
+    grid2: '<rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/>',
+    grid3: '<circle cx="6" cy="6" r="1.2" fill="currentColor"/><circle cx="12" cy="6" r="1.2" fill="currentColor"/><circle cx="18" cy="6" r="1.2" fill="currentColor"/><circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/><circle cx="6" cy="18" r="1.2" fill="currentColor"/><circle cx="12" cy="18" r="1.2" fill="currentColor"/><circle cx="18" cy="18" r="1.2" fill="currentColor"/>',
+    rotate: '<path d="M5 12a7 7 0 1 0 2.1-5"/><path d="M5 4v4h4"/>',
   };
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] ?? "" }} />;
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[n] ?? QP[n] ?? "" }} />;
 });
 
 /** Hear a piece on its own (a stem, a hit, a clip's sound). One at a time. */
@@ -254,8 +344,9 @@ function MiniWave({ film, stem, a, b, w = 150, h = 22 }: { film: string; stem?: 
 
 // ---------- right-click menus ----------
 /** label, key, run, enabled, icon (a name in the icon map) */
-type MenuItem = [string, string, () => void, boolean?, string?] | "-";
-type MenuState = { x: number; y: number; items: MenuItem[] } | null;
+type MenuItem = [string, string, () => void, boolean?, string?, string?, ("on" | "off")?] | "-" | `#${string}`;
+/** `up`: the menu opens upwards, its bottom edge at y (it is measured first, so it sits right on its opener). */
+type MenuState = { x: number; y: number; up?: boolean; items: MenuItem[] } | null;
 /** Set by the open Studio: what right-clicking a piece in the library offers. */
 let pieceMenu: (p: Piece, x: number, y: number) => void = () => {};
 
@@ -269,7 +360,12 @@ export function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | nul
   fn.current = close;
   useEffect(() => {
     if (!open) return;
-    const off = (e: Event) => !ref.current?.contains(e.target as Node) && fn.current();
+    const opener = openerNow();
+    const off = (e: Event) => {
+      if (ref.current?.contains(e.target as Node)) return;
+      if (e.type === "pointerdown") againOnOpener(opener, e.target);
+      fn.current();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && (e.preventDefault(), e.stopImmediatePropagation(), fn.current());
     window.addEventListener("pointerdown", off, true);
     document.addEventListener("keydown", key, true);
@@ -282,36 +378,150 @@ export function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | nul
   }, [open]); // eslint-disable-line
 }
 
+/**
+ * The open film's crumb in the board's own group top left (round 8): " / THE CALL, video 1" grows in after
+ * "Shutta | Personal", so the group never moves. Click the name: its menu (cuts, rename, close); the × shows on hover.
+ * When it goes, a copy of it folds away in its place (the Studio has already gone by then).
+ */
+function FilmCrumb({ host, name, renaming, onMenu, onRename, onRenamed, onCancel, onClose }: { host: HTMLElement; name: string; renaming: boolean; onMenu: (ev: React.MouseEvent) => void; onRename: () => void; onRenamed: (v: string) => void; onCancel: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    document.body.classList.add("fb-crumb");
+    const el = ref.current;
+    return () => {
+      document.body.classList.remove("fb-crumb");
+      if (!el || !host.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const ghost = el.cloneNode(true) as HTMLElement;
+      ghost.classList.add("out");
+      ghost.querySelectorAll("button, input").forEach((b) => b.setAttribute("tabindex", "-1"));
+      host.querySelectorAll(".fl-crumb.out").forEach((x) => x.remove());
+      host.appendChild(ghost);
+      const done = () => ghost.remove();
+      ghost.addEventListener("animationend", done, { once: true });
+      setTimeout(done, 600);
+    };
+  }, [host]);
+  return createPortal(
+    <span className="fl-crumb" ref={ref}>
+      <span className="fl-crumb-in">
+        <span className="fl-crumb-sep">/</span>
+        {renaming ? (
+          <input
+            className="fl-crumb-edit"
+            autoFocus
+            defaultValue={name}
+            onFocus={(ev) => ev.currentTarget.select()}
+            onBlur={(ev) => onRenamed(ev.currentTarget.value)}
+            onKeyDown={(ev) => {
+              ev.stopPropagation();
+              if (ev.key === "Enter") onRenamed(ev.currentTarget.value);
+              if (ev.key === "Escape") onCancel();
+            }}
+            aria-label="Cut name"
+          />
+        ) : (
+          <button className="fl-gbtn fl-crumb-name" onClick={onMenu} onDoubleClick={onRename} title="This film: its cuts, rename, close" aria-haspopup="menu">
+            {name}
+          </button>
+        )}
+        <button className="fl-crumb-x" onClick={onClose} title="Close the film  Esc" aria-label="Close the film">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 7l10 10M17 7L7 17" />
+          </svg>
+        </button>
+      </span>
+    </span>,
+    host,
+  );
+}
+
+/**
+ * The small + after the last clip on the main line (round 8): it opens the add menu (from the Library or the board,
+ * or make a picture, clip, sound or text there). It follows the main line's end as the timeline scrolls and zooms.
+ */
+function EndAdd({ eng, onOpen }: { eng: Engine; onOpen: (ev: React.MouseEvent, t: number, y: number) => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const at = useRef({ t: 0, y: 0 });
+  useEffect(() => {
+    let raf = 0;
+    let last = "";
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const b = ref.current;
+      const cv = b?.parentElement?.querySelector("canvas");
+      if (!b || !cv) return;
+      const main = eng.edit.clips.filter((c) => c.track === eng.main && !c.off);
+      let endT = 0;
+      for (const c of main) endT = Math.max(endT, c.start + c.dur);
+      const box = main.length ? eng.mainBoxes()[0] : null;
+      // just after the end; a fitted cut ends near the edge, so it keeps inside the lanes there
+      const xe = eng.X(endT);
+      const x = Math.min(xe + 6, cv.clientWidth - 24);
+      const show = !!box && xe > HW + 4 && xe < cv.clientWidth + 2 && !eng.playing;
+      const y = box ? box.y + box.h / 2 - 10 : 0;
+      const key = `${show}:${Math.round(x)}:${Math.round(y)}`;
+      if (key === last) return;
+      last = key;
+      at.current = { t: endT, y: box ? box.y + box.h / 2 : 0 };
+      b.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      b.classList.toggle("on", show);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [eng]);
+  return (
+    <button ref={ref} className="st-endadd" onClick={(ev) => onOpen(ev, at.current.t, at.current.y)} onPointerDown={(ev) => ev.stopPropagation()} title="Add a clip, or make one here" aria-label="Add">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 6.5v11M6.5 12h11" />
+      </svg>
+    </button>
+  );
+}
+
 function Menu({ menu, close }: { menu: NonNullable<MenuState>; close: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ x: menu.x, y: menu.y });
-  useEffect(() => {
+  const [pos, setPos] = useState<{ x: number; y: number; ok?: boolean }>({ x: menu.x, y: menu.y });
+  useLayoutEffect(() => {
     const r = ref.current?.getBoundingClientRect();
-    // inside the window, never off an edge (a tall menu scrolls)
-    if (r) setPos({ x: Math.max(8, Math.min(menu.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(menu.y, innerHeight - r.height - 8)) });
+    // inside the window, never off an edge (a tall menu scrolls); an upward menu sits with its bottom on y
+    const y = menu.up && r ? menu.y - r.height : menu.y;
+    if (r) setPos({ x: Math.max(8, Math.min(menu.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(y, innerHeight - r.height - 8)), ok: true });
   }, [menu]);
   useDismiss(true, ref, close);
   return (
-    <div className="st-menu" data-pop="" ref={ref} style={{ left: pos.x, top: pos.y }} role="menu" onContextMenu={(e) => e.preventDefault()}>
+    <div className={`st-menu${menu.items.some((m) => typeof m !== "string" && m[5]) ? " el-menu-big" : ""}`} data-pop="" ref={ref} style={{ left: pos.x, top: pos.y, visibility: pos.ok ? undefined : "hidden" }} role="menu" onContextMenu={(e) => e.preventDefault()}>
       {menu.items.map((it, i) =>
         it === "-" ? (
           <hr key={i} />
+        ) : typeof it === "string" ? (
+          <div key={i} className="el-menu-head">
+            {it.slice(1)}
+          </div>
         ) : (
           <button
             key={i}
             role="menuitem"
             disabled={it[3] === false}
             className={/^(Delete|Remove)/.test(it[0]) ? "danger" : ""}
+            aria-checked={it[6] ? it[6] === "on" : undefined}
             onClick={() => {
-              close();
+              // a switch row flips in place and keeps the menu open
+              if (!it[6]) close();
               it[2]();
             }}
           >
             <span className="st-mi">
-              {menu.items.some((m) => m !== "-" && m[4]) ? <i className="st-mi-ic">{it[4] ? <I n={it[4]} /> : null}</i> : null}
-              {it[0]}
+              {menu.items.some((m) => typeof m !== "string" && m[4]) ? <i className="st-mi-ic">{it[4] ? <I n={it[4]} /> : null}</i> : null}
+              {it[5] ? (
+                <span className="el-mi-two">
+                  <span>{it[0]}</span>
+                  <small>{it[5]}</small>
+                </span>
+              ) : (
+                it[0]
+              )}
             </span>
-            <span className="mono">{it[1]}</span>
+            {it[6] ? <span className={`st-mi-switch${it[6] === "on" ? " on" : ""}`} aria-hidden /> : <span className="el-mi-key">{it[1]}</span>}
           </button>
         ),
       )}
@@ -376,14 +586,32 @@ async function copyRefs(refs: Ref[], toast: (t: string) => void) {
  */
 function dragGhost(e: RDragEvent, p: Piece) {
   const from = e.currentTarget as HTMLElement;
+  // a library tile: its thumbnail as it is, the same size, held where it was grabbed (it follows the pointer 1:1)
+  const well = from.querySelector<HTMLElement>(".stx-tile-pic");
   const pic = [from, ...from.querySelectorAll<HTMLElement>("*")].find((x) => x.style.backgroundImage && x.style.backgroundImage !== "none");
   const img = from.querySelector("img");
   const g = document.createElement("div");
   g.className = "st-ghost";
-  if (pic || img) {
+  let ox = 0,
+    oy = 0;
+  if (well) {
+    const r = well.getBoundingClientRect();
+    g.classList.add("tile");
+    g.style.width = `${Math.round(r.width)}px`;
+    g.style.height = `${Math.round(r.height)}px`;
+    const inner = well.querySelector<HTMLElement>(".stx-tile-img");
+    if (inner?.style.backgroundImage) {
+      const ir = inner.getBoundingClientRect();
+      const im = document.createElement("span");
+      im.style.cssText = `position:absolute;left:${ir.left - r.left}px;top:${ir.top - r.top}px;width:${ir.width}px;height:${ir.height}px;background-image:${inner.style.backgroundImage};background-size:${inner.style.backgroundSize || "cover"};background-position:${inner.style.backgroundPosition || "center"};background-repeat:no-repeat`;
+      g.appendChild(im);
+    }
+    ox = clamp(e.clientX - r.left, 0, r.width);
+    oy = clamp(e.clientY - r.top, 0, r.height);
+  } else if (pic || img) {
     const r = (pic ?? img)!.getBoundingClientRect();
     const ar = r.width && r.height ? r.width / r.height : 16 / 9;
-    const w = ar >= 1 ? 150 : 96;
+    const w = Math.min(180, Math.max(96, r.width));
     g.style.width = `${w}px`;
     g.style.height = `${Math.round(w / ar)}px`;
     if (pic) {
@@ -396,8 +624,13 @@ function dragGhost(e: RDragEvent, p: Piece) {
     g.textContent = p.name;
   }
   document.body.appendChild(g);
-  e.dataTransfer.setDragImage(g, g.offsetWidth / 2, g.offsetHeight / 2);
+  e.dataTransfer.setDragImage(g, well ? ox : g.offsetWidth / 2, well ? oy : g.offsetHeight / 2);
   requestAnimationFrame(() => g.remove());
+}
+/** A film's header in the Library drags as the whole film (round 8: no separate "Whole film" chip); its click still folds. */
+function headDrag(p: Piece, onAdd: (p: Piece) => void) {
+  const { draggable, onDragStart, onDragEnd } = dragProps(p, onAdd);
+  return { draggable, onDragStart, onDragEnd, "data-film": p.film, "data-in": p.in, "data-dur": p.dur };
 }
 function dragProps(p: Piece, onAdd: (p: Piece) => void) {
   return {
@@ -478,7 +711,11 @@ function Tile({ p, m, label, used, uses, onAdd, src }: { p: Piece; m?: Manifest;
     <span className={`stx-tile${used || uses ? " used" : ""}`} {...dragProps(p, onAdd)}>
       <TileThumb m={m} a={p.in} b={p.in + p.dur} src={p.thumb ?? src} />
       {p.dur > 0 ? <span className="stx-tile-dur">{dur(p.dur)}</span> : null}
+      <span className="el-tile-kind" aria-hidden="true">
+        <I n={p.kind === "frame" ? "image" : "video"} />
+      </span>
       {used && !uses ? <span className="stx-tile-used" title="In this cut" /> : null}
+      {p.kind !== "cut" && p.kind !== "move" ? <PieceHover p={p} onAdd={onAdd} /> : null}
       <span className="stx-tile-name">{label}</span>
       {uses ? (
         <span className="stx-tile-uses" title="How this source film is used in the open cut">
@@ -511,7 +748,7 @@ const FilmTiles = memo(
     return (
       <section className={`stx-film${folded ? " folded" : ""}`}>
         <header>
-          <button className="stx-film-head" onClick={onToggle} aria-expanded={!folded}>
+          <button className="stx-film-head" {...headDrag(film, onAdd)} onClick={onToggle} aria-expanded={!folded} title="Drag to add the whole film">
             <span className="stx-film-chev">
               <I n="chev" />
             </span>
@@ -522,9 +759,6 @@ const FilmTiles = memo(
               {uses ? ` · ${uses}` : current ? " · open" : ""}
             </span>
           </button>
-          <span className="stx-film-whole stx-onhover" {...dragProps(film, onAdd)} title="Drag the whole film">
-            Whole film
-          </span>
           {!current && !v.piece ? (
             <button className="stx-link stx-onhover" onClick={onOpen} title="Open this film's own timeline as a tab">
               Open
@@ -893,7 +1127,7 @@ function WordsPane({ videos, current, onAdd }: { videos: StudioVideo[]; current:
 const Skeleton = ({ n }: { n: number }) => (
   <div className="st-grid">
     {Array.from({ length: n }, (_, i) => (
-      <span key={i} className="st-skel" />
+      <span key={i} className="st-skel shimmer" />
     ))}
   </div>
 );
@@ -914,12 +1148,17 @@ const Bar = ({ p }: { p: number | null }) => (
 );
 
 /**
- * Over the viewer while a film's light copy (its proxy: the small file that plays and scrubs smoothly) is being made:
- * the film's own frame, dimmed, with a thin bar and a rough time from ffmpeg's progress. Fades out when it is ready.
+ * Over the viewer while a film's light copy (its proxy: the small file that plays and scrubs smoothly) is being made
+ * (round 8, F2): the film's own picture, blurred (the board's preview sketch at once, then its frame), with the shared
+ * shimmer and one quiet line in Shutta's own font. A thin bar only while ffmpeg says how far it is. Fades out when ready.
  */
-function Preparing({ film, at, show }: { film: string; at?: number; show: boolean }) {
+function Preparing({ film, at, show: wait }: { film: string; at?: number; show: boolean }) {
   const b = breakdown(film);
   const [frame, setFrame] = useState(false);
+  // F1: the film itself plays while its light copy is made (the timeline falls back to the source), so the card goes
+  // as soon as the browser can draw the source's first frame; only a film it cannot play waits for the copy
+  const [plays, setPlays] = useState<string | null>(null);
+  const show = wait && plays !== film;
   const [gone, setGone] = useState(!show);
   useEffect(() => {
     if (show) return void setGone(false);
@@ -930,14 +1169,19 @@ function Preparing({ film, at, show }: { film: string; at?: number; show: boolea
   if (gone) return null;
   const failed = b.state === "error";
   const making = b.state === "running" && b.stage === "proxy";
+  const known = making && (b.progress ?? 0) > 0;
   const label = failed
     ? "The film could not be prepared"
     : b.state === "queued" && (b.ahead ?? 0) > 0
-      ? "Waiting for another film to finish"
-      : ["Getting the film ready", making ? about(b.picture ?? b.eta) : ""].filter(Boolean).join(" · ");
+      ? "Waiting for another film"
+      : ["Preparing the film", known ? about(b.picture ?? b.eta) : ""].filter(Boolean).join(" · ");
+  const sketch = previewOf(film);
   return (
-    <div className={`st-prep${show ? "" : " out"}`}>
-      <img className={frame ? "in" : ""} src={small(film, 960, at ? Math.max(0.1, at) : 0.1)} alt="" draggable={false} decoding="async" onLoad={() => setFrame(true)} />
+    <div className={`st-prep${show ? "" : " out"}${failed ? " failed" : ""}`}>
+      {show && !failed ? <video className="st-prep-probe" src={fastUrl(film)} crossOrigin="anonymous" muted preload="auto" onLoadedData={() => setPlays(film)} /> : null}
+      {sketch ? <div className="st-prep-sketch" style={{ backgroundImage: `url("${sketch.replace(/"/g, "%22")}")` }} /> : null}
+      <img className={frame ? "in" : ""} src={small(film, 480, at ? Math.max(0.1, at) : 0.1)} alt="" draggable={false} decoding="async" onLoad={() => setFrame(true)} />
+      {failed ? null : <div className="st-prep-shine shimmer shimmer-over" />}
       <div className="st-prep-foot">
         <span className="st-prep-label">{label}</span>
         {failed ? (
@@ -947,12 +1191,21 @@ function Preparing({ film, at, show }: { film: string; at?: number; show: boolea
               Try again
             </button>
           </>
-        ) : (
-          <Bar p={making ? (b.progress ?? 0) : null} />
-        )}
+        ) : known ? (
+          <Bar p={b.progress ?? 0} />
+        ) : null}
       </div>
     </div>
   );
+}
+
+/** S2: a breakdown's failure as one plain line. */
+function whyNot(err?: string | null) {
+  const e = String(err ?? "");
+  if (/ETIMEDOUT|504|iCloud|dataless|timed out/i.test(e)) return "The film is still coming back from iCloud. Try again in a moment";
+  if (/not there|No such film|ENOENT|404/i.test(e)) return "The film is not in the project folder";
+  if (/sound tools/i.test(e)) return "The sound tools are not set up on this Mac";
+  return e ? `Could not load the film: ${e.split("\n")[0].slice(0, 90)}` : "Could not load the film";
 }
 
 /**
@@ -968,20 +1221,21 @@ function TimelineWait({ film, view }: { film: string; view: "main" | "lanes" }) 
     [view === "lanes" ? 50 : 20, "snd", [100]],
   ];
   const stage = STAGES.find(([k]) => k === b.stage)?.[1];
-  const label = failed ? "" : b.stage === "shots" ? `Finding the shots · ${Math.round((b.progress ?? 0) * 100)}%` : stage && b.state === "running" ? stage : "Getting the timeline ready";
+  // S2: when it really cannot load, one line says why
+  const label = failed ? whyNot(b.error) : b.stage === "shots" ? `Finding the shots · ${Math.round((b.progress ?? 0) * 100)}%` : stage && b.state === "running" ? stage : "Getting the timeline ready";
   return (
-    <div className="st-tlwait" aria-label="The timeline is loading">
+    <div className={`st-tlwait${failed ? " failed" : ""}`} aria-label={failed ? label : "The timeline is loading"}>
       <div className="st-tlwait-top" style={{ height: RULER_H }}>
-        <span className="mono">{label}</span>
+        <span className="st-tlwait-label">{label}</span>
       </div>
       {rows.map(([h, kind, parts], r) => (
         <div key={r} className="st-tlwait-row" style={{ height: h }}>
           <span className="st-tlwait-head" style={{ width: HW }}>
-            <span className="st-skel line" style={{ width: kind === "pic" ? 56 : 44 }} />
+            <span className="st-skel line shimmer" style={{ width: kind === "pic" ? 56 : 44 }} />
           </span>
           <span className="st-tlwait-clips">
             {parts.map((w, i) => (
-              <span key={i} className={`st-skel ${kind}`} style={{ flexGrow: w, animationDelay: `${(i * 0.08).toFixed(2)}s` }} />
+              <span key={i} className={`st-skel ${kind} shimmer`} style={{ flexGrow: w }} />
             ))}
           </span>
         </div>
@@ -1118,7 +1372,7 @@ const plainValue = (v: number, min: number, max: number) => {
  * The one slider of the Studio: a thin track, filled from its resting point (zero, or the default) to the value, the
  * value written plainly. Near the resting point it snaps there and holds, with a small tick; double-click resets.
  */
-function Slider({ label, value, min, max, step = 0.01, def, fmt, onLive, onDone }: { label: string; value: number; min: number; max: number; step?: number; def?: number; fmt?: (v: number) => string; onLive: (v: number) => void; onDone: (reset?: boolean) => void }) {
+function Slider({ label, value, min, max, step = 0.01, def, fmt, onLive, onDone, after }: { label: string; value: number; min: number; max: number; step?: number; def?: number; fmt?: (v: number) => string; onLive: (v: number) => void; onDone: (reset?: boolean) => void; /** the keyframe diamond, beside the row (Keyframes.tsx) */ after?: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const rest = def ?? (min < 0 && max > 0 ? 0 : min);
   const [tick, setTick] = useState(0);
@@ -1158,66 +1412,94 @@ function Slider({ label, value, min, max, step = 0.01, def, fmt, onLive, onDone 
     if ((value < rest && v > rest) || (value > rest && v < rest)) v = rest;
     onLive(clamp(v, min, max));
   };
-  return (
-    <div className={`stx-slider${held ? " held" : ""}${at ? " rest" : ""}`}>
-      <div className="stx-slider-top">
-        <span>{label}</span>
-        <span className="stx-slider-val">{fmt ? fmt(value) : plainValue(value, min, max)}</span>
-      </div>
-      <div
-        className="stx-slider-track"
-        ref={ref}
-        role="slider"
-        tabIndex={0}
-        aria-label={label}
-        aria-valuemin={min}
-        aria-valuemax={max}
-        aria-valuenow={value}
-        aria-valuetext={fmt ? fmt(value) : plainValue(value, min, max)}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          dragging.current = true;
-          snapped.current = at;
-          setHeld(true);
-          onLive(fromX(e.clientX));
-        }}
-        onPointerMove={(e) => dragging.current && onLive(fromX(e.clientX))}
-        onPointerUp={() => {
-          if (!dragging.current) return;
-          dragging.current = false;
-          setHeld(false);
-          onDone();
-        }}
-        onPointerCancel={() => ((dragging.current = false), setHeld(false), onDone())}
-        onKeyDown={key}
-        onKeyUp={(e) => /^(Arrow|Home|End|0|Backspace)/.test(e.key) && onDone()}
-        onDoubleClick={() => (onLive(rest), onDone(true))}
-        title="Double-click to reset"
-      >
-        <span className="stx-slider-rail" />
-        <span className="stx-slider-fill" style={{ left: `${Math.min(fv, fr) * 100}%`, width: `${Math.abs(fv - fr) * 100}%` }} />
-        {fr > 0.001 && fr < 0.999 ? <span key={tick} className={`stx-slider-zero${tick ? " tick" : ""}`} style={{ left: `${fr * 100}%` }} /> : null}
-        <span key={`k${tick}`} className={`stx-slider-knob${tick ? " tick" : ""}`} style={{ left: `${fv * 100}%` }} />
-      </div>
+  // one row, ElevenLabs-like: the whole field is the slider, the label left, the value right, a thin handle line
+  // where the value is (filled from the resting point to it)
+  const row = (
+    <div
+      className={`stx-slider el-field${held ? " held" : ""}${at ? " rest" : ""}`}
+      ref={ref}
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-valuetext={fmt ? fmt(value) : plainValue(value, min, max)}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        dragging.current = true;
+        snapped.current = at;
+        setHeld(true);
+        onLive(fromX(e.clientX));
+      }}
+      onPointerMove={(e) => dragging.current && onLive(fromX(e.clientX))}
+      onPointerUp={() => {
+        if (!dragging.current) return;
+        dragging.current = false;
+        setHeld(false);
+        onDone();
+      }}
+      onPointerCancel={() => ((dragging.current = false), setHeld(false), onDone())}
+      onKeyDown={key}
+      onKeyUp={(e) => /^(Arrow|Home|End|0|Backspace)/.test(e.key) && onDone()}
+      onDoubleClick={() => (onLive(rest), onDone(true))}
+      title="Drag across it. Double-click to reset"
+    >
+      <span className="stx-slider-fill" style={{ left: `${Math.min(fv, fr) * 100}%`, width: `${Math.abs(fv - fr) * 100}%` }} />
+      {fr > 0.001 && fr < 0.999 ? <span key={tick} className={`stx-slider-zero${tick ? " tick" : ""}`} style={{ left: `${fr * 100}%` }} /> : null}
+      <span key={`k${tick}`} className={`stx-slider-knob${tick ? " tick" : ""}`} style={{ left: `${fv * 100}%` }} />
+      <span className="el-field-l">{label}</span>
+      <NumBox value={value} min={min} max={max} step={step} fmt={fmt ?? ((v) => plainValue(v, min, max))} onLive={onLive} onDone={() => onDone()} />
     </div>
+  );
+  return after ? (
+    <div className="kf-row">
+      {row}
+      {after}
+    </div>
+  ) : (
+    row
   );
 }
 
 /** A slider that changes the clip live while dragged and leaves one undo step. */
-function Slide({ eng, label, value, set, min = -1, max = 1, step = 0.01, def, done, fmt }: { eng: Engine; label: string; value: number; set: (v: number) => void; min?: number; max?: number; step?: number; def?: number; done: string; fmt?: (v: number) => string }) {
-  return <Slider label={label} value={value} min={min} max={max} step={step} def={def} fmt={fmt} onLive={(v) => eng.live(() => set(v))} onDone={(reset) => eng.settle(reset ? `Reset ${label.toLowerCase()}` : done)} />;
+function Slide({ eng, label, value, set, min = -1, max = 1, step = 0.01, def, done, fmt, c, k }: { eng: Engine; label: string; value: number; set: (v: number) => void; min?: number; max?: number; step?: number; def?: number; done: string; fmt?: (v: number) => string; /** keyable: the clip and the setting's key ("tf.scale", "grade.exposure"...) */ c?: Clip; k?: string }) {
+  const kf = useKeyed(eng, c, k, value, set);
+  return <Slider label={label} value={kf.value} min={min} max={max} step={step} def={def} fmt={fmt} onLive={(v) => eng.live(() => kf.set(v))} onDone={(reset) => eng.settle(reset ? `Reset ${label.toLowerCase()}` : done)} after={kf.diamond} />;
+}
+
+/** A sound clip's volume row (dB), keyable: its keys hold the clip's gain. */
+function VolumeRow({ eng, c }: { eng: Engine; c: Clip }) {
+  const db = (g: number) => Math.max(-40, toDb(g));
+  const gainOf = (v: number) => (v <= -40 ? 0 : fromDb(v));
+  const kf = useKeyed(eng, c, "gain", db(c.gain ?? 1), (v) => (c.gain = gainOf(v)), { to: db, from: gainOf });
+  return (
+    <Slider
+      label="Volume"
+      value={kf.value}
+      min={-40}
+      max={12}
+      step={0.5}
+      def={0}
+      fmt={(v) => (v <= -40 ? "Off" : `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`)}
+      onLive={(v) => eng.live(() => kf.set(v))}
+      onDone={(reset) => eng.settle(reset ? `Reset the volume of ${c.name}` : `Volume of ${c.name}`)}
+      after={kf.diamond}
+    />
+  );
 }
 
 /** A group in the details panel that folds away; it stays as you left it from clip to clip. */
 const folds = new Map<string, boolean>();
-function Fold({ id, title, sub, children, start = false }: { id: string; title: string; sub?: string; children: React.ReactNode; start?: boolean }) {
+function Fold({ id, title, sub, children, start = false, reset }: { id: string; title: string; sub?: string; children: React.ReactNode; start?: boolean; /** a small reset arrow in the header (only when something in it is changed) */ reset?: () => void }) {
   const [open, setOpen] = useState(() => folds.get(id) ?? start);
   return (
     <div className={`stx-fold${open ? " open" : ""}`}>
       <button className="stx-fold-head" onClick={() => (folds.set(id, !open), setOpen(!open))} aria-expanded={open}>
         <span>{title}</span>
+        {reset ? <ResetArrow onReset={reset} label={title} /> : null}
         {sub ? <span className="stx-fold-sub">{sub}</span> : null}
         <span className="stx-fold-chev">
           <I n="chev" />
@@ -1228,6 +1510,52 @@ function Fold({ id, title, sub, children, start = false }: { id: string; title: 
   );
 }
 
+/** Prompts Claude wrote for shots that have no board card to keep them on (this session). */
+const shotPrompts = new Map<string, string>();
+
+/**
+ * A picture clip's reconstruction prompt (C5): its card's prompt or shot facts, or the prompt it was made with, as a
+ * folded row. With none, "Write its prompt": Claude reads the shot (the same call the board's nodes use) and the answer
+ * is kept on the card when there is one.
+ */
+function ShotPrompt({ c, nodes, commit, toast, Fold }: { c: Clip; nodes?: BoardNode[]; commit?: (f: (s: { nodes: BoardNode[]; wires: never[] }) => { nodes: BoardNode[]; wires: never[] }) => void; toast: (t: string) => void; Fold: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [, re] = useState(0);
+  const cards = (nodes ?? []).filter((n) => n.type === "image" || n.type === "video");
+  const made = cards.find((n) => n.made && (n.src === c.src || n.versions?.some((v) => v.src === c.src)));
+  const card = made ?? bestCard(c as never, cards);
+  const key = `${c.film}@${Math.round(c.in * 10)}`;
+  const text = made?.made?.prompt || (card ? deconstruct(card) : "") || shotPrompts.get(key) || "";
+  const write = async () => {
+    setBusy(true);
+    try {
+      const frame = card?.src && card.type === "image" ? card.src : await freezeFrame(c.src || c.film, c.in + Math.min(c.dur / 2, 0.5));
+      const r = await fetch("/api/text-run", { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ instruction: "Describe this picture as a prompt a generator could use to make it again: subject, framing, light, colour, style. One paragraph, only the prompt.", context: "", pictures: [frame] }) });
+      const d = (await r.json()) as { text?: string };
+      const t = d.text?.trim() ?? "";
+      if (!t) return toast("Claude could not read this shot");
+      shotPrompts.set(key, t);
+      if (card && commit) commit((st) => ({ ...st, nodes: st.nodes.map((n) => (n.id === card.id ? { ...n, prompt: t } : n)) }));
+      re((x) => x + 1);
+    } catch {
+      toast("Claude could not read this shot");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!text)
+    return (
+      <button className="el-btn small" onClick={write} disabled={busy}>
+        {busy ? "Reading the shot…" : "Write its prompt"}
+      </button>
+    );
+  return (
+    <Fold id="shotprompt" title="Prompt">
+      <p className="stx-sub st-shotprompt">{text}</p>
+    </Fold>
+  );
+}
+
 /** Picture: speed, the way in, frame, colour (looks, match, by hand), effects and a code layer. */
 function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
   const [code, setCode] = useState(c.fx?.code ?? "");
@@ -1235,12 +1563,20 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
   useEffect(() => setCode(c.fx?.code ?? ""), [c.id, c.fx?.code]);
   const g = c.grade ?? {};
   const G = (k: keyof Grade, label: string, min = -1, max = 1, fmt?: (v: number) => string) => (
-    <Slide eng={eng} label={label} value={(g[k] as number) ?? 0} min={min} max={max} fmt={fmt} set={(v) => (c.grade = { ...(c.grade ?? {}), [k]: v || undefined })} done={`${label} on ${c.name}`} />
+    <Slide eng={eng} c={c} k={`grade.${k}`} label={label} value={(g[k] as number) ?? 0} min={min} max={max} fmt={fmt} set={(v) => (c.grade = { ...(c.grade ?? {}), [k]: v || undefined })} done={`${label} on ${c.name}`} />
   );
   const tf = c.tf ?? {};
   const T = (k: keyof Transform, label: string, min: number, max: number, fmt: (v: number) => string, step = 0.01) => (
-    <Slide eng={eng} label={label} value={tf[k] ?? (k === "scale" ? 1 : 0)} def={k === "scale" ? 1 : 0} min={min} max={max} step={step} fmt={fmt} set={(v) => (c.tf = { ...(c.tf ?? {}), [k]: v })} done={`Moved ${c.name}`} />
+    <Slide eng={eng} c={c} k={`tf.${k}`} label={label} value={tf[k] ?? (k === "scale" ? 1 : 0)} def={k === "scale" ? 1 : 0} min={min} max={max} step={step} fmt={fmt} set={(v) => (c.tf = { ...(c.tf ?? {}), [k]: v })} done={`Moved ${c.name}`} />
   );
+  // keyframes: which settings have them (a section with keys can be reset too)
+  const keyed = (pre: string) => Object.keys(c.keys ?? {}).some((p) => p.startsWith(pre));
+  const dropKeys = (pre: string[]) => {
+    for (const p of Object.keys(c.keys ?? {})) if (pre.some((x) => p.startsWith(x))) delete c.keys![p];
+    if (c.keys && !Object.keys(c.keys).length) delete c.keys;
+  };
+  const FX = ["grade.blur", "grade.sharpen", "grade.vignette", "grade.grain"];
+  const fxOn = (["blur", "sharpen", "vignette", "grain"] as const).some((k) => g[k]) || FX.some((p) => c.keys?.[p]);
   const main = eng.isMain(c);
   const others = eng.edit.clips.filter((x) => x.kind === "video" && x.id !== c.id && x.track === c.track).sort((a, b) => a.start - b.start);
   const graded = Object.values(g).some((v) => typeof v === "number" && v !== 0);
@@ -1285,28 +1621,29 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
           <Slide eng={eng} label="Up and down" value={c.text?.y ?? 0.5} def={0.5} min={0} max={1} set={(v) => tx({ y: v })} done="Moved the text" fmt={pct} />
         </div>
       ) : null}
+      <Fold
+        id="frame"
+        title="Appearance"
+        start
+        sub={c.tf && (c.tf.scale ?? 1) !== 1 ? pct(c.tf.scale ?? 1) : undefined}
+        reset={c.tf || c.tf2 || c.opacity != null || keyed("tf.") || keyed("opacity") ? () => eng.change(() => ((c.tf = undefined), (c.tf2 = undefined), delete c.opacity, dropKeys(["tf.", "opacity"]), (eng.label = `Reset the frame of ${c.name}`))) : undefined}
+      >
+        <div className="el-pair">
+          {T("x", "Position X", -0.5, 0.5, shift)}
+          {T("y", "Position Y", -0.5, 0.5, shift)}
+        </div>
+        {T("scale", "Scale", 0.5, 3, pct)}
+        {T("rot", "Rotation", -180, 180, (v) => `${Math.round(v)}°`, 0.5)}
+        <Slide eng={eng} c={c} k="opacity" label="Opacity" value={c.opacity ?? 1} def={1} min={0} max={1} fmt={pct} set={(v) => (v >= 0.999 ? delete c.opacity : (c.opacity = v))} done={`Opacity of ${c.name}`} />
+      </Fold>
       {c.kind === "video" ? (
-        <Fold id="speed" title="Speed" sub={(c.speed ?? 1) !== 1 ? `${c.speed}×` : undefined}>
-          <div className="st-seg">
-            {[0.25, 0.5, 1, 1.5, 2, 4].map((v) => (
-              <button
-                key={v}
-                className={Math.abs((c.speed ?? 1) - v) < 1e-3 ? "on" : ""}
-                onClick={() =>
-                  eng.change(() => {
-                    const span = c.dur * (c.speed ?? 1);
-                    c.speed = v === 1 ? undefined : v;
-                    c.dur = Math.max(1 / 30, Math.min(span / v, (eng.sourceDur(c) - c.in) / v));
-                    for (const k of eng.edit.clips) if (k.attach === c.id && k.film === c.film && (k.kind === "audio" || k.alpha) && Math.abs(k.start - c.start) < 1e-3) ((k.speed = c.speed), (k.dur = c.dur));
-                    if (c.xin) c.xin = { ...c.xin, dur: Math.min(c.xin.dur, c.dur) };
-                    eng.label = `${c.name} at ${v}×`;
-                  })
-                }
-              >
-                {v}×
-              </button>
-            ))}
-          </div>
+        <Fold
+          id="speed"
+          title="Speed"
+          sub={c.curve ? (c.curve.name ?? "Curve") : (c.speed ?? 1) !== 1 ? `${+(c.speed ?? 1).toFixed(2)}×` : undefined}
+          reset={(c.speed ?? 1) !== 1 || c.curve || c.keepPitch ? () => eng.change(() => { const span = c.dur * (c.speed ?? 1); for (const k of [c, ...eng.edit.clips.filter((x) => x.attach === c.id && x.film === c.film && (x.kind === "audio" || x.alpha) && Math.abs(x.start - c.start) < 1e-3)]) { delete k.curve; delete k.keepPitch; delete k.speed; k.dur = Math.max(1 / 30, Math.min(span, eng.sourceDur(c) - c.in)); } if (c.xin) c.xin = { ...c.xin, dur: Math.min(c.xin.dur, c.dur) }; eng.label = `${c.name} at normal speed`; }) : undefined}
+        >
+          <SpeedPanel eng={eng} c={c} row={(p) => <Slider {...p} />} />
         </Fold>
       ) : null}
       {main && others.some((x) => Math.abs(end(x) - c.start) < 1e-3) ? (
@@ -1329,7 +1666,7 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
         </Fold>
       ) : null}
       {c.kind !== "text" ? (
-        <Fold id="colour" title="Colour" sub={graded ? "Changed" : undefined}>
+        <Fold id="colour" title="Colour" sub={graded ? "Changed" : undefined} reset={graded || keyed("grade.") ? () => eng.change(() => ((c.grade = undefined), dropKeys(["grade."]), (eng.label = `Clean colour on ${c.name}`))) : undefined}>
           <div className="st-looks">
             {LOOKS.map(([n, look]) => (
               <button key={n} className="st-look" onClick={() => eng.change(() => ((c.grade = { ...look, mgain: c.grade?.mgain, moff: c.grade?.moff }), (eng.label = `${n} look on ${c.name}`)))}>
@@ -1389,14 +1726,8 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
           </div>
         </Fold>
       ) : null}
-      <Fold id="frame" title="Size and position" sub={c.tf && (c.tf.scale ?? 1) !== 1 ? pct(c.tf.scale ?? 1) : undefined}>
-        {T("scale", "Zoom", 0.5, 3, pct)}
-        {T("x", "Left and right", -0.5, 0.5, shift)}
-        {T("y", "Up and down", -0.5, 0.5, shift)}
-        {T("rot", "Rotate", -180, 180, (v) => `${Math.round(v)}°`, 0.5)}
-      </Fold>
       {c.kind !== "text" ? (
-        <Fold id="fx" title="Effects">
+        <Fold id="fx" title="Effects" reset={fxOn ? () => eng.change(() => ((c.grade = c.grade && { ...c.grade, blur: undefined, sharpen: undefined, vignette: undefined, grain: undefined }), dropKeys(FX), (eng.label = `No effects on ${c.name}`))) : undefined}>
           {G("blur", "Blur", 0, 1)}
           {G("sharpen", "Sharpen", 0, 1)}
           {G("vignette", "Vignette", 0, 1)}
@@ -1429,7 +1760,7 @@ function PicPanel({ eng, c }: { eng: Engine; c: Clip }) {
         {codeErr ? <p className="st-err mono">{codeErr.slice(0, 240)}</p> : null}
         {c.fx
           ? (["a", "b", "cc", "d"] as const).map((n, i) => (
-              <Slide key={n} eng={eng} label={`Dial ${n.toUpperCase().slice(0, 1)}`} value={c.fx!.params?.[i] ?? 0.5} def={0.5} min={0} max={1} set={(v) => { const p = [...(c.fx!.params ?? [0.5, 0.5, 0.5, 0.5])] as [number, number, number, number]; p[i] = v; c.fx = { ...c.fx!, params: p }; }} done={`${c.fx!.name} dial`} />
+              <Slide key={n} eng={eng} c={c} k={`fx.${n}`} label={`Dial ${n.toUpperCase().slice(0, 1)}`} value={c.fx!.params?.[i] ?? 0.5} def={0.5} min={0} max={1} set={(v) => { const p = [...(c.fx!.params ?? [0.5, 0.5, 0.5, 0.5])] as [number, number, number, number]; p[i] = v; c.fx = { ...c.fx!, params: p }; }} done={`${c.fx!.name} dial`} />
             ))
           : null}
       </Fold>
@@ -1520,17 +1851,38 @@ function lookSource(c: Clip): { src: HTMLCanvasElement; w: number; h: number } |
 }
 
 /** What the details panel needs to list the cut's annotations (notes in the edit) and act on them. */
-type NoteApi = { list: Note[]; open: string | null; showDone: boolean; setShowDone: (v: boolean) => void; go: (id: string) => void; toggle: (id: string) => void; start: () => void; askAll?: () => void };
+type NoteApi = { /** listed in the Annotations tab beside the Studio instead */ elsewhere?: boolean; list: Note[]; open: string | null; showDone: boolean; setShowDone: (v: boolean) => void; go: (id: string) => void; toggle: (id: string) => void; start: () => void; askAll?: () => void };
 
-function Annotations({ nt }: { nt: NoteApi }) {
+function Annotations({ nt, column }: { nt: NoteApi; /** the Annotations tab beside the Studio: its own empty state and a New button */ column?: boolean }) {
   const all = [...nt.list].sort((a, b) => a.t - b.t);
   const done = all.filter((n) => n.done).length;
   const shown = all.filter((n) => nt.showDone || !n.done);
   const open = all.length - done;
+  if (column && !all.length)
+    return (
+      <div className="el-empty">
+        <span className="el-empty-ic">
+          <I n="note" />
+        </span>
+        <b>Annotate the cut</b>
+        <p>Pin a note on a moment of the picture. Claude reads them and can carry them out.</p>
+        <div className="el-empty-acts">
+          <button className="el-btn" onClick={nt.start}>
+            New annotation <kbd>C</kbd>
+          </button>
+        </div>
+      </div>
+    );
   return (
-    <div className="stx-notes">
+    <div className={`stx-notes${column ? " el-notes" : ""}`}>
       <div className="stx-notes-head">
-        <h4>Annotations{open ? <span className="stx-count">{open}</span> : null}</h4>
+        {column ? (
+          <button className="el-btn" onClick={nt.start}>
+            New annotation <kbd>C</kbd>
+          </button>
+        ) : (
+          <h4>Annotations{open ? <span className="stx-count">{open}</span> : null}</h4>
+        )}
       </div>
       {shown.length ? (
         <ol className="stx-notes-list">
@@ -1553,8 +1905,8 @@ function Annotations({ nt }: { nt: NoteApi }) {
       ) : null}
       <div className="stx-row">
         {open && nt.askAll ? (
-          <button className="st-pill small" onClick={nt.askAll}>
-            Ask Claude to fix {open === 1 ? "it" : `all ${open}`}
+          <button className={column ? "el-btn primary" : "st-pill small"} onClick={nt.askAll}>
+            Ask Claude to carry out {open === 1 ? "it" : `all ${open}`}
           </button>
         ) : null}
         {done ? (
@@ -1577,102 +1929,174 @@ function ShortId({ r, toast }: { r: Ref; toast: (t: string) => void }) {
     </button>
   );
 }
-function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; tab: Tab; rev: number; onAdd: (p: Piece) => void; nt: NoteApi; board: string; toast: (t: string) => void }) {
+/** What the clip panel's AI Tools reach in the Studio (cut-outs, matching, Claude). */
+type ClipAi = { cutout: (c: Clip) => void; match: (c: Clip, x: number, y: number) => void; ask: () => void; /** the board, for AI edits (src/studio/AiTools.tsx) */ api?: MakeApi };
+/** The clip panel's tab, kept from clip to clip. */
+let clipTab: "general" | "ai" = "general";
+/** One row of AI Tools: a neutral icon tile, a title and a line under it, a chevron. */
+function AiRow({ icon, title, sub, run, off }: { icon: string; title: string; sub: string; run: (e: React.MouseEvent) => void; off?: boolean }) {
+  return (
+    <button className="el-airow" onClick={run} disabled={off}>
+      <span className="el-airow-ic">
+        <I n={icon} />
+      </span>
+      <span className="el-airow-t">
+        <b>{title}</b>
+        <small>{sub}</small>
+      </span>
+      <span className="el-airow-chev">
+        <I n="chev" />
+      </span>
+    </button>
+  );
+}
+function Inspector({ eng, tab, rev, onAdd, nt, board, toast, make, ai, onClose }: { eng: Engine; tab: Tab; rev: number; onAdd: (p: Piece) => void; nt: NoteApi; board: string; toast: (t: string) => void; onClose?: () => void; /** Make a clip from a picture clip (src/studio/Make.tsx) */ make?: { open: (c: Clip, role: Role) => void; made: (clip: string) => BoardNode | undefined; nodes?: BoardNode[]; commit?: (f: (s: { nodes: BoardNode[]; wires: never[] }) => { nodes: BoardNode[]; wires: never[] }) => void }; ai?: ClipAi }) {
   void rev;
+  const [, setT] = useState(0);
   const sel = [...eng.sel].map(eng.clip).filter((c): c is Clip => !!c);
   const b = breakdown(tab.film);
   if (sel.length === 1) {
     const c = sel[0];
     const set = (patch: Partial<Clip>) => eng.change(() => Object.assign(c, patch));
-    const piece: Piece = { kind: "clip", film: c.film, name: c.name, in: c.in, dur: c.dur, src: c.src, stem: c.kind === "audio" ? c.stem ?? "mix" : undefined };
     const from = filmNames.get(c.film) ?? base(c.film);
-    const under = eng.head >= c.start && eng.head < end(c);
-    const bm = breakdown(c.film).manifest;
-    const what = c.kind === "audio" ? stemName(c.stem) : c.kind === "still" ? "Still" : c.kind === "text" ? "Text" : c.alpha ? "Cut-out" : "Clip";
+    const what = c.kind === "audio" ? stemName(c.stem) : c.kind === "still" ? "Image" : c.kind === "text" ? "Text" : c.alpha ? "Cut-out" : "Video";
     const fadeMax = Math.max(0.1, Math.min(3, c.dur));
     const secs = (v: number) => (v < 0.005 ? "Off" : `${v.toFixed(2)} s`);
+    const pic = c.kind === "still" || (c.kind === "video" && !c.alpha);
+    const made = make && pic ? make.made(c.id) : undefined;
+    const go = (t: "general" | "ai") => ((clipTab = t), setT((x) => x + 1));
+    const others = eng.edit.clips.filter((x) => x.kind === "video" && x.id !== c.id);
     return (
-      <div className="st-insp">
-        <input className="st-name" value={c.name} onChange={(e) => set({ name: e.target.value })} aria-label="Clip name" />
-        <p className="stx-sub">
-          {what}
-          {c.kind !== "text" ? ` from ${from}` : ""} · {c.dur.toFixed(1)} s
-          {board && c.kind !== "text" ? <ShortId r={refOf(c, board, { cut: safeId(tab.id), clip: c.id })} toast={toast} /> : null}
-        </p>
-        {c.kind === "audio" ? <ClipPlayer clip={c} onPlay={() => eng.pause()} /> : null}
-        {c.kind === "audio" ? (
-          <Slider
-            label="Volume"
-            value={Math.max(-40, toDb(c.gain ?? 1))}
-            min={-40}
-            max={12}
-            step={0.5}
-            def={0}
-            fmt={(v) => (v <= -40 ? "Off" : `${v > 0 ? "+" : ""}${v.toFixed(1)} dB`)}
-            onLive={(v) => eng.live(() => (c.gain = v <= -40 ? 0 : fromDb(v)))}
-            onDone={(reset) => eng.settle(reset ? `Reset the volume of ${c.name}` : `Volume of ${c.name}`)}
-          />
-        ) : null}
-        {c.kind === "audio" ? <Isolate eng={eng} clip={c} /> : null}
-        {c.kind !== "audio" ? <PicPanel eng={eng} c={c} /> : null}
-        <Fold id="fades" title="Fade in and out" sub={c.fadeIn || c.fadeOut ? "On" : undefined}>
-          <Slider label="Fade in" value={c.fadeIn ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeIn = Math.min(v, c.dur - (c.fadeOut ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
-          <Slider label="Fade out" value={c.fadeOut ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeOut = Math.min(v, c.dur - (c.fadeIn ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
-        </Fold>
-        {c.alts && c.alts.length > 1 ? (
-          <div className="stx-group">
-            <div className="stx-label">Takes in this slot</div>
-            <div className="st-takes" title="↑ and ↓ flip through them. ⌥-drop another clip on it to add a take">
+      <div className="el-panel">
+        <div className="el-phead">
+          <span className="el-ptitle">{what}</span>
+          <button className="el-ib" onClick={() => eng.select([])} title="Close  Esc" aria-label="Close">
+            <I n="close" />
+          </button>
+        </div>
+        {/* S4: a change made here brings the playhead into the clip (Engine.into) */}
+        <div className="el-pbody" onPointerDownCapture={() => ((eng.panelAt = Date.now()), eng.toHead())} onKeyDownCapture={() => (eng.panelAt = Date.now())}>
+          {c.alts && c.alts.length > 1 && !c.ai /* an AI edit's versions live in its AI tool page and the Edits list */ ? (
+            <div className="el-versions" role="listbox" aria-label="Takes" title="↑ and ↓ flip through them. ⌥-drop another clip on it to add a take">
               {c.alts.map((a, i) => (
-                <button key={i} className={`st-take${i === (c.pick ?? 0) ? " on" : ""}`} onClick={() => i !== (c.pick ?? 0) && eng.flipAlt(c.id, ((i - (c.pick ?? 0) + c.alts!.length) % c.alts!.length === 1 ? 1 : -1) as 1 | -1)}>
-                  <span>{a.name}</span>
-                  <span className="mono">{(filmNames.get(a.film) ?? base(a.film)).slice(0, 18).toUpperCase()} · {a.dur.toFixed(1)}S</span>
+                <button
+                  key={i}
+                  className={`el-version${i === (c.pick ?? 0) ? " on" : ""}`}
+                  onClick={() => i !== (c.pick ?? 0) && eng.flipAlt(c.id, ((i - (c.pick ?? 0) + c.alts!.length) % c.alts!.length === 1 ? 1 : -1) as 1 | -1)}
+                  title={`${a.name} · ${(filmNames.get(a.film) ?? base(a.film)).slice(0, 24)} · ${a.dur.toFixed(1)} s`}
+                  style={a.kind === "audio" ? undefined : { backgroundImage: `url(${small(a.src || a.film, 240, a.kind === "still" ? undefined : +(a.in + a.dur / 2).toFixed(2))})` }}
+                >
+                  {a.kind === "audio" ? <span>{a.name}</span> : null}
                 </button>
               ))}
             </div>
-            <button className="st-pill ghost small" onClick={() => eng.keepAlt(c.id)}>
-              Keep this take
+          ) : null}
+          <div className="el-seg" role="tablist">
+            <button role="tab" aria-selected={clipTab === "general"} className={clipTab === "general" ? "on" : ""} onClick={() => go("general")}>
+              General
+            </button>
+            <button role="tab" aria-selected={clipTab === "ai"} className={clipTab === "ai" ? "on" : ""} onClick={() => go("ai")}>
+              AI Tools
             </button>
           </div>
-        ) : null}
-        <Fold id="more" title="More">
-          <div className="stx-label">Timing</div>
-          <div className="st-fields">
-            <Num label="Starts at" value={c.start} set={(v) => set({ start: v })} />
-            <Num label="Length" value={c.dur} set={(v) => set({ dur: Math.min(Math.max(1 / 30, v), eng.sourceDur(c) - c.in) })} />
-            {c.kind !== "still" && c.kind !== "text" ? <Num label="From the source at" value={c.in} set={(v) => set({ in: Math.min(v, eng.sourceDur(c) - 1 / 30) })} /> : null}
-          </div>
-          <div className="stx-label">Fade curves</div>
-          <div className="st-fields">
-            {(
-              [
-                ["fadeInShape", "In", "fadeIn", 0.2],
-                ["fadeOutShape", "Out", "fadeOut", 0.3],
-              ] as const
-            ).map(([k, n, f, d]) => (
-              <label key={k} className="st-f">
-                <span className="mono">{n}</span>
-                <select value={c[k] ?? "smooth"} onChange={(e) => set({ [k]: e.target.value as Shape, [f]: c[f] || Math.min(d, c.dur / 3) })} aria-label={`Fade ${n.toLowerCase()} curve`}>
-                  {Object.entries(SHAPES).map(([v, [label]]) => (
-                    <option key={v} value={v}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+          {clipTab === "ai" ? (
+            <div className="el-ai">
+              <AiTools eng={eng} c={c} api={ai?.api} board={board} cut={tab.id} toast={toast} Row={AiRow} Slider={Slider} Icon={I} />
+              <div className="el-label">Edit this clip</div>
+              {pic && make ? <AiRow icon="again" title="Generate" sub="A new take from a prompt" run={() => make.open(c, "start_frame")} /> : null}
+              {made && make ? <AiRow icon="pen" title="Refine" sub={`Its versions: ${made.versions?.length ?? 1}`} run={() => make.open(c, "start_frame")} /> : null}
+              {ai ? <AiRow icon="claude" title="Change it" sub="Describe a change to this clip" run={() => ai.ask()} /> : null}
+              {c.kind === "video" && !c.alpha && ai ? <AiRow icon="cutout" title="Cut out the subject" sub="Keeps only the subject, on a layer above" run={() => ai.cutout(c)} /> : null}
+              {c.kind === "video" && others.length && ai ? <AiRow icon="match" title="Match colour" sub="To another shot in the cut" run={(e) => ai.match(c, e.clientX, e.clientY)} /> : null}
+              {c.kind === "audio" ? <AiRow icon="isolate" title="Isolate a sound" sub="Lift one described sound out of the mix" run={() => (go("general"), openIsolate(c.id))} /> : null}
+              {c.kind === "audio" ? <AiRow icon="split" title="Split into its sounds" sub="Each sound it holds on a lane of its own" run={() => eng.splitSounds()} /> : null}
+              {c.kind === "audio" ? <AiRow icon="lanes" title="Cut out the silences" sub="Keeps only the parts with sound" run={() => eng.keepSounds()} /> : null}
+              {pic ? (
+                <>
+                  <div className="el-label">Create from this clip</div>
+                  {make ? <AiRow icon="animfrom" title="Animate from this frame" sub="Use as the first frame of a video" run={() => make.open(c, "start_frame")} /> : null}
+                  {make ? <AiRow icon="endon" title="End on this frame" sub="Use as the last frame of a video" run={() => make.open(c, "end_frame")} /> : null}
+                  {make ? <AiRow icon="ref" title="Use as reference" sub="A picture the new clip should look like" run={() => make.open(c, "ref")} /> : null}
+                </>
+              ) : null}
+              {ai ? <AiRow icon="claude" title="Ask Claude about it" sub="What it shows, how to use it" run={() => ai.ask()} /> : null}
+            </div>
+          ) : (
+            <div className="st-insp">
+              <label className="el-field el-name">
+                <span className="el-field-l">Name</span>
+                <input value={c.name} onChange={(e) => set({ name: e.target.value })} aria-label="Clip name" />
               </label>
-            ))}
-          </div>
-        </Fold>
+              <p className="stx-sub">
+                {c.kind !== "text" ? `From ${from} · ` : ""}
+                {c.dur.toFixed(1)} s{board && c.kind !== "text" ? <ShortId r={refOf(c, board, { cut: safeId(tab.id), clip: c.id })} toast={toast} /> : null}
+              </p>
+              {c.alts && c.alts.length > 1 ? (
+                <button className="el-btn small" onClick={() => eng.keepAlt(c.id)}>
+                  Keep this take
+                </button>
+              ) : null}
+              {pic && !c.ai ? <ShotPrompt c={c} nodes={make?.nodes} commit={make?.commit} toast={toast} Fold={Fold} /> : null}
+              {c.kind === "audio" ? <ClipPlayer clip={c} onPlay={() => eng.pause()} /> : null}
+              {c.kind === "audio" ? <VolumeRow eng={eng} c={c} /> : null}
+              {c.kind === "audio" ? <Isolate eng={eng} clip={c} /> : null}
+              {c.kind !== "audio" ? <PicPanel eng={eng} c={c} /> : null}
+              <QuickFixPanel eng={eng} c={c} ui={{ Slide, Fold }} />
+              <Fold id="fades" title="Animation" sub={c.fadeIn || c.fadeOut ? "Fades" : undefined} start reset={c.fadeIn || c.fadeOut ? () => set({ fadeIn: undefined, fadeOut: undefined, fadeInShape: undefined, fadeOutShape: undefined }) : undefined}>
+                <div className="el-pair">
+                  <Slider label="Fade in" value={c.fadeIn ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeIn = Math.min(v, c.dur - (c.fadeOut ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
+                  <Slider label="Fade out" value={c.fadeOut ?? 0} min={0} max={fadeMax} step={1 / 30} def={0} fmt={secs} onLive={(v) => eng.live(() => (c.fadeOut = Math.min(v, c.dur - (c.fadeIn ?? 0)) || undefined))} onDone={() => eng.settle(`Fade on ${c.name}`)} />
+                </div>
+                <div className="st-fields">
+                  {(
+                    [
+                      ["fadeInShape", "In", "fadeIn", 0.2],
+                      ["fadeOutShape", "Out", "fadeOut", 0.3],
+                    ] as const
+                  ).map(([k, n, f, d]) => (
+                    <label key={k} className="el-field el-select">
+                      <span className="el-field-l">Curve {n.toLowerCase()}</span>
+                      <select value={c[k] ?? "smooth"} onChange={(e) => set({ [k]: e.target.value as Shape, [f]: c[f] || Math.min(d, c.dur / 3) })} aria-label={`Fade ${n.toLowerCase()} curve`}>
+                        {Object.entries(SHAPES).map(([v, [label]]) => (
+                          <option key={v} value={v}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </Fold>
+              <Fold id="more" title="Timing" start>
+                <div className="st-fields">
+                  <Num label="Starts at" value={c.start} set={(v) => set({ start: v })} />
+                  <Num label="Duration" value={c.dur} set={(v) => set({ dur: Math.min(Math.max(1 / 30, v), eng.sourceDur(c) - c.in) })} />
+                  {c.kind !== "still" && c.kind !== "text" ? <Num label="From the source at" value={c.in} set={(v) => set({ in: Math.min(v, eng.sourceDur(c) - 1 / 30) })} /> : null}
+                </div>
+              </Fold>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
   if (sel.length > 1)
     return (
-      <div className="st-insp">
-        <h3>{sel.length} clips</h3>
-        <p className="stx-sub">
-          {tc(Math.min(...sel.map((c) => c.start)))} to {tc(Math.max(...sel.map(end)))}
-        </p>
+      <div className="el-panel">
+        <div className="el-phead">
+          <span className="el-ptitle">{sel.length} clips</span>
+          <button className="el-ib" onClick={() => eng.select([])} title="Close  Esc" aria-label="Close">
+            <I n="close" />
+          </button>
+        </div>
+        <div className="el-pbody st-insp">
+          <p className="stx-sub">
+            {tc(Math.min(...sel.map((c) => c.start)))} to {tc(Math.max(...sel.map(end)))}
+          </p>
+          <button className="el-btn small" onClick={() => eng.remove()}>
+            Delete them
+          </button>
+        </div>
       </div>
     );
   const m = b.manifest;
@@ -1683,7 +2107,16 @@ function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; ta
   const films = [...new Set(pics.filter((c) => c.kind === "video" && c.film).map((c) => c.film))];
   const mixed = films.length > 1;
   return (
-    <div className="st-insp">
+    <div className="el-panel">
+      <div className="el-phead">
+        <span className="el-ptitle">This cut</span>
+        {onClose ? (
+          <button className="el-ib" onClick={onClose} title="Close" aria-label="Close">
+            <I n="close" />
+          </button>
+        ) : null}
+      </div>
+    <div className="el-pbody st-insp">
       <h3>{tab.name}</h3>
       <p className="stx-sub">
         {tc(eng.length)} · {pics.length} {pics.length === 1 ? "clip" : "clips"}
@@ -1716,7 +2149,7 @@ function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; ta
           </button>
         </div>
       ) : null}
-      {nt.list.length ? <Annotations nt={nt} /> : null}
+      {nt.list.length && !nt.elsewhere ? <Annotations nt={nt} /> : null}
       {eng.range ? (
         <div className="stx-group">
           <div className="stx-label">Marked part</div>
@@ -1738,6 +2171,7 @@ function Inspector({ eng, tab, rev, onAdd, nt, board, toast }: { eng: Engine; ta
           <DragChip p={eng.sub(0, eng.length, tab.name)} m={m} onAdd={onAdd} label="The whole cut" sub={`${eng.length.toFixed(1)} S · DRAG UP`} />
         </div>
       </Fold>
+    </div>
     </div>
   );
 }
@@ -2050,24 +2484,31 @@ function NoteCard({ draft, setDraft, pen, setPen, open, onSave, onCancel, onClos
 
 /** A tab's id as a file name. A film's other cuts are "<node id>~<cut id>". */
 const safeId = (id: string) => id.replace(/[^a-zA-Z0-9_~-]/g, "_");
+/** The viewer at fit: the whole picture, with room around it. */
+const FIT = { s: 1, x: 0, y: 0 };
+/** "Keep storyline clips together": the edit's `magnetic: false` turns it off (the engine's own toggle). */
+const magneticOf = (e: Engine) => e.magnetic;
 const TOOL_KEYS: Record<string, Tool> = { v: "select", b: "blade", r: "range", h: "hand" };
 const KEYS: [string, string][] = [
   ["Space", "Play or pause"],
   ["← →", "One frame back or forward (⇧ jumps to the next edit)"],
   ["Home", "To the start"],
   ["S", "Split at the playhead"],
+  ["⇧S", "Hover preview: the picture follows the pointer over the timeline"],
+  ["⌥R ⌥F ⌥C ⌥H", "Reverse, freeze frame, crop, flip the selected clip (⇧⌥H flips it upside down)"],
   ["V B R H", "Select, blade, range, hand tool (hold for a moment)"],
   ["Q W E D", "The clip you clicked in Media: on a layer, insert, at the end, replace"],
   ["I / O", "Range in and out at the playhead (⌫ takes it out)"],
   ["↑ ↓", "Flip the takes stacked in a slot"],
   ["T", "A text card at the playhead"],
-  ["C", "Annotate for AI: click the picture, type, draw if you like"],
+  ["C", "Draw: mark the picture, the timeline or empty space, then ask or make"],
   ["⇧⌘C", "Copy the IDs of the selected clips, to paste to Claude"],
   ["⌥ drop", "Drop a clip on another as a second take"],
   ["⌘K", "Commands, and asking Claude to edit"],
   ["⇧L", "Compact or sound lanes view"],
   ["⇧B", "Show or hide the beat (when the cut has music)"],
-  ["N", "Snapping on or off"],
+  ["N", "Snap clips to nearby edges, on or off"],
+  ["M", "Keep storyline clips together (off: a moved or deleted clip leaves a gap)"],
   ["U", "Linked sound on or off (off: every clip moves on its own)"],
   ["⌫", "Delete the selection"],
   ["⌘D", "Duplicate"],
@@ -2075,12 +2516,396 @@ const KEYS: [string, string][] = [
   ["⌥ drag", "Drag a copy"],
   ["⌘ drag", "Move without snapping"],
   ["⌘ scroll / pinch", "Zoom the timeline or the picture"],
+  ["Space drag", "Move the picture around (or drag with the hand tool)"],
+  ["⇧1", "Fit the picture in the viewer"],
   ["⇧Z", "Fit the timeline"],
   ["L", "Loop"],
-  ["[ / ]", "Hide or show Media / Details"],
+  ["[ / ]", "Hide or show the left panel / Claude"],
   ["⇧F", "Media full screen: watch this film's clips, keep or skip them"],
-  ["Esc", "Deselect, then close"],
+  ["Esc", "Deselect, then back to the board"],
 ];
+
+// ---------- the frame's own pieces: the selection over the picture, made sound ----------
+/**
+ * The selected picture in the viewer: a thin frame with round handles at the corners and edge middles and a rotate
+ * knob above. Drag inside to move it, a handle to scale it, the knob to turn it (one undo step each).
+ */
+function SelFrame({ eng, c, w, h, vz }: { eng: Engine; c: Clip; w: number; h: number; vz: { s: number; x: number; y: number } }) {
+  // keyframes: the frame as it is at the playhead, and a drag sets keys on the settings that have them
+  useHead(eng);
+  const ku = clamp(eng.head - c.start, 0, c.dur);
+  const tf = resolveAt(c, ku).tf ?? {};
+  const putTf = (next: Transform) => {
+    const own: Transform = { ...(c.tf ?? {}) };
+    for (const [p, v] of Object.entries(next) as [keyof Transform, number][]) {
+      if (c.keys?.[`tf.${p}`]?.length) setKey(c, `tf.${p}`, Math.round(ku * 30) / 30, v);
+      else if (v !== undefined) own[p] = v;
+    }
+    c.tf = own;
+  };
+  const k = tf.scale ?? 1;
+  const rot = tf.rot ?? 0;
+  // the picture's place on the stage: offset (tf.x and tf.y are parts of the frame), turned with the picture
+  const th = (-rot * Math.PI) / 180;
+  const ox = (tf.x ?? 0) * w,
+    oy = (tf.y ?? 0) * h;
+  const cx = w / 2 + ox * Math.cos(th) - oy * Math.sin(th),
+    cy = h / 2 + ox * Math.sin(th) + oy * Math.cos(th);
+  const bw = w * k,
+    bh = h * k;
+  /** Snapped right now (E6): guide lines in the stage's px, drawn while the drag holds them. */
+  const [guides, setGuides] = useState<{ x: number[]; y: number[] } | null>(null);
+  const start = (how: "move" | "scale" | "rotate") => (ev: React.PointerEvent) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const el = ev.currentTarget as HTMLElement;
+    el.setPointerCapture(ev.pointerId);
+    const host = el.closest(".el-sel")!.getBoundingClientRect();
+    // the stage's centre on screen, and the pointer's start relative to it
+    const scx = host.left + cx * (host.width / Math.max(1, w)),
+      scy = host.top + cy * (host.height / Math.max(1, h));
+    const sx = ev.clientX,
+      sy = ev.clientY;
+    const t0 = { ...tf };
+    const d0 = Math.hypot(sx - scx, sy - scy) || 1;
+    const a0 = Math.atan2(sy - scy, sx - scx);
+    // screen px per stage px (the viewer's zoom, and on the board the frame's scale too): snapping is ~8 px on screen
+    const px = host.width / Math.max(1, w * vz.s) || 1;
+    const S = vz.s * px;
+    const near = 8 / S;
+    /** The nearest of the frame's lines to any of ours: [how far to move, the line] (or null past `near`). */
+    const pull = (ours: number[], lines: number[]) => {
+      let best: [number, number] | null = null;
+      for (const o of ours) for (const l of lines) if (Math.abs(l - o) <= near && (!best || Math.abs(l - o) < Math.abs(best[0]))) best = [l - o, l];
+      return best;
+    };
+    const mv = (e: PointerEvent) => {
+      eng.live(() => {
+        if (how === "move") {
+          // back through the turn: tf.x and tf.y are in the picture's own frame
+          const dx = (e.clientX - sx) / S,
+            dy = (e.clientY - sy) / S;
+          const r = (rot * Math.PI) / 180;
+          const ux = dx * Math.cos(r) - dy * Math.sin(r),
+            uy = dx * Math.sin(r) + dy * Math.cos(r);
+          let nx = (t0.x ?? 0) + ux / w,
+            ny = (t0.y ?? 0) + uy / h;
+          // magnetic (upright pictures): its edges and middle to the frame's edges and middle
+          const g: { x: number[]; y: number[] } = { x: [], y: [] };
+          if (!rot && !e.altKey) {
+            const ccx = w / 2 + nx * w,
+              ccy = h / 2 + ny * h;
+            const px2 = pull([ccx - bw / 2, ccx, ccx + bw / 2], [0, w / 2, w]);
+            const py2 = pull([ccy - bh / 2, ccy, ccy + bh / 2], [0, h / 2, h]);
+            if (px2) (nx += px2[0] / w), g.x.push(px2[1]);
+            if (py2) (ny += py2[0] / h), g.y.push(py2[1]);
+          }
+          setGuides(g.x.length || g.y.length ? g : null);
+          putTf({ x: clamp(nx, -1, 1), y: clamp(ny, -1, 1) });
+        } else if (how === "scale") {
+          const d = Math.hypot(e.clientX - scx, e.clientY - scy);
+          let ns = clamp(((t0.scale ?? 1) * d) / d0, 0.1, 4);
+          const g: { x: number[]; y: number[] } = { x: [], y: [] };
+          if (!e.altKey) {
+            // full frame first (scale 100 %), then an edge onto the frame's edge (upright pictures)
+            if (Math.abs(ns - 1) * (Math.max(w, h) / 2) <= near) {
+              ns = 1;
+              if (!rot && Math.abs(cx - w / 2) < 0.5 && Math.abs(cy - h / 2) < 0.5) g.x.push(0, w), g.y.push(0, h);
+            } else if (!rot) {
+              const ks: [number, number, "x" | "y", number][] = [
+                [(2 * cx) / w, (w / 2) * Math.abs((2 * cx) / w - ns), "x", 0],
+                [(2 * (w - cx)) / w, (w / 2) * Math.abs((2 * (w - cx)) / w - ns), "x", w],
+                [(2 * cy) / h, (h / 2) * Math.abs((2 * cy) / h - ns), "y", 0],
+                [(2 * (h - cy)) / h, (h / 2) * Math.abs((2 * (h - cy)) / h - ns), "y", h],
+              ];
+              const k2 = ks.filter((q) => q[0] > 0.1 && q[1] <= near).sort((a, b) => a[1] - b[1])[0];
+              if (k2) (ns = k2[0]), g[k2[2]].push(k2[3]);
+            }
+          }
+          setGuides(g.x.length || g.y.length ? g : null);
+          putTf({ scale: ns });
+        } else {
+          const a = Math.atan2(e.clientY - scy, e.clientX - scx);
+          let r = (t0.rot ?? 0) - ((a - a0) * 180) / Math.PI;
+          r = ((((r + 180) % 360) + 360) % 360) - 180;
+          // a little pull to the straight angles
+          for (const s of [-180, -90, 0, 90, 180]) if (Math.abs(r - s) < 3) r = s;
+          putTf({ rot: r });
+        }
+      });
+    };
+    // on the window, not the handle: a fast drag leaves the handle, and the change must still settle (one undo step)
+    const up = () => {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      setGuides(null);
+      eng.settle(how === "move" ? `Moved ${c.name}` : how === "scale" ? `Scaled ${c.name}` : `Turned ${c.name}`);
+    };
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  const HANDLES: [string, number, number][] = [
+    ["nw", 0, 0],
+    ["n", 0.5, 0],
+    ["ne", 1, 0],
+    ["e", 1, 0.5],
+    ["se", 1, 1],
+    ["s", 0.5, 1],
+    ["sw", 0, 1],
+    ["w", 0, 0.5],
+  ];
+  return (
+    <div className="el-sel" style={{ width: w, height: h, marginLeft: -w / 2, marginTop: -h / 2, transform: `translate(${vz.x}px, ${vz.y}px) scale(${vz.s})` }}>
+      <div className="el-sel-box" style={{ left: cx - bw / 2, top: cy - bh / 2, width: bw, height: bh, transform: `rotate(${-rot}deg)`, ["--z" as string]: String(vz.s) }} onPointerDown={start("move")}>
+        {HANDLES.map(([n, x, y]) => (
+          <span key={n} className={`el-sel-h ${n}`} style={{ left: `${x * 100}%`, top: `${y * 100}%` }} onPointerDown={start("scale")} />
+        ))}
+        <span className="el-sel-rot" onPointerDown={start("rotate")} title="Turn it">
+          <I n="rotate" />
+        </span>
+      </div>
+      {guides ? (
+        <>
+          {guides.x.map((x) => (
+            <span key={`x${x}`} className="el-guide v" style={{ left: x, ["--z" as string]: String(vz.s) }} />
+          ))}
+          {guides.y.map((y) => (
+            <span key={`y${y}`} className="el-guide h" style={{ top: y, ["--z" as string]: String(vz.s) }} />
+          ))}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- live captions: their look (ElevenLabs' caption presets, over the edit's `captions.look`) ----------
+type CapLook = Partial<TextCard>;
+const CAP_BASE: CapLook = { size: 5.2, weight: 700, caps: false, y: 0.72 };
+const CAP_PRESETS: [string, CapLook][] = [
+  ["Clean", {}],
+  ["Bold", { size: 7, weight: 800, caps: true, y: 0.7, hl: "#facc14" }],
+  ["Boxed", { size: 4.4, weight: 600, y: 0.84, bg: "rgba(0,0,0,0.72)" }],
+  ["Subtitle", { size: 3.6, weight: 500, y: 0.9 }],
+  ["Serif", { size: 5.6, weight: 400, y: 0.78, font: "system:serif" }],
+  ["Karaoke", { size: 6, weight: 800, caps: true, y: 0.74, color: "rgba(255,255,255,0.55)", hl: "#ffffff" }],
+  ["Mono", { size: 3.6, weight: 500, mono: true, caps: true, y: 0.86, track: 0.04 }],
+  ["Top", { size: 4.6, weight: 700, y: 0.14 }],
+];
+const CAP_KEYS: (keyof TextCard)[] = ["size", "weight", "caps", "y", "hl", "bg", "font", "mono", "color", "track"];
+const capOf = (look?: CapLook): CapLook => ({ ...CAP_BASE, ...(look ?? {}) });
+const samePreset = (look: CapLook | undefined, p: CapLook) => {
+  const a = capOf(look),
+    b = capOf(p);
+  return CAP_KEYS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+};
+/** A preset's look in CSS, on a small dark frame: what the caption will look like over the film. */
+function CapSample({ look }: { look: CapLook }) {
+  const l = capOf(look);
+  const words = ["Say", "it", "like", "this"];
+  const fam = l.font === "system:serif" ? "ui-serif, 'New York', Georgia, serif" : l.font === "system:rounded" ? "ui-rounded, 'SF Pro Rounded', Inter, sans-serif" : l.mono ? "'TV Mono', ui-monospace, monospace" : "Inter, system-ui, sans-serif";
+  return (
+    <span className="el-capsample">
+      <span
+        className="el-capsample-t"
+        style={{ top: `${(l.y ?? 0.72) * 100}%`, fontFamily: fam, fontWeight: l.weight, fontSize: `${(l.size ?? 5.2) * 1.6}px`, letterSpacing: l.track ? `${l.track}em` : undefined, textTransform: (l.caps ?? !l.mono) ? "uppercase" : "none", background: l.bg, color: l.color ?? "#fff" }}
+      >
+        {words.map((w, i) => (
+          <span key={i} style={l.hl && i === 2 ? { color: l.hl } : undefined}>
+            {w}
+            {i < words.length - 1 ? " " : ""}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+function CaptionLooks({ e }: { e: Engine }) {
+  const look = e.edit.captions?.look;
+  const l = capOf(look);
+  const set = (patch: CapLook, label: string) =>
+    e.change(() => {
+      const c = e.edit.captions!;
+      const next: CapLook = { ...(c.look ?? {}), ...patch };
+      for (const k of Object.keys(next) as (keyof TextCard)[]) if (next[k] === undefined) delete next[k];
+      c.look = next;
+      e.label = label;
+    });
+  const preset = (n: string, p: CapLook) =>
+    e.change(() => {
+      // a preset is a whole look (a caption moved by hand keeps its own place)
+      e.edit.captions!.look = { ...p };
+      e.label = `Captions: ${n}`;
+    });
+  const seg = <T,>(label: string, opts: [string, T][], cur: T, on: (v: T, n: string) => void) => (
+    <>
+      <div className="el-label">{label}</div>
+      <div className="el-seg">
+        {opts.map(([n, v]) => (
+          <button key={n} className={cur === v ? "on" : ""} onClick={() => on(v, n)}>
+            {n}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+  const font = l.font === "system:serif" ? "serif" : l.font === "system:rounded" ? "rounded" : l.mono ? "mono" : "sans";
+  const size = [3.6, 4.6, 5.6, 7].reduce((a, b) => (Math.abs(b - (l.size ?? 5.2)) < Math.abs(a - (l.size ?? 5.2)) ? b : a));
+  const weight = (l.weight ?? 700) >= 750 ? 800 : (l.weight ?? 700) >= 550 ? 600 : 400;
+  const pos = (l.y ?? 0.72) < 0.33 ? 0.14 : (l.y ?? 0.72) < 0.62 ? 0.5 : 0.8;
+  const hl = l.hl == null ? "off" : l.hl === "#ffffff" ? "white" : "yellow";
+  return (
+    <>
+      <div className="el-label">Style</div>
+      <div className="el-capgrid">
+        {CAP_PRESETS.map(([n, p]) => (
+          <button key={n} className={`el-captile${samePreset(look, p) ? " on" : ""}`} onClick={() => preset(n, p)} title={n}>
+            <CapSample look={p} />
+            <span className="el-captile-n">{n}</span>
+          </button>
+        ))}
+      </div>
+      {seg(
+        "Font",
+        [
+          ["Sans", "sans"],
+          ["Serif", "serif"],
+          ["Rounded", "rounded"],
+          ["Mono", "mono"],
+        ],
+        font,
+        (v, n) => set({ font: v === "serif" ? "system:serif" : v === "rounded" ? "system:rounded" : undefined, mono: v === "mono" ? true : undefined }, `Captions in ${n}`),
+      )}
+      {seg(
+        "Size",
+        [
+          ["S", 3.6],
+          ["M", 4.6],
+          ["L", 5.6],
+          ["XL", 7],
+        ],
+        size,
+        (v, n) => set({ size: v }, `Captions size ${n}`),
+      )}
+      {seg(
+        "Weight",
+        [
+          ["Regular", 400],
+          ["Medium", 600],
+          ["Bold", 800],
+        ],
+        weight,
+        (v, n) => set({ weight: v }, `Captions ${n.toLowerCase()}`),
+      )}
+      {seg(
+        "Case",
+        [
+          ["As said", false],
+          ["CAPITALS", true],
+        ],
+        !!(l.caps ?? !l.mono),
+        (v) => set({ caps: v }, v ? "Captions in capitals" : "Captions as said"),
+      )}
+      {seg(
+        "Position",
+        [
+          ["Top", 0.14],
+          ["Middle", 0.5],
+          ["Bottom", 0.8],
+        ],
+        pos,
+        (v, n) => set({ y: v }, `Captions at the ${n.toLowerCase()}`),
+      )}
+      {seg(
+        "Highlight the word being said",
+        [
+          ["Off", "off"],
+          ["Yellow", "yellow"],
+          ["White", "white"],
+        ],
+        hl,
+        (v, n) => set(v === "off" ? { hl: undefined, color: undefined } : v === "white" ? { hl: "#ffffff", color: "rgba(255,255,255,0.55)" } : { hl: "#facc14", color: undefined }, v === "off" ? "Captions without a highlight" : `Captions highlight in ${n.toLowerCase()}`),
+      )}
+      <label className="el-field el-switch">
+        <span className="el-field-l">Box behind the words</span>
+        <input type="checkbox" role="switch" checked={!!l.bg} onChange={(ev) => set({ bg: ev.target.checked ? "rgba(0,0,0,0.72)" : undefined }, ev.target.checked ? "Captions on a box" : "Captions without a box")} />
+      </label>
+    </>
+  );
+}
+
+/** Create + Speech, Sound effect, Music: words in, a sound made with ElevenLabs, into the library and the cut. */
+function SoundForm({ kind, board, onClose, toast, onMade }: { kind: "voice" | "effect" | "music"; board: string; onClose: () => void; toast: (t: string) => void; onMade: (p: Piece) => void }) {
+  const [text, setText] = useState("");
+  const [secs, setSecs] = useState(kind === "music" ? 20 : 4);
+  const [busy, setBusy] = useState(false);
+  const name = kind === "voice" ? "Speech" : kind === "effect" ? "Sound effect" : "Music";
+  const go = async () => {
+    if (!text.trim()) return toast(kind === "voice" ? "Write what is said" : "Say what it sounds like");
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/make-sound?board=${encodeURIComponent(board)}`, { method: "POST", headers: { "x-film-board": "1" }, body: JSON.stringify({ kind, text: text.trim(), ...(kind === "voice" ? {} : { seconds: secs }) }) });
+      const d = (await r.json().catch(() => ({}))) as { src?: string; error?: string };
+      if (!r.ok || !d.src) throw new Error(d.error ?? "Could not make the sound");
+      const dur = await new Promise<number>((ok) => {
+        const a = new Audio();
+        a.preload = "metadata";
+        a.onloadedmetadata = () => ok(Number.isFinite(a.duration) ? a.duration : secs);
+        a.onerror = () => ok(secs);
+        a.src = fileUrl(d.src!);
+      });
+      onMade({ kind: "stem", film: d.src, src: d.src, in: 0, dur, name: text.trim().split(/\s+/).slice(0, 5).join(" ") });
+      toast(`${name} made: in the library and at the playhead`);
+      onClose();
+    } catch (err) {
+      toast(String((err as Error).message ?? err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="el-panel">
+      <div className="el-phead">
+        <button className="mk-crumb" onClick={onClose} title="Back to the library">
+          Library
+        </button>
+        <span className="mk-crumb-sep">
+          <I n="chev" />
+        </span>
+        <span className="mk-crumb-here">{name}</span>
+      </div>
+      <div className="el-pbody mk-form">
+        <label className="mk-promptbox">
+          <span>{kind === "voice" ? "What is said" : "What it sounds like"}</span>
+          <textarea className="mk-prompt" rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder={kind === "voice" ? "The words, as they are spoken" : kind === "effect" ? "A door slams in a big empty hall" : "Slow warm piano, hopeful, building"} autoFocus onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void go())} />
+        </label>
+        {kind === "voice" ? null : (
+          <>
+            <div className="mk-label">Properties</div>
+            <div className="mk-chips">
+              <label className="mk-chip" title="How long">
+                <select value={secs} onChange={(e) => setSecs(Number(e.target.value))} aria-label="Length">
+                  {(kind === "music" ? [10, 20, 30, 60, 90] : [1, 2, 3, 4, 6, 10]).map((s) => (
+                    <option key={s} value={s}>
+                      {s} s
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </>
+        )}
+        <div className="mk-go">
+          <button className="el-btn primary" disabled={busy} onClick={() => void go()} title="Generate  ⌘↩">
+            {busy ? "Making…" : "Generate"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ---------- the Studio ----------
 export function Studio({
@@ -2099,6 +2924,8 @@ export function Studio({
   onReview,
   reviewing,
   chat,
+  maker,
+  embed,
 }: {
   board: string;
   videos: StudioVideo[];
@@ -2112,7 +2939,7 @@ export function Studio({
   onClose: () => void;
   onBoard: (p: Piece, at?: { x: number; y: number }) => void;
   /** Ask the board's Claude to change the open cut: it answers with Studio operations, which arrive live. */
-  onAsk?: (text: string, cut: { id: string; film: string; path: string }) => void;
+  onAsk?: (text: string, cut: { id: string; film: string; path: string }, files?: string[]) => void;
   themeToggle?: React.ReactNode;
   /** Media full screen over the Studio (src/review/): the open film's media, from what its cut uses. */
   onReview?: (scope: MediaScope) => void;
@@ -2124,7 +2951,42 @@ export function Studio({
    */
   web?: { notice?: string };
   /** The board's Claude beside the Studio: whether it is open, the toggle, and how wide it is (the Studio gives way). */
-  chat?: { on: boolean; toggle: () => void; width: number; /** the cut open now, so what you ask beside the Studio is about it */ cut: (c: { id: string; film: string; path: string }) => void };
+  chat?: {
+    on: boolean;
+    toggle: () => void;
+    width: number;
+    /** the cut open now, so what you ask beside the Studio is about it */
+    cut: (c: { id: string; film: string; path: string }) => void;
+    /** the column's tab: the conversation, or this cut's annotations (drawn by the Studio into `.studio-notes-host`) */
+    pane?: "chat" | "notes";
+    setPane?: (p: "chat" | "notes") => void;
+    /** the column's width, dragged from the grip beside the picture */
+    setWidth?: (w: number) => void;
+    /** puts words in the chat box (Add to Claude chat) */
+    put?: (text: string) => void;
+  };
+  /** The board, for making clips from stills in the right panel (src/studio/Make.tsx). */
+  maker?: MakeApi;
+  /**
+   * Edit mode on the board (src/EditMode.tsx): the Studio is a mode of the board. The board places the viewer over the
+   * film's section (it sizes `.st-view` at the board's zoom in steps, and scales it the rest of the way, so the picture
+   * draws sharp at any zoom); `onAspect` tells the board the frame's shape.
+   */
+  embed?: {
+    onAspect?: (ar: number) => void;
+    /** Mounted ahead, out of sight (a film section hovered): it takes no keys until edit mode starts. */
+    warm?: boolean;
+    /** Filled by the Studio: what the board needs from it (Space held, a board card dragged over the timeline). */
+    api?: { current: EmbedApi | null };
+    /** The other films on the page, for the cut picker: choosing one switches edit mode to it. */
+    films?: { id: string; name: string; open: () => void }[];
+    /** The picture drew something real for the first time (until then the board shows a still of it). */
+    onShown?: () => void;
+    /** Clips dragged off the timeline and let go over the board (at: on screen; copy: ⌥ held, the cut keeps them). */
+    onDragOut?: (pieces: Piece[], at: { x: number; y: number }, copy: boolean) => void;
+    /** Undo (or redo) the board's last step: half of a drop between the board and the cut. */
+    undoBoard?: (redo: boolean) => void;
+  };
 }) {
   const [tabs, setTabs] = useState<Tab[]>(() => [{ ...open, edit: null, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
   const [cur, setCur] = useState(open.id);
@@ -2170,10 +3032,17 @@ export function Studio({
   const [palette, setPalette] = useState(false);
   // comments: C (or the Comment button) pins one on the picture at the playhead; they live in the edit, for Claude too
   const [noting, setNoting] = useState(false);
+  // the Draw tool (src/draw): C or its button; Esc keeps the open drawing, then leaves
+  const [drawing, setDrawing] = useState(false);
+  const drawOn = useRef(false);
+  drawOn.current = drawing;
+  const drawKeys = useRef<DrawKeys | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   draftRef.current = draft;
   const [pen, setPen] = useState(false);
   const [openNote, setOpenNote] = useState<string | null>(null);
+  // the lane pill: a double-click on empty lane space makes something right there (src/studio/LaneMake.tsx)
+  const [lanePill, setLanePill] = useState<LaneAt | null>(null);
   const [showDone, setShowDone] = useState(false);
   const hold = useRef<{ key: string; prev: Tool; at: number } | null>(null);
   const [busy, setBusy] = useState("");
@@ -2187,7 +3056,23 @@ export function Studio({
   useEffect(() => onAway?.(away), [away]); // eslint-disable-line
   const awayAuto = useRef(false);
   const [lib, setLib] = useState(() => innerWidth > 860);
-  const [insp, setInsp] = useState(() => innerWidth > 860);
+  const [beatPop, setBeatPop] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!beatPop) return;
+    const off = (ev: PointerEvent) => !(ev.target as Element).closest?.(".st-beatpop, [aria-label=Beat]") && setBeatPop(null);
+    window.addEventListener("pointerdown", off, true);
+    return () => window.removeEventListener("pointerdown", off, true);
+  }, [beatPop]);
+  /** The left icon rail: what the left panel shows (a selected clip or a Create form takes it over). */
+  const [rail, setRail] = useState<"library" | "script" | "captions" | "cut">("library");
+  /** Library: the grid two or three across. */
+  const [dense, setDense] = useState(() => localStorage.getItem("studio-dense") === "on");
+  /** Library: this film, the whole project, or Cosmos. */
+  const [explore, setExplore] = useState(false);
+  /** The timeline's height: as dragged, grown (Fullscreen) or folded to its toolbar. */
+  const [tlMode, setTlMode] = useState<"normal" | "big" | "collapsed">("normal");
+  /** Create + Speech, Sound effect, Music: the small form in the left panel. */
+  const [soundForm, setSoundForm] = useState<null | "voice" | "effect" | "music">(null);
   // a panel opened or closed slides (studio.css .slide), for as long as the slide takes
   const [slide, setSlide] = useState(false);
   const panelsOnce = useRef(true);
@@ -2196,21 +3081,21 @@ export function Studio({
     setSlide(true);
     const t = setTimeout(() => setSlide(false), 360);
     return () => clearTimeout(t);
-  }, [lib, insp]);
+  }, [lib]);
   // narrow windows: the library and inspector become drawers, closed until asked for
   useEffect(() => {
     const mq = matchMedia("(max-width: 860px)");
     const on = () => {
-      if (mq.matches) setLib(false), setInsp(false);
+      if (mq.matches) setLib(false);
     };
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, []);
   const [sizes, setSizes] = useState(() => {
     try {
-      return { lib: 300, insp: 290, tl: 0.42, ...JSON.parse(localStorage.getItem("studio-sizes") || "{}") };
+      return { lib: 392, tl: 0.3, ...JSON.parse(localStorage.getItem("studio-sizes-2") || "{}") };
     } catch {
-      return { lib: 300, insp: 290, tl: 0.42 };
+      return { lib: 392, tl: 0.3 };
     }
   });
   const [pop, setPop] = useState(() => ({ x: 0, y: 0, w: Math.min(1200, innerWidth * 0.72), h: Math.min(820, innerHeight * 0.74) }));
@@ -2220,6 +3105,21 @@ export function Studio({
   const pic = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const tcEl = useRef<HTMLSpanElement>(null);
+  const lenEl = useRef<HTMLSpanElement>(null);
+  /** The time readout counts seconds or frames (click it to switch; the ruler follows when zoomed in far). */
+  const unitsRef = useRef<"time" | "frames">(localStorage.getItem("studio-units") === "frames" ? "frames" : "time");
+  const stamp = (t: number) => eng.current?.fmt(t, unitsRef.current === "frames") ?? tc(t);
+  /** N and M, from the keys (set below, where the toolbar is drawn). */
+  const toggleSnapRef = useRef(() => {});
+  const toggleMagnetRef = useRef(() => {});
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  /** The Annotations tab beside the Studio (App.tsx draws an empty host there; the list is drawn into it from here). */
+  const [notesEl, setNotesEl] = useState<Element | null>(null);
+  useEffect(() => {
+    const h = document.querySelector(".studio-notes-host");
+    if (h !== notesEl) setNotesEl(h);
+  });
   const playBtn = useRef<HTMLButtonElement>(null);
   const eng = useRef<Engine | null>(null);
   /** The tab whose cut is in the engine right now (several tabs can show cuts of the same film). */
@@ -2234,10 +3134,36 @@ export function Studio({
     clearTimeout(toastT.current);
     toastT.current = window.setTimeout(() => (setToast(""), setToastAct(null)), act ? 6000 : 2200);
   }, []);
+  // quick fixes (src/studio/QuickFix.tsx): processed copies redraw the picture, cropping, their keys (taken first)
+  useQuick(eng, toast, useCallback(() => setRev((r) => r + 1), []));
+  // Make a clip (src/studio/Make.tsx): the right panel becomes the Make panel for a picture clip
+  const [makeSeed, setMakeSeed] = useState<MakeSeed | null>(null);
+  const [makeKind, setMakeKind] = useState<"video" | "image">("video");
+  const openMake = (c: Clip, role: Role) => {
+    const en = eng.current;
+    if (!en || !maker) return;
+    setMakeKind("video");
+    setMakeSeed({ cut: tab.id, clip: c.id, role, frame: frameOf(en, c, role) });
+    setSoundForm(null);
+    setLib(true);
+  };
+  /** Create + Video or Image: the form in the left panel, not made for a clip of the cut. */
+  const openCreate = (kind: "video" | "image") => {
+    if (!maker) return;
+    setMakeKind(kind);
+    setMakeSeed({ cut: tab.id, clip: `new-${uid()}`, role: "ref", frame: {} });
+    setSoundForm(null);
+    setLib(true);
+  };
+  useEffect(() => setMakeSeed((m) => (m && m.cut !== tab.id ? null : m)), [tab.id]);
+  useMakeFollow(maker, eng.current, tab.id, toast);
+  useAiFollow(maker, eng.current, board, tab.id, toast);
+  useDrawFollow(maker, eng.current, board, tab.id, toast);
+  useCompare(eng.current, toast);
 
   /** Outside the app, what needs the board or this Mac's server is left out. */
   const appOnly = (label: string) => !!web && /board|Cut out|Cosmos/.test(label);
-  const forHere = (items: MenuItem[]) => items.filter((it) => it === "-" || !appOnly(it[0]));
+  const forHere = (items: MenuItem[]) => items.filter((it) => typeof it === "string" || !appOnly(it[0]));
 
   // open another video while the Studio is open: it becomes a tab
   useEffect(() => {
@@ -2295,16 +3221,26 @@ export function Studio({
     if (t.edit) return;
     let alive = true;
     void (async () => {
-      let e: Edit | null = null;
-      try {
-        const r = await fetch(`/api/file?path=${encodeURIComponent(editPath(t))}`);
-        if (r.ok) e = (await r.json()) as Edit;
-      } catch {}
+      // The saved cut, or (only when there is none: 404) the breakdown's own. A read that fails for a moment (the dev
+      // page reloading, the server busy, a file coming back from iCloud) is tried again: taking it for a missing cut
+      // put a 10 s default cut on screen, and the next save wrote that over the real one.
+      let e: Edit | null = null,
+        missing = false;
+      for (let i = 0; i < 6 && alive && !e && !missing; i++) {
+        if (i) await new Promise((ok) => setTimeout(ok, 250 * i));
+        try {
+          const r = await fetch(`/api/file?path=${encodeURIComponent(editPath(t))}`, { cache: "no-store" });
+          if (r.ok) e = (await r.json()) as Edit;
+          else if (r.status === 404) missing = true;
+        } catch {}
+      }
       if (!alive) return;
+      if (!e && !missing) return void toast(`Could not read ${t.name}: close its tab and open it again`);
       const fresh = e?.tracks && e.clips && e.touched ? e : defaultEdit(t.film, breakdown(t.film).manifest);
       // older cuts can have words on a layer under the main line, where they never show: they go above it
       liftLayers(fresh);
-      setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, edit: fresh } : x)));
+      // a cut started from the board meanwhile (a section's own cut) keeps its own edit
+      setTabs((ts) => ts.map((x) => (x.id === t.id && !x.edit ? { ...x, edit: fresh } : x)));
     })();
     return () => {
       alive = false;
@@ -2328,32 +3264,65 @@ export function Studio({
   }, [sig, tab.id, !!tab.edit, !!eng.current]); // eslint-disable-line
 
   // saving, a moment after the last change
-  const saveT = useRef(0);
   /** What this window last wrote to each edit file: a change to the file that is not this came from someone else. */
   const sent = useRef(new Map<string, string>());
-  /** A save still waiting for its moment: it goes out at once if the window closes or reloads. */
-  const pending = useRef<{ path: string; body: string } | null>(null);
+  /**
+   * Saves still waiting for their moment, one per cut: they go out at once if the window closes or reloads. One per
+   * cut, so a change to another cut within the half second never cancels this one's save (it used to: switching cuts
+   * right after an edit lost it).
+   */
+  const pending = useRef(new Map<string, { body: string; timer: number }>());
   useEffect(() => {
     const flush = () => {
-      const p = pending.current;
-      if (!p) return;
-      pending.current = null;
-      clearTimeout(saveT.current);
-      void fetch(`/api/file?path=${encodeURIComponent(p.path)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: p.body, keepalive: true });
+      for (const [path, p] of pending.current) {
+        clearTimeout(p.timer);
+        void fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: p.body, keepalive: true });
+      }
+      pending.current.clear();
     };
     window.addEventListener("pagehide", flush);
     return () => (window.removeEventListener("pagehide", flush), flush());
   }, []);
+  /**
+   * Compositions (round 9): a film's own cut as it first opened is Composition 1, the original. The first change to it
+   * keeps that state as a composition of its own (`<id>~original`) before anything is saved, so the original can always
+   * be looked at and gone back to from the compositions button; the working cut goes on as before.
+   */
+  const keptOriginal = useRef(new Set<string>());
+  const keepOriginal = (t: Tab) => {
+    if (web || t.id.includes("~") || keptOriginal.current.has(t.id)) return;
+    const before = engTab.current === t.id ? eng.current?.undoS[0] : undefined;
+    if (!before) return; // nothing changed by hand yet (a first save of a new breakdown, a load)
+    keptOriginal.current.add(t.id);
+    const v = videoOf(t.id) ?? t;
+    const tv = cutTab(v, `${t.id}~original`, "Composition 1 (the original)");
+    const url = `/api/file?path=${encodeURIComponent(editPath(tv))}`;
+    void fetch(url, { cache: "no-store" }).then((r) => {
+      if (r.ok) return; // already kept on an earlier day
+      let orig: Edit;
+      try {
+        orig = JSON.parse(before) as Edit;
+      } catch {
+        return;
+      }
+      const edit: Edit = { ...orig, name: "Composition 1 (the original)", history: [...(orig.history ?? []).slice(-20), { at: Date.now(), by: "you", label: "Kept as the original" }] };
+      return fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(edit) }).then(() => loadCutsRef.current());
+    });
+  };
+  const loadCutsRef = useRef<() => void>(() => {});
   const save = useCallback(
     (e: Edit) => {
-      clearTimeout(saveT.current);
       const t = tabRef.current.find((x) => x.id === engTab.current);
       if (!t) return;
-      sent.current.set(editPath(t), JSON.stringify(e));
-      pending.current = { path: editPath(t), body: JSON.stringify(e) };
-      saveT.current = window.setTimeout(() => {
-        pending.current = null;
-        void fetch(`/api/file?path=${encodeURIComponent(editPath(t))}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(e) })
+      const path = editPath(t);
+      keepOriginal(t);
+      // what is saved is the cut as it is now (the engine goes on changing the same object)
+      const body = JSON.stringify(e);
+      sent.current.set(path, body);
+      clearTimeout(pending.current.get(path)?.timer);
+      const timer = window.setTimeout(() => {
+        pending.current.delete(path);
+        void fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: "PUT", headers: { "content-type": "application/json" }, body })
           .then((r) => {
             // only trouble is shown: a good save says nothing, a failed one stays until the next save works
             clearTimeout(savedT.current);
@@ -2361,6 +3330,7 @@ export function Studio({
           })
           .catch(() => setSaved("NOT SAVED"));
       }, 500);
+      pending.current.set(path, { body, timer });
     },
     [board], // eslint-disable-line
   );
@@ -2433,8 +3403,10 @@ export function Studio({
             const en0 = eng.current;
             if (en0) {
               // the film's length changes with every trim, drop and undo, not only when the playhead moves
-              const txt = `${tc(en0.head)} / ${tc(en0.length)}`;
-              if (tcEl.current && tcEl.current.textContent !== txt) tcEl.current.textContent = txt;
+              const now = stamp(en0.head),
+                all = stamp(en0.length);
+              if (tcEl.current && tcEl.current.textContent !== now) tcEl.current.textContent = now;
+              if (lenEl.current && lenEl.current.textContent !== all) lenEl.current.textContent = all;
             }
             if (what === "time" || what === "play") {
               const en = eng.current;
@@ -2452,10 +3424,22 @@ export function Studio({
           save,
           toast,
           onNote: (id) => noteKeys.current.go(id),
+          onShown: () => embedRef.current?.onShown?.(),
+          onDragOut: (clips, at, copy) => {
+            const out = embedRef.current?.onDragOut;
+            if (!out) return false;
+            out(clips.map((c) => ({ kind: c.kind === "audio" ? "stem" : c.kind === "still" ? "frame" : "clip", film: c.film, name: c.name, in: c.in, dur: c.dur * (c.speed ?? 1), src: c.src ?? c.film, stem: c.kind === "audio" ? c.stem ?? "mix" : undefined, ...(c.kind === "text" ? { said: c.text?.value ?? c.name } : {}) }) as Piece), at, copy);
+            // the board's new cards and (a move) the clips leaving the cut are one step for ⌘Z
+            queueMicrotask(() => linkStep(!copy));
+            return true;
+          },
+          onDragOver: (clips, at) => outGhost(clips, at),
+          onEmptyDbl: (t, track, at) => setLanePill({ t, track, ...at }),
         },
         tab.edit,
       );
       engTab.current = tab.id;
+      e.units = unitsRef.current;
       requestAnimationFrame(() => e!.fit());
       setRev((r) => r + 1);
       (window as unknown as { __studio?: Engine }).__studio = e;
@@ -2465,6 +3449,7 @@ export function Studio({
       const prev = tabRef.current.find((t) => t.id === engTab.current);
       if (prev && prev.id !== tab.id) Object.assign(prev, { edit: e.edit, undo: e.undoS, redo: e.redoS, head: e.head, pps: e.pps, t0: e.t0 });
       engTab.current = tab.id;
+      e.shown = false;
       e.setRange(null);
       e.edit = tab.edit;
       e.undoS = tab.undo;
@@ -2474,6 +3459,7 @@ export function Studio({
       if (tab.pps) {
         e.pps = tab.pps;
         e.t0 = tab.t0;
+        e.autoFit = false;
         e.dirty();
       } else e.fit();
       e.rev++;
@@ -2492,11 +3478,11 @@ export function Studio({
   useEffect(() => {
     if (!open.make) return;
     const v = videoOf(open.id) ?? open;
-    const id = `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
+    const id = open.make.id ?? `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
     const edit: Edit = { ...defaultEdit(open.film, breakdown(open.film).manifest), clips: [], name: open.make.name, touched: true, history: [{ at: Date.now(), by: "you", label: "New film" }] };
     // its own name: a film from many films is not a cut of the first one
-    const tv = { ...cutTab(v, id, open.make.name), name: open.make.name };
-    setTabs((ts) => [...ts, { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
+    const tv = open.make.id ? { id, film: open.film, name: open.make.name } : { ...cutTab(v, id, open.make.name), name: open.make.name };
+    setTabs((ts) => [...ts.filter((t) => t.id !== id), { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
     setCur(id);
     making.current = { id, make: open.make };
     // their films' breakdowns, so each shot brings its sound split the way its film is
@@ -2509,14 +3495,14 @@ export function Studio({
     making.current = null;
     const go = () => {
       e.appendShots(
-        m.make.shots.map((s) => ({ kind: "shot", film: s.film, src: s.film, name: s.name, in: s.in, dur: Math.max(1 / FPS, s.dur), thumb: s.thumb }) as Piece),
+        m.make.shots.map((s) => ({ kind: s.kind ?? "shot", film: s.film, src: s.film, name: s.name, in: s.in, dur: Math.max(1 / FPS, s.dur), thumb: s.thumb }) as Piece),
         `Started from ${m.make.shots.length} shots on the board`,
       );
       toast(`${m.make.name}: ${m.make.shots.length} shots in board order. Drag, trim and ask Claude from here`);
     };
     // wait a moment for the films' breakdowns (their stems), at most two seconds
     const t0 = Date.now();
-    const wait = () => (m.make.shots.every((s) => breakdown(s.film).manifest) || Date.now() - t0 > 2000 ? go() : setTimeout(wait, 150));
+    const wait = () => (m.make.shots.every((s) => s.kind === "frame" || breakdown(s.film).manifest) || Date.now() - t0 > 2000 ? go() : setTimeout(wait, 150));
     wait();
   }); // eslint-disable-line
   // opened from a shot on the board: that shot, selected and in view, once its cut is on screen
@@ -2548,9 +3534,14 @@ export function Studio({
   // keys, only while the Studio is open, before the board sees them
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      if (reviewingRef.current) return;
+      if (reviewingRef.current || embedRef.current?.warm) return;
       // an open popup (a menu, the export choices) takes Esc itself
       if (ev.key === "Escape" && document.querySelector("[data-pop]")) return;
+      // the picture full screen: Esc only leaves that
+      if (ev.key === "Escape" && document.fullscreenElement) return void (ev.preventDefault(), ev.stopPropagation(), document.exitFullscreen().catch(() => {}));
+      // the Make panel full screen (or its picker) takes Esc first
+      if (ev.key === "Escape" && makeKeys.esc?.()) return void (ev.preventDefault(), ev.stopPropagation());
+      if (ev.key === "Escape" && smartEsc()) return void (ev.preventDefault(), ev.stopPropagation());
       const e = eng.current;
       const tgt = ev.target instanceof Element ? ev.target : null;
       if (e && ev.key === "Escape" && tgt?.closest(".st-side, .st-lib") && tgt.closest("input, textarea, select")) {
@@ -2576,24 +3567,39 @@ export function Studio({
       const cmd = ev.metaKey || ev.ctrlKey;
       let used = true;
       const nk = noteKeys.current;
+      if (drawOn.current) {
+        // the pen's own keys: ⌘Z takes back its last line, ⌫ deletes the open or hovered drawing, V leaves the pen
+        const used =
+          (cmd && k === "z" && !ev.shiftKey && drawKeys.current?.undo()) || (!cmd && (k === "backspace" || k === "delete") && drawKeys.current?.del()) || (!cmd && !ev.altKey && k === "v" && (setDrawing(false), true));
+        if (used) return ev.preventDefault(), ev.stopPropagation();
+      }
+      if (drawOn.current && !cmd && (k === "escape" || k === "c")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (k === "escape" && drawKeys.current?.esc()) return;
+        return setDrawing(false);
+      }
       if (k === "escape" && (nk.noting || nk.open)) {
         ev.preventDefault();
         ev.stopPropagation();
         return nk.cancel();
       }
-      if (k === " ") e.toggle();
+      if (k === " " && (overView.current || embedRef.current) && !noteKeys.current.noting) {
+        // over the picture, Space is also the hand: it plays when let go, unless the picture was dragged meanwhile
+        if (!ev.repeat && !spaceRef.current) (spaceRef.current = { moved: false }), document.body.classList.add("st-space");
+      } else if (k === " ") e.toggle();
       else if (k === "arrowleft") ev.shiftKey ? e.jump(-1) : e.step(-1);
       else if (k === "arrowright") ev.shiftKey ? e.jump(1) : e.step(1);
       else if (k === "home") e.seek(0);
       else if (k === "end") e.seek(e.length);
       else if (cmd && ev.shiftKey && k === "c") copyIds();
-      else if (cmd && k === "z") e.undo(ev.shiftKey);
+      else if (cmd && k === "z") linkedUndo(e, ev.shiftKey);
       else if (cmd && k === "d") e.duplicate();
       else if (cmd && k === "a") e.select(e.edit.clips.map((c) => c.id));
       else if (cmd && k === "k") setPalette(true);
       else if (cmd) used = false;
       else if (k === "s") e.splitAtHead();
-      else if (k === "c") nk.noting || nk.open ? nk.cancel() : nk.start(); // C again cancels, like Esc
+      else if (k === "c") (nk.noting || nk.open ? nk.cancel() : undefined, setDrawing(true)); // Draw (src/draw); C or Esc leaves it
       else if (k === "f" && ev.shiftKey && mediaFullRef.current) mediaFullRef.current();
       else if (TOOL_KEYS[k]) {
         // tap to switch, hold to use it for a moment
@@ -2610,19 +3616,22 @@ export function Studio({
         typeWords();
       }
       else if ((k === "arrowup" || k === "arrowdown") && e.sel.size === 1) used = e.flipAlt([...e.sel][0], k === "arrowup" ? -1 : 1);
-      else if (k === "l" && ev.shiftKey) (e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), setRev((r) => r + 1);
       else if (k === "b" && ev.shiftKey && e.hasMusic()) e.setBeat(!e.showBeat), setRev((r) => r + 1);
-      else if (k === "n") (e.snap = !e.snap), setRev((r) => r + 1), toast(e.snap ? "Snapping on" : "Snapping off");
+      else if (k === "n") toggleSnapRef.current();
+      else if (k === "m") toggleMagnetRef.current();
+      else if (k === "!" || (k === "1" && ev.shiftKey)) setVz(FIT);
       else if (k === "u") (e.link = !e.link), setRev((r) => r + 1), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own");
       else if (k === "l") (e.loop = !e.loop), setRev((r) => r + 1);
       else if ((k === "backspace" || k === "delete") && e.range && !e.sel.size) e.deleteRange();
+      // in edit mode with no clip picked, ⌫ is the board's (a selected board card goes)
+      else if ((k === "backspace" || k === "delete") && embedRef.current && !e.sel.size) used = false;
       else if (k === "backspace" || k === "delete") e.remove();
       else if (k === "z" && ev.shiftKey) e.fit();
       else if (k === "=" || k === "+") e.zoomAt(1.4);
       else if (k === "-") e.zoomAt(1 / 1.4);
       else if (k === "?") setKeys((v) => !v);
       else if (k === "[") setLib((v) => !v);
-      else if (k === "]") setInsp((v) => !v);
+      else if (k === "]") chatRef.current?.toggle();
       else if (k === "escape") {
         if (keys) setKeys(false);
         else if (e.range) e.setRange(null);
@@ -2635,11 +3644,19 @@ export function Studio({
       }
     };
     const onUp = (ev: KeyboardEvent) => {
+      if (embedRef.current?.warm) return;
       const tgt = ev.target instanceof Element ? ev.target : null;
       // while the Studio is up, its keys never reach the board behind it (Space there would play or pause a board video)
       if (!awayRef.current && !tgt?.closest("input, textarea, select, [contenteditable]")) ev.stopPropagation();
-      const h = hold.current;
       const e = eng.current;
+      if (ev.key === " " && spaceRef.current) {
+        const sp = spaceRef.current;
+        spaceRef.current = null;
+        if (!sp.moved && e && !reviewingRef.current && !awayRef.current) e.toggle();
+        document.body.classList.remove("st-space");
+        return;
+      }
+      const h = hold.current;
       if (!h || !e || ev.key.toLowerCase() !== h.key) return;
       hold.current = null;
       if (Date.now() - h.at > 350) (e.tool = h.prev), setRev((r) => r + 1);
@@ -2653,30 +3670,116 @@ export function Studio({
   }, [keys, onClose, toast]);
 
   // the viewer: zoom with ⌘-scroll or a pinch, drag to pan when zoomed, double-click to fit
-  const [vz, setVz] = useState({ s: 1, x: 0, y: 0 });
+  const [vz, setVz] = useState(FIT);
+  /** The picture alone, full screen (the button on the picture; Esc leaves). */
+  const [fs, setFs] = useState(false);
+  const viewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = () => {
+      setFs(!!document.fullscreenElement && document.fullscreenElement === viewRef.current);
+      setVz(FIT);
+    };
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const fullScreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void viewRef.current?.requestFullscreen().catch(() => toast("Full screen is not available here"));
+  };
+  /** Space held over the viewer: a drag moves the picture (and Space no longer plays when you let go after one). */
+  const spaceRef = useRef<{ moved: boolean } | null>(null);
+  const overView = useRef(false);
   // the frame's shape is the export's: the first picture on the cut decides it
   const shape = eng.current && tab.edit ? sizeOf(eng.current.edit) : null;
   const ar = shape ? shape[0] / shape[1] : m?.w && m?.h ? m.w / m.h : 9 / 16;
   const [screen, setScreen] = useState({ w: 0, h: 0 });
   const screenRef = useRef<HTMLDivElement>(null);
+  const embedRef = useRef(embed);
+  embedRef.current = embed;
+  /**
+   * Drops between the board and the cut (edit mode, M7): each is one step for ⌘Z across both. A mark per drop: the cut's
+   * undo depth after it, and whether the cut changed (else only the board did).
+   */
+  const links = useRef<{ undo: { at: number; cut: boolean }[]; redo: { at: number; cut: boolean }[] }>({ undo: [], redo: [] });
+  const linkStep = (cut: boolean) => {
+    const e = eng.current;
+    if (!e || !embedRef.current?.undoBoard) return;
+    links.current.undo.push({ at: e.undoS.length, cut });
+    links.current.redo = [];
+  };
+  const linkedUndo = (e: Engine, redo: boolean) => {
+    const L = links.current;
+    const from = redo ? L.redo : L.undo,
+      to = redo ? L.undo : L.redo;
+    const mark = from[from.length - 1];
+    const depth = redo ? e.redoS.length : e.undoS.length;
+    // the newest thing done was that drop: take back its board half, and its cut half when it had one
+    if (mark && mark.at === depth) {
+      from.pop();
+      if (mark.cut) e.undo(redo);
+      embedRef.current?.undoBoard?.(redo);
+      to.push({ at: redo ? e.undoS.length : e.redoS.length, cut: mark.cut });
+      return;
+    }
+    // nothing of the cut's to take back: on the board (edit mode) ⌘Z is the board's (a card deleted there)
+    if (!(redo ? e.redoS : e.undoS).length && embedRef.current?.undoBoard) return embedRef.current.undoBoard(redo);
+    e.undo(redo);
+  };
+  /** Edit with AI is open: its prompt takes the clip toolbar's place (round 5, M13). */
+  const aiOpen = useAiRange();
+  if (embed?.api)
+    embed.api.current = {
+      spaceMoved: () => void (spaceRef.current && (spaceRef.current.moved = true)),
+      over: (p, x, y) => {
+        const e = eng.current,
+          r = canvas.current?.getBoundingClientRect();
+        if (!e || !r || x < r.left || x > r.right || y < r.top - 8 || y > r.bottom) return void e?.clearGhost(), false;
+        e.ghost(p, Math.max(HW, x - r.left), y - r.top);
+        return true;
+      },
+      drop: (p, x, y) => {
+        const e = eng.current,
+          r = canvas.current?.getBoundingClientRect();
+        if (!e || !r || x < r.left || x > r.right || y < r.top - 8 || y > r.bottom) return void e?.clearGhost(), false;
+        const g = e.ghost(p, Math.max(HW, x - r.left), y - r.top);
+        e.clearGhost();
+        // a note or text card from the board: a text card at that moment
+        if (p.said != null && !p.src) {
+          const h0 = e.head;
+          e.head = g ? g.start + 0.15 : e.T(Math.max(HW, x - r.left)) + 0.15;
+          e.addText(p.said || "Your words");
+          e.head = h0;
+          return true;
+        }
+        if (g) e.dropPiece(p, g.trackIdx, g.start, g.newAt);
+        return !!g;
+      },
+      leave: () => eng.current?.clearGhost(),
+      linkBoard: (cut) => linkStep(cut),
+      tabs: () => tabRef.current.map((t) => ({ id: t.id, name: t.name, film: t.film })),
+    };
+  useEffect(() => embed?.onAspect?.(ar), [ar, !!embed]); // eslint-disable-line
   useEffect(() => {
     const el = screenRef.current;
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
+      // on the board the viewer is scaled with the board: its layout size, not its size on screen
+      const r = embedRef.current ? { width: el.offsetWidth, height: el.offsetHeight } : el.getBoundingClientRect();
       setScreen({ w: r.width, h: r.height });
     });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  let sw = screen.h - 16,
-    sh = sw;
-  sw = (screen.h - 16) * ar;
-  sh = screen.h - 16;
-  if (sw > screen.w - 16) {
-    sw = screen.w - 16;
+  // at fit the picture sits with room around it (none in full screen)
+  const pad = fs || embed ? 0 : 64;
+  let sw = (screen.h - pad) * ar,
+    sh = screen.h - pad;
+  if (sw > screen.w - pad) {
+    sw = screen.w - pad;
     sh = sw / ar;
   }
+  sw = Math.max(1, sw);
+  sh = Math.max(1, sh);
   // the picture draws at the stage's own pixels (sharper when zoomed in), never past 1080 on the short side
   useEffect(() => {
     const e = eng.current;
@@ -2749,6 +3852,7 @@ export function Studio({
       .catch(() => {});
   }, [board]);
   useEffect(() => loadCuts(), [loadCuts]);
+  loadCutsRef.current = loadCuts;
   useEffect(() => onFileChange((p) => p.startsWith(`studio/${board}/`) && loadCuts()), [board, loadCuts]);
   /** The video a cut belongs to: its tab id before the "~". */
   const videoOf = (id: string) => videos.find((v) => safeId(v.id) === id.split("~")[0]);
@@ -2768,6 +3872,29 @@ export function Studio({
     setCur(id);
     toast(copy ? `${name}: a copy to try things on` : `${name}: empty. Drag clips in from Media`);
   };
+  /** Auto reframe: a new cut of this film in another shape, every shot framed on its subject by keys (src/studio/smart.ts). */
+  const reframeTo = async (n: string, sz: [number, number]) => {
+    const t = tab;
+    const src = engTab.current === t.id && eng.current ? eng.current.edit : t.edit;
+    if (!src) return;
+    const v = videoOf(t.id) ?? t;
+    toast(`Reframing to ${n}: finding the subject of each shot`);
+    try {
+      const { edit: framed, moved, of } = await reframeEdit(src, sz, (d, all) => setBusy(all ? `Reframing to ${n}: ${d} of ${all} shots` : ""));
+      const name = `${src.name ?? "Cut 1"} ${n}`;
+      const id = `${v.id.split("~")[0]}~${Math.random().toString(36).slice(2, 7)}`;
+      const edit: Edit = { ...framed, name, touched: true, history: [...(src.history ?? []).slice(-20), { at: Date.now(), by: "you", label: `Reframed to ${n} from ${t.name}` }] };
+      const tv = cutTab(v, id, name);
+      await fetch(`/api/file?path=${encodeURIComponent(editPath(tv))}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(edit) }).then(loadCuts);
+      setTabs((ts) => [...ts, { ...tv, edit, undo: [], redo: [], head: 0, pps: 0, t0: 0 }]);
+      setCur(id);
+      toast(`${name}: ${moved} of ${of} shots framed on their subject. The ${t.edit?.name ?? "original"} stays as it was`);
+    } catch (err) {
+      toast(`Could not reframe: ${String((err as Error).message ?? err)}`);
+    } finally {
+      setBusy("");
+    }
+  };
   const openCut = (c: { id: string; film: string; name?: string }) => {
     const v = videoOf(c.id);
     if (!v) return;
@@ -2779,9 +3906,10 @@ export function Studio({
     setRenaming("");
     const e = eng.current;
     name = name.trim();
-    if (!name || !t.id.includes("~")) return;
+    if (!name || name === (t.edit?.name || t.name)) return;
     const v = videoOf(t.id);
-    setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, name: v ? `${v.name} · ${name}` : name } : x)));
+    // a film's other cut is called "<film> · <cut>" in its tab; the film's own cut keeps the film's name there
+    if (t.id.includes("~")) setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, name: v ? `${v.name} · ${name}` : name } : x)));
     if (e && engTab.current === t.id) {
       e.label = `Named the cut ${name}`;
       e.change(() => (e.edit.name = name));
@@ -2822,7 +3950,31 @@ export function Studio({
       window.removeEventListener("keydown", close, true);
     };
   }, [filmsMenu]);
+  // the film's crumb lives in the board's group top left (Sidebar.tsx renders its host); the project's name leaves too
+  const [crumbHost, setCrumbHost] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (web) return;
+    const find = () => setCrumbHost(document.querySelector<HTMLElement>(".fl-crumb-host"));
+    find();
+    const t = setInterval(find, 1000);
+    return () => clearInterval(t);
+  }, [web]);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (web || away || embed?.warm) return;
+    const leave = () => closeRef.current();
+    window.addEventListener("shutta:leave-film", leave);
+    return () => window.removeEventListener("shutta:leave-film", leave);
+  }, [web, away, embed?.warm]);
+  // round 9: back on the board (stepped aside, edit mode left, the Studio kept warm or gone), the film stops playing
+  useEffect(() => {
+    if (away || embed?.warm) eng.current?.pause();
+  }, [away, embed?.warm]);
+  useEffect(() => () => eng.current?.pause(), []);
   const goBoard = (auto = false) => {
+    // in edit mode the board is already here: "Board" leaves edit mode (stepping aside would hide everything)
+    if (embedRef.current && !embedRef.current.warm) return void onClose();
     eng.current?.pause();
     awayAuto.current = auto;
     setAway(true);
@@ -2939,33 +4091,44 @@ export function Studio({
           ["Split everything at the playhead", "S", () => en.splitAtHead(), true, "split"],
           "-",
           ["Fit the timeline", "⇧Z", () => en.fit(), true, "fit"],
-          [en.snap ? "Snapping off" : "Snapping on", "N", () => ((en.snap = !en.snap), setRev((v) => v + 1)), true, "magnet"],
+          [en.snap ? "Snapping off" : "Snap clips to nearby edges", "N", () => toggleSnapRef.current(), true, "snapedge"],
+          [magneticOf(en) ? "Let storyline clips leave gaps" : "Keep storyline clips together", "M", () => toggleMagnetRef.current(), true, "magnet"],
           ...(en.hasMusic() ? ([[en.showBeat ? "Hide the beat" : "Show the beat", "⇧B", () => (en.setBeat(!en.showBeat), setRev((v) => v + 1)), true, "metronome"]] as MenuItem[]) : []),
           ...(en.edit.touched ? (["-", ["Back to the original cut", "", () => en.change(() => Object.assign(en.edit, defaultEdit(tab.film, breakdown(tab.film).manifest), { touched: false, history: en.edit.history, notes: en.edit.notes })), true, "undo"]] as MenuItem[]) : []),
         ],
       });
     }
+    clipMenu(c, ev.clientX, ev.clientY);
+  };
+  /** A clip's right-click menu (also the More button under the picture). */
+  const clipMenu = (c: Clip, x: number, y: number) => {
+    const en = eng.current;
+    if (!en) return;
     if (!en.sel.has(c.id)) en.select([c.id]);
     const many = en.sel.size > 1;
     const under = en.head > c.start && en.head < end(c);
     const piece: Piece = { kind: "clip", film: c.film, name: c.name, in: c.in, dur: c.dur, src: c.src, stem: c.kind === "audio" ? c.stem ?? "mix" : undefined };
     const muted = (c.gain ?? 1) === 0;
     setMenu({
-      x: ev.clientX,
-      y: ev.clientY,
+      x,
+      y,
       items: forHere([
+        ...(onAsk || chat ? ([["Add to Claude chat", "", () => void addToChat(), true, "chatadd"], "-"] as MenuItem[]) : []),
         // a sound plays in the details panel's player: as long as it is, with a place to scrub and step
-        ...(c.kind === "audio" && !many ? ([["Play it", "", () => (setInsp(true), playClip(c.id)), true, "ear"]] as MenuItem[]) : []),
+        ...(c.kind === "audio" && !many ? ([["Play it", "", () => (setLib(true), playClip(c.id)), true, "ear"]] as MenuItem[]) : []),
         ...(c.kind === "audio" ? ([[many ? "Split into their sounds" : "Split into its sounds", "", () => en.splitSounds(), true, "split"]] as MenuItem[]) : []),
         ...(c.kind === "audio" && !many ? ([["Cut out the silences", "", () => en.keepSounds(), true, "split"]] as MenuItem[]) : []),
         ["Split at the playhead", "S", () => en.splitAtHead(), under, "split"],
         [many ? `Duplicate ${en.sel.size} clips` : "Duplicate", "⌘D", () => en.duplicate(), true, "copy"],
         ...(c.kind === "audio" ? ([[muted ? "Unmute" : "Mute", "", () => ((en.label = `${muted ? "Unmuted" : "Muted"} ${c.name}`), en.change(() => (c.gain = muted ? 1 : 0))), true, "mute"]] as MenuItem[]) : []),
+        // the picture and sound fixes that used to crowd the toolbar (C2)
+        ...(clipActs(en, web ? "" : board, toast).filter(([ic, , , ok]) => ["crop", "flip", "reverse", "freeze"].includes(ic) && ok).map(([ic, name, key, ok, run]) => [name, key, run, ok, ic] as MenuItem)),
         "-",
         ["Put on the board", "", () => void putOnBoard(piece), true, "board"],
         ...(c.kind === "video" ? ([["Put this frame on the board", "", () => void stillToBoard(c.film, c.in + en.head - c.start), under, "still"]] as MenuItem[]) : []),
         ...(c.kind === "video" && !c.alpha && !many ? ([["Cut out the subject", "", () => void cutOut(c), true, "pop"]] as MenuItem[]) : []),
-        ...((c.kind === "video" || c.kind === "still") && !many && onMoreLike ? ([["More like this, on Cosmos", "", () => onMoreLike(c.film, c.in + 0.05), true, "search"]] as MenuItem[]) : []),
+        ...((c.kind === "still" || (c.kind === "video" && !c.alpha)) && !many && maker && !web ? ([["Make a clip from this frame", "", () => openMake(c, "start_frame"), true, "film"]] as MenuItem[]) : []),
+        ...((c.kind === "video" || c.kind === "still") && !many && !web ? ([["More like this, on Cosmos", "", () => exploreFrom(seedAt(c.film, c.in + Math.min(c.dur / 2, 0.5))), true, "search"]] as MenuItem[]) : []),
         ["Show in Media", "", () => showInMedia(c), true, "left"],
         [many ? `Copy ${en.sel.size} IDs` : "Copy ID", "⇧⌘C", () => copyIds(en.edit.clips.filter((k) => en.sel.has(k.id))), true, "copy"],
         "-",
@@ -3036,7 +4199,7 @@ export function Studio({
   };
 
   // magnetic dividers: they stick to a few useful sizes
-  const drag = (which: "lib" | "insp" | "tl") => (ev: RPointerEvent) => {
+  const drag = (which: "lib" | "tl") => (ev: RPointerEvent) => {
     ev.preventDefault();
     const el = ev.currentTarget as HTMLElement;
     el.setPointerCapture(ev.pointerId);
@@ -3045,16 +4208,15 @@ export function Studio({
     const mv = (e: PointerEvent) => {
       setSizes((s: typeof sizes) => {
         if (which === "tl") {
-          let f = clamp((root.bottom - e.clientY) / root.height, 0.18, 0.8);
-          for (const snap of [0.3, 0.42, 0.55, 0.7]) if (Math.abs(f - snap) * root.height < 14) f = snap;
-          return { ...s, tl: f };
+          // the edge follows the pointer 1:1
+          setTlMode("normal");
+          return { ...s, tl: clamp((root.bottom - e.clientY) / root.height, 0.16, 0.8) };
         }
-        let w = which === "lib" ? e.clientX - root.left : root.right - e.clientX;
-        // past its smallest size the panel closes; drag back out to open it again
-        (which === "lib" ? setLib : setInsp)(w >= 140);
+        // the panel's edge follows the pointer 1:1 (the rail is 64 px); past its smallest size it closes
+        let w = e.clientX - root.left - 64;
+        setLib(w >= 140);
         if (w < 140) return s;
-        w = clamp(w, 220, 520);
-        for (const snap of [260, 300, 360]) if (Math.abs(w - snap) < 12) w = snap;
+        w = clamp(w, 260, 600);
         return { ...s, [which]: w };
       });
     };
@@ -3062,13 +4224,14 @@ export function Studio({
       el.removeEventListener("pointermove", mv);
       el.removeEventListener("pointerup", upH);
       document.body.classList.remove("st-resizing");
-      setSizes((s: typeof sizes) => (localStorage.setItem("studio-sizes", JSON.stringify(s)), s));
+      setSizes((s: typeof sizes) => (localStorage.setItem("studio-sizes-2", JSON.stringify(s)), s));
       requestAnimationFrame(() => eng.current?.dirty());
     };
     el.addEventListener("pointermove", mv);
     el.addEventListener("pointerup", upH);
   };
 
+  /** The grips beside the picture: the edge follows the pointer 1:1; a click without a move closes or opens the panel. */
   const askClaude = (text: string) => {
     if (!onAsk) return;
     onAsk(text, { id: tab.id, film: tab.film, path: editPath(tab) });
@@ -3078,6 +4241,8 @@ export function Studio({
   const startComment = () => {
     const en = eng.current;
     if (!en) return;
+    // the annotations are listed beside the picture, in the Claude column's Annotations tab
+    if (chatRef.current?.on) chatRef.current.setPane?.("notes");
     en.pause();
     setOpenNote(null);
     setDraft(null);
@@ -3163,7 +4328,7 @@ export function Studio({
     const sel = [...e.sel].map(e.clip).filter((c): c is Clip => !!c);
     const out: Cmd[] = [
       { label: "Add text at the playhead", key: "T", run: () => (e.addText(), typeWords()) },
-      { label: "Annotate for AI", key: "C", run: () => startComment(), icon: "note" },
+      { label: "Draw", key: "C", run: () => setDrawing(true), icon: "pen" },
       ...((e.edit.notes ?? []).some((n) => !n.done) && onAsk ? [{ label: "Ask Claude to fix the open annotations", run: () => askAllNotes() }] : []),
       { label: e.edit.captions?.on ? "Live captions off" : "Live captions (follow the cut)", run: () => e.liveCaptions() },
       { label: "Captions as text cards", run: () => e.captions(linesOfCut()) },
@@ -3196,17 +4361,17 @@ export function Studio({
       { label: "Split at the playhead", key: "S", run: () => e.splitAtHead() },
       { label: "Mark in at the playhead", key: "I", run: () => e.mark("in") },
       { label: "Mark out at the playhead", key: "O", run: () => e.mark("out") },
-      { label: e.view === "main" ? "Show the sound lanes" : "Compact timeline", key: "⇧L", run: () => ((e.view = e.view === "main" ? "lanes" : "main"), e.clampView(), e.dirty(), re()), icon: "lanes" },
       ...(e.hasMusic() ? [{ label: e.showBeat ? "Hide the beat" : "Show the beat", key: "⇧B", run: () => (e.setBeat(!e.showBeat), re()), icon: "metronome" }] : []),
       { label: "Select tool", key: "V", run: () => ((e.tool = "select"), re()) },
       { label: "Blade tool", key: "B", run: () => ((e.tool = "blade"), re()) },
       { label: "Range tool", key: "R", run: () => ((e.tool = "range"), re()) },
       { label: "Hand tool", key: "H", run: () => ((e.tool = "hand"), re()) },
-      { label: e.snap ? "Snapping off" : "Snapping on", key: "N", run: () => ((e.snap = !e.snap), re()) },
+      { label: e.snap ? "Snapping off" : "Snap clips to nearby edges", key: "N", run: () => toggleSnapRef.current() },
+      { label: magneticOf(e) ? "Let storyline clips leave gaps" : "Keep storyline clips together", key: "M", run: () => toggleMagnetRef.current() },
       { label: e.loop ? "Loop off" : "Loop on", key: "L", run: () => ((e.loop = !e.loop), re()) },
       { label: "Fit the timeline", key: "⇧Z", run: () => e.fit() },
-      { label: "New cut of this film", run: () => newCut(tab, false) },
-      { label: "Duplicate this cut", run: () => newCut(tab, true) },
+      { label: "New composition", run: () => newCut(tab, false) },
+      { label: "Duplicate this composition", run: () => newCut(tab, true) },
       { label: "Put the whole cut on the board", run: () => void putOnBoard(e.sub(0, e.length, tab.name)) },
       { label: "Show the board", run: () => goBoard() },
       { label: "Undo", key: "⌘Z", run: () => e.undo() },
@@ -3216,92 +4381,6 @@ export function Studio({
     return out.filter((c) => !appOnly(c.label));
   };
 
-  const tabsNav = (
-          <nav className="st-tabs" role="tablist">
-            {tabs.map((t) => (
-              <span
-                key={t.id}
-                role="tab"
-                aria-selected={!away && t.id === cur}
-                className={`st-tab${!away && t.id === cur ? " on" : ""}`}
-                onClick={() => {
-                  setCur(t.id);
-                  if (away) back();
-                }}
-                onContextMenu={(ev) => {
-                  ev.preventDefault();
-                  setMenu({
-                    x: ev.clientX,
-                    y: ev.clientY,
-                    items: [
-                      ["New cut of this film", "", () => newCut(t, false), true, "plus"],
-                      ["Duplicate this cut", "", () => newCut(t, true), true, "copy"],
-                      ...cutList
-                        .filter((c) => videoOf(c.id)?.id === t.id.split("~")[0] && (c.id.includes("~") ? `${t.id.split("~")[0]}~${c.id.split("~")[1]}` : t.id.split("~")[0]) !== t.id)
-                        .map((c): MenuItem => [`Open ${c.id.includes("~") ? (c.name ?? "Cut") : "the original cut"}`, c.clips ? `${c.clips} clips` : "", () => openCut(c), true, "film"]),
-                      ...(t.id.includes("~") ? ([["Rename this cut", "", () => setRenaming(t.id), true, "rename"]] as MenuItem[]) : []),
-                      ["Close", "", () => closeTab(t.id), true, "close"],
-                      ...(tabs.length > 1 ? ([["Close the others", "", () => (setTabs((ts) => ts.filter((x) => x.id === t.id)), setCur(t.id)), true, "close"]] as MenuItem[]) : []),
-                    ],
-                  });
-                }}
-                onDragEnter={() => {
-                  clearTimeout(spring.current);
-                  if (t.id !== cur) spring.current = window.setTimeout(() => setCur(t.id), 450);
-                }}
-                onDragLeave={() => clearTimeout(spring.current)}
-                onDragOver={(ev) => dragging && ev.preventDefault()}
-                onDrop={(ev) => {
-                  ev.preventDefault();
-                  clearTimeout(spring.current);
-                  const p = dragging;
-                  dragging = null;
-                  document.body.classList.remove("st-dragging");
-                  if (!p) return;
-                  if (away) back();
-                  if (t.id === cur) return addAtHead(p);
-                  setCur(t.id);
-                  // add it once that tab's timeline is in the engine
-                  let n = 0;
-                  const wait = () => {
-                    const en = eng.current;
-                    const tt = tabRef.current.find((x) => x.id === t.id);
-                    if (en && tt?.edit && en.edit === tt.edit) return addAtHead(p);
-                    if (++n < 40) setTimeout(wait, 50);
-                  };
-                  setTimeout(wait, 50);
-                }}
-                title={t.id === cur ? t.name : `${t.name}: hold a piece over this tab to drop it in this timeline`}
-              >
-                {renaming === t.id ? (
-                  <input
-                    className="st-rename"
-                    autoFocus
-                    defaultValue={t.edit?.name ?? ""}
-                    onClick={(ev) => ev.stopPropagation()}
-                    onBlur={(ev) => renameCut(t, ev.currentTarget.value)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter") renameCut(t, ev.currentTarget.value);
-                      if (ev.key === "Escape") setRenaming("");
-                    }}
-                  />
-                ) : (
-                  <span onDoubleClick={() => t.id.includes("~") && setRenaming(t.id)}>{t.name}</span>
-                )}
-                <button
-                  className="st-x"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                  aria-label={`Close ${t.name}`}
-                >
-                  <I n="close" />
-                </button>
-              </span>
-            ))}
-          </nav>
-  );
   const e = eng.current;
   const openNoteObj = (openNote && e?.edit.notes?.find((n) => n.id === openNote)) || null;
   const added = (e && engTab.current === tab.id ? e.edit.library : tab.edit?.library) ?? [];
@@ -3328,6 +4407,19 @@ export function Studio({
   /** Media full screen shows what Media shows: this film, then the films its cut uses (the globe: every clip). */
   const openMediaFull = () => onReview?.({ film: tab.film, home: home?.id, name: home?.name ?? tab.name, films: cutFilms.map(([f]) => f), wide });
   mediaFullRef.current = onReview && !web ? openMediaFull : null;
+  const usedFilms = useRef<Record<string, Set<string>>>({});
+  /** The films the cards in this film's section show (its own section, or the section whose own cut this is). */
+  const secFilms = (() => {
+    const nodes = maker?.nodes ?? [];
+    const base = tab.id.split("~")[0];
+    const sec = base.startsWith("cut-") ? base.slice(4) : nodes.find((n) => n.id === base)?.in;
+    const onBoard = sec ? nodes.filter((n) => n.in === sec && !n.whole && !n.shot?.still).map(filmOfCard) : [];
+    // and the films this cut has used while open (a clip deleted from it takes its brought card with it)
+    const used = (usedFilms.current[tab.id] ??= new Set());
+    for (const [f] of cutFilms) used.add(f);
+    for (const p of (e?.edit as { library?: { film?: string; kind?: string }[] } | undefined)?.library ?? []) if (p.film && p.kind === "clip") used.add(p.film);
+    return [...new Set([...onBoard, ...used])].filter((f): f is string => !!f && !f.startsWith("/") && /\.(mp4|mov|m4v|webm)$/i.test(f));
+  })();
   const mine = useMemo(() => {
     const out: StudioVideo[] = [];
     const seen = new Set<string>();
@@ -3337,8 +4429,14 @@ export function Studio({
       out.push(videos.find((v) => v.film === f) ?? { id: `piece:${f}`, film: f, name: f.split("/").pop()!.replace(/\.[^.]+$/, "") || clipName, piece: true });
     }
     for (const v of videos) if (!seen.has(v.film) && v.film === tab.film) (seen.add(v.film), out.push(v));
+    // E9: and every film a card in the film's section shows (a shot taken out of the cut can always go back in)
+    for (const f of secFilms)
+      if (!seen.has(f)) {
+        seen.add(f);
+        out.push(videos.find((v) => v.film === f) ?? { id: `piece:${f}`, film: f, name: f.split("/").pop()!.replace(/\.[^.]+$/, ""), piece: true });
+      }
     return out;
-  }, [cutKey, videos, tab.film]); // eslint-disable-line
+  }, [cutKey, videos, tab.film, secFilms.join("|")]); // eslint-disable-line
   // everything else on the board, only when asked for (the globe) or searched for
   const everywhere = wide || !!q.trim();
   const others = useMemo(() => (everywhere ? videos.filter((v) => !mine.some((x) => x.film === v.film)).filter((v, i, a) => a.findIndex((x) => x.film === v.film) === i) : []), [everywhere, videos, mine]);
@@ -3361,6 +4459,660 @@ export function Studio({
   const unprepared = shown.filter((v) => !breakdown(v.film).manifest && !expanded.has(v.film)).length;
   const popStyle: React.CSSProperties =
     mode === "pop" ? { left: `calc(50% - ${pop.w / 2}px + ${pop.x}px)`, top: `calc(50% - ${pop.h / 2}px + ${pop.y}px)`, width: pop.w, height: pop.h } : {};
+
+  // ---------- the frame (ElevenLabs Studio-like): menus, the left panel, the clip under the picture ----------
+  const below = (ev: React.MouseEvent) => {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: r.left, y: r.bottom + 6 };
+  };
+  const above = (ev: React.MouseEvent) => {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: r.left, y: r.top - 6, up: true };
+  };
+  const selClips = e ? [...e.sel].map(e.clip).filter((c): c is Clip => !!c) : [];
+  const one = selClips.length === 1 ? selClips[0] : null;
+  /** Add to Claude chat: the selected clips' IDs go into the chat box beside the Studio (else ⌘K asks about them). */
+  const addToChat = async () => {
+    const en = eng.current;
+    if (!en) return;
+    const cs = en.edit.clips.filter((c) => en.sel.has(c.id));
+    if (!cs.length) return;
+    const ch = chatRef.current;
+    if (!ch?.put) return setPalette(true);
+    const refs = cs.map((c) => refOf(c, board, { cut: safeId(tab.id), clip: c.id }));
+    const ids = await shortIds(refs);
+    if (!ch.on) ch.toggle();
+    ch.setPane?.("chat");
+    ch.put(refs.map((r, i) => (ids[i] ? `${r.name} #${ids[i]}` : longRef(r))).join("\n"));
+  };
+  /** Match colour (AI Tools): the other shots of the cut to match this one to. */
+  const matchMenu = (c: Clip, x: number, y: number) => {
+    const en = eng.current;
+    if (!en) return;
+    const others = en.edit.clips
+      .filter((k) => k.kind === "video" && k.id !== c.id)
+      .sort((a, b) => a.start - b.start)
+      .slice(0, 40);
+    setMenu({
+      x,
+      y,
+      items: [
+        "#Match the colour to",
+        ...others.map(
+          (k): MenuItem => [
+            k.name,
+            tc(k.start),
+            () =>
+              void en.matchTo(c, k).then((m2) => {
+                if (m2) en.change(() => ((c.grade = { ...(c.grade ?? {}), ...m2 }), (en.label = `Matched ${c.name} to ${k.name}`)));
+              }),
+            true,
+            "match",
+          ],
+        ),
+      ],
+    });
+  };
+  /** Upload: files into this cut's library (the board's drops folder); drag them in from there. */
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const lengthOf = (path: string, sound: boolean) =>
+    new Promise<number>((ok) => {
+      const m2 = document.createElement(sound ? "audio" : "video");
+      m2.preload = "metadata";
+      m2.onloadedmetadata = () => ok(Number.isFinite(m2.duration) ? m2.duration : 5);
+      m2.onerror = () => ok(5);
+      m2.src = fileUrl(path);
+    });
+  // ---------- Explore: Cosmos in the library, its results dragged onto the timeline ----------
+  const [exploreSeed, setExploreSeed] = useState<CosmosSeed | null>(null);
+  /** Where a search for "more like this" starts: a moment of a film, through its shot card on the board when there is one. */
+  const seedAt = (film: string, at: number): CosmosSeed => {
+    const nodes = maker?.nodes ?? [];
+    const filmOf = (n: BoardNode) => (typeof n.shot?.film === "string" ? n.shot.film : nodes.find((v) => v.whole && v.in === n.in)?.src);
+    const shot = nodes.find((n) => n.shot && filmOf(n) === film && Number(n.shot.start) <= at + 0.01 && at < Number(n.shot.start) + Number(n.shot.seconds ?? 0));
+    const node = shot ?? nodes.find((n) => n.type === "video" && n.src === film);
+    if (node) return seedFor(node, nodes);
+    return { q: "", kind: "video", label: "this frame", look: { src: film, t: at } };
+  };
+  const seedAtHead = (): CosmosSeed | null => {
+    const en = eng.current;
+    if (!en) return null;
+    const c = en.edit.clips.find((k) => (k.kind === "video" || k.kind === "still") && k.track === en.main && en.head >= k.start && en.head < end(k)) ?? en.edit.clips.find((k) => k.kind === "video");
+    return c ? seedAt(c.film, c.in + Math.max(0, en.head - c.start) * (c.speed ?? 1)) : null;
+  };
+  /** E11: the frame at the playhead itself, read on this Mac (/api/look with its moment): the Playhead button. */
+  const lookAtHead = (): CosmosSeed | null => {
+    const en = eng.current;
+    if (!en) return null;
+    const c = en.edit.clips.find((k) => (k.kind === "video" || k.kind === "still") && k.track === en.main && en.head >= k.start && en.head < end(k)) ?? en.edit.clips.find((k) => k.kind === "video");
+    if (!c) return null;
+    if (c.kind === "still") return { q: "", kind: "all", label: "the playhead", look: { src: c.src ?? c.film } };
+    return { q: "", kind: "video", label: "the playhead", look: { src: c.film, t: Math.round((c.in + Math.max(0, en.head - c.start) * (c.speed ?? 1)) * 10) / 10 } };
+  };
+  /** A new search each time (the same seed twice still asks again). */
+  const [seedNo, setSeedNo] = useState(0);
+  /** Explore, from a moment of a film (a clip's "More like this"), or from the frame at the playhead. */
+  const exploreFrom = (sd: CosmosSeed | null) => {
+    if (!sd) return toast("Put a clip in the cut first");
+    setSeedNo((n) => n + 1);
+    setExploreSeed(sd);
+    setExplore(true);
+    setMakeSeed(null);
+    setSoundForm(null);
+    setRail("library");
+    eng.current?.select([]);
+    setLib(true);
+  };
+  const tilePiece = (t: CosmosTile): Piece => ({ kind: t.kind === "video" ? "clip" : "frame", film: t.id, src: "", in: 0, dur: t.kind === "video" ? Math.max(1, t.dur ?? 4) : 2, name: t.title || "From Cosmos", thumb: t.thumb });
+  const bringTiles = async (tiles: CosmosTile[], at?: { trackIdx: number; start: number; newAt: number | null }) => {
+    const en = eng.current;
+    if (!en || !tiles.length) return;
+    setBusy(`Bringing ${tiles.length === 1 ? "a shot" : `${tiles.length} shots`} from Cosmos`);
+    try {
+      const r = await fetch(`/api/cosmos-bring?board=${encodeURIComponent(board)}`, { method: "POST", body: JSON.stringify({ ids: tiles.map((t) => t.id) }) }).catch(() => null);
+      const got = ((await r?.json().catch(() => [])) ?? []) as { id: string; src?: string; kind?: "image" | "video" }[];
+      const pieces: Piece[] = [];
+      for (const g of got) {
+        if (!g.src) continue;
+        const t = tiles.find((x) => x.id === g.id);
+        const vid = g.kind === "video";
+        pieces.push({ kind: vid ? "clip" : "frame", film: g.src, src: g.src, in: 0, dur: vid ? await lengthOf(g.src, false) : 2, name: t?.title?.slice(0, 40) || "From Cosmos", thumb: t?.thumb });
+      }
+      if (!pieces.length) return toast("Could not bring that from Cosmos");
+      en.label = `Brought ${pieces.length === 1 ? pieces[0].name : `${pieces.length} shots`} from Cosmos`;
+      en.change(() => (en.edit.library ??= []).push(...pieces));
+      if (at) {
+        let t0 = at.start;
+        pieces.forEach((p, i) => {
+          en.dropPiece(p, at.trackIdx, t0, i ? null : at.newAt);
+          t0 += p.dur;
+        });
+      } else for (const p of pieces) addAtHead(p);
+      toast(pieces.length === 1 ? `${pieces[0].name} is in the cut` : `${pieces.length} shots are in the cut`);
+    } finally {
+      setBusy("");
+    }
+  };
+  const tlPoint = (x: number, y: number) => {
+    const r = canvas.current?.getBoundingClientRect();
+    return r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? { x: Math.max(HW, x - r.left), y: y - r.top } : null;
+  };
+  /** Where an Explore pick lands (M9): a new layer on top, unless it is aimed between two clips of the main line. */
+  const exploreGhost = (p: Piece, x: number, y: number) => {
+    const en = eng.current;
+    if (!en) return null;
+    const g = en.ghost(p, x, y);
+    if (!g || g.newAt != null) return g;
+    const t = en.edit.tracks[g.trackIdx];
+    const seam = t?.id === en.main && en.edit.clips.some((c) => c.track === t.id && (Math.abs(en.X(c.start) - x) < 14 || Math.abs(en.X(end(c)) - x) < 14));
+    return seam ? g : en.ghost(p, x, Math.max(en.trackY(0), en.top));
+  };
+  const cosmosLib: CosmosLib = {
+    canDrop: (x, y) => !!tlPoint(x, y) && !!eng.current,
+    over: (x, y, tiles) => {
+      const pt = tlPoint(x, y);
+      if (pt && tiles[0]) exploreGhost(tilePiece(tiles[0]), pt.x, pt.y);
+    },
+    leave: () => eng.current?.clearGhost(),
+    drop: (tiles, x, y) => {
+      const en = eng.current;
+      const pt = tlPoint(x, y);
+      const g = en && pt && tiles[0] ? exploreGhost(tilePiece(tiles[0]), pt.x, pt.y) : null;
+      en?.clearGhost();
+      void bringTiles(tiles, g ? { trackIdx: g.trackIdx, start: g.start, newAt: g.newAt } : undefined);
+    },
+    add: (t) => void bringTiles([t]),
+  };
+  const uploadFiles = async (files: File[]) => {
+    const en = eng.current;
+    if (!en || !files.length) return;
+    setBusy(`Adding ${files.length === 1 ? files[0].name : `${files.length} files`}`);
+    try {
+      const pieces: Piece[] = [];
+      for (const f of files) {
+        const r = await fetch(`/api/upload?path=${encodeURIComponent(`media/${board}/drops`)}&name=${encodeURIComponent(f.name)}`, { method: "POST", body: f }).catch(() => null);
+        const j = ((await r?.json().catch(() => null)) ?? {}) as { path?: string };
+        if (!r?.ok || !j.path) continue;
+        const kind: Piece["kind"] = f.type.startsWith("image/") ? "frame" : f.type.startsWith("audio/") ? "stem" : "clip";
+        const d = kind === "frame" ? 2 : await lengthOf(j.path, kind === "stem");
+        pieces.push({ kind, film: j.path, src: j.path, in: 0, dur: d, name: f.name.replace(/\.[^.]+$/, "") });
+      }
+      if (!pieces.length) return toast("Could not add that");
+      en.label = `Added ${pieces.length === 1 ? pieces[0].name : `${pieces.length} files`} to the library`;
+      en.change(() => (en.edit.library ??= []).push(...pieces));
+      setRail("library");
+      setPane("clips");
+      toast(pieces.length === 1 ? `${pieces[0].name} is in the library: drag it in` : `${pieces.length} files in the library: drag them in`);
+    } finally {
+      setBusy("");
+    }
+  };
+  /** Create +: what can be made or brought in, ElevenLabs' menu with Shutta's makers. */
+  /** The + at the end of the main line: add from the Library or the board, or make something there (LaneMake). */
+  const endAddMenu = (ev: React.MouseEvent, t: number) => {
+    if (!e) return;
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const mainI = Math.max(0, e.edit.tracks.findIndex((x) => x.id === e.main));
+    const soundI = e.edit.tracks.findIndex((x) => x.kind === "audio");
+    const make = (kind: NonNullable<LaneAt["kind"]>) => () => setLanePill({ t, track: kind === "sound" && soundI >= 0 ? soundI : mainI, x: r.left + r.width / 2, y: r.top, kind });
+    setMenu({
+      ...above(ev),
+      items: [
+        "#Add",
+        ["From the Library", "", () => (setMakeSeed(null), setSoundForm(null), setExplore(false), setRail("library"), setLib(true)), true, "library", "Drag a clip onto the timeline"],
+        ...(embed || web ? [] : ([["From the board", "", () => goBoard(), true, "board", "Drag a card onto the Studio's Board tab"]] as MenuItem[])),
+        "#Make",
+        ...(maker && !web
+          ? ([
+              ["Picture", "", make("picture"), true, "image"],
+              ["Clip", "", make("clip"), true, "video"],
+            ] as MenuItem[])
+          : []),
+        ["Sound", "", make("sound"), !web, "sfx"],
+        ["Text", "", make("text"), true, "text"],
+      ],
+    });
+  };
+  const createMenu = (ev: React.MouseEvent) => {
+    const p = below(ev);
+    const sound = (k: "voice" | "effect" | "music") => () => (setMakeSeed(null), setSoundForm(k), setLib(true));
+    setMenu({
+      ...p,
+      items: [
+        "#Media",
+        ...(maker && !web
+          ? ([
+              ["Video", "", () => openCreate("video"), true, "video", "Make a clip, from words or a frame"],
+              ["Image", "", () => openCreate("image"), true, "image", "Make a picture"],
+              ["Speech", "", sound("voice"), true, "speech", "Words, spoken"],
+              ["Sound effect", "", sound("effect"), true, "sfx", "Make the moment heard"],
+              ["Music", "", sound("music"), true, "music", "Set the mood"],
+            ] as MenuItem[])
+          : []),
+        ["Upload", "", () => uploadInput.current?.click(), !web, "upload", "Your own footage, stills or sound"],
+        "#Elements",
+        ["Text", "T", () => (e?.addText(), typeWords()), !!e, "text", "Words on screen"],
+      ],
+    });
+  };
+  const RAIL: [typeof rail, string, string][] = [
+    ["library", "library", "Library"],
+    ["script", "script", "Script"],
+    ["captions", "captions", "Captions"],
+  ];
+  const railClick = (k: typeof rail) => {
+    // the open item again closes the panel; another one switches it
+    if (lib && rail === k && !makeSeed && !soundForm && !e?.sel.size) return setLib(false);
+    setRail(k);
+    setMakeSeed(null);
+    setSoundForm(null);
+    e?.select([]);
+    setLib(true);
+  };
+  const frameShape = e ? sizeOf(e.edit) : null;
+  const ASPECTS: [string, [number, number]][] = [
+    ["16:9", [1920, 1080]],
+    ["9:16", [1080, 1920]],
+    ["1:1", [1080, 1080]],
+    ["4:5", [1080, 1350]],
+  ];
+  const aspectName = frameShape ? (ASPECTS.find(([, [w, h]]) => Math.abs(w / h - frameShape[0] / frameShape[1]) < 0.01)?.[0] ?? `${frameShape[0]}×${frameShape[1]}`) : "16:9";
+  // Follow the subject (round 8): when on, picking another shape is Auto reframe (a new cut, each shot framed on
+  // its subject, src/studio/smart.ts; this one stays); when off it only changes the frame.
+  const [follow, setFollow] = useState(() => localStorage.getItem("studio-follow-subject") === "on");
+  const aspectItems = (fol: boolean): MenuItem[] => [
+    ...ASPECTS.map(([n, sz]): MenuItem => [
+      n,
+      e?.edit.size && n === aspectName ? "✓" : "",
+      () => (fol && !web && n !== aspectName && e?.edit.clips.length ? void reframeTo(n, sz) : e?.change(() => ((e.edit.size = sz), (e.label = `The frame is ${n}`)))),
+      !!e,
+      `ar-${n}`,
+    ]),
+    ["Original", e?.edit.size ? "" : "✓", () => e?.change(() => (delete e.edit.size, (e.label = "The frame follows the footage"))), !!e, "film"],
+    ...(web
+      ? []
+      : (["-",
+          [
+            "Follow the subject",
+            "",
+            () => {
+              const f = !fol;
+              setFollow(f);
+              localStorage.setItem("studio-follow-subject", f ? "on" : "off");
+              setMenu((m) => (m ? { ...m, items: aspectItems(f) } : m));
+            },
+            true,
+            "target",
+            undefined,
+            fol ? "on" : "off",
+          ],
+        ] as MenuItem[])),
+  ];
+  const aspectMenu = (ev: React.MouseEvent) => setMenu({ ...below(ev), items: aspectItems(follow) });
+  const mainMenu = (ev: React.MouseEvent) =>
+    setMenu({
+      ...below(ev),
+      items: forHere([
+        ...(web ? [] : ([["Back to the board", "", () => goBoard(), true, "board"]] as MenuItem[])),
+        ...(tabs.length > 1 ? (["#Open films", ...tabs.map((t): MenuItem => [t.name, t.id === cur ? "✓" : "", () => setCur(t.id), true, "film"])] as MenuItem[]) : []),
+        "-",
+        ["This cut: details and changes", "", () => (e?.select([]), setMakeSeed(null), setSoundForm(null), setRail("cut"), setLib(true)), true, "layers"],
+        ...(onReview && !web ? ([["Review this film's media", "⇧F", openMediaFull, true, "full"]] as MenuItem[]) : []),
+        ...(chat ? ([[chat.on ? "Hide Claude" : "Claude", "]", chat.toggle, true, "claude"]] as MenuItem[]) : []),
+        ["Commands", "⌘K", () => setPalette(true), true, "search"],
+        ["Keyboard shortcuts", "?", () => setKeys(true), true, "keys"],
+        ...(web ? [] : (["-", [mode === "full" ? "As a window over the board" : "Full size", "", () => onMode(mode === "full" ? "pop" : "full"), true, mode === "full" ? "pop" : "full"], ["Close the Studio", "ESC", onClose, true, "close"]] as MenuItem[])),
+      ]),
+    });
+  /** The film's crumb menu (round 8): its cuts (the old cut picker), rename, then what the ≡ menu held, then close. */
+  const crumbMenu = (ev: React.MouseEvent) => {
+    cutMenu(ev, true);
+  };
+  /** The cut picker: Shutta's tabs, this film's other cuts, a new one (from the crumb, with the rest of the menu). */
+  const cutMenu = (ev: React.MouseEvent, crumb = false) => {
+    const base0 = tab.id.split("~")[0];
+    const more = cutList
+      .filter((c) => videoOf(c.id)?.id === base0 && (c.id.includes("~") ? `${base0}~${c.id.split("~")[1]}` : base0) !== tab.id && !tabs.some((t) => t.id === (c.id.includes("~") ? `${base0}~${c.id.split("~")[1]}` : base0)))
+      .map((c): MenuItem => [c.id.includes("~") ? (c.name ?? "Cut") : "Main composition", c.clips ? `${c.clips} clips` : "", () => openCut(c), true, "film"]);
+    const rest: MenuItem[] = crumb
+      ? [
+          "-",
+          ["This cut: details and changes", "", () => (e?.select([]), setMakeSeed(null), setSoundForm(null), setRail("cut"), setLib(true)), true, "layers"],
+          ...(onReview && !web ? ([["Review this film's media", "⇧F", openMediaFull, true, "full"]] as MenuItem[]) : []),
+          ["Commands", "⌘K", () => setPalette(true), true, "search"],
+          ["Keyboard shortcuts", "?", () => setKeys(true), true, "keys"],
+          ...(embed || web ? [] : ([[mode === "full" ? "As a window over the board" : "Full size", "", () => onMode(mode === "full" ? "pop" : "full"), true, mode === "full" ? "pop" : "full"]] as MenuItem[])),
+          "-",
+          ["Close", "ESC", onClose, true, "close"],
+        ]
+      : [];
+    setMenu({
+      ...(crumb ? below(ev) : above(ev)),
+      items: [...(embed
+        ? [
+            // edit mode: one film at a time; this film's cuts, then the other films on the page (they open in place)
+            "#Compositions",
+            [crumbName, "✓", () => {}, true, "film"] as MenuItem,
+            ...more,
+            ...((embed.films ?? []).length ? (["#Films on this page", ...embed.films!.map((f): MenuItem => [f.name, "", f.open, true, "film"])] as MenuItem[]) : []),
+            "-",
+            ["New composition", "", () => newCut(tab, false), true, "plus"],
+            ["Duplicate this composition", "", () => newCut(tab, true), true, "copy"],
+            ["Rename this composition", "", () => setRenaming(tab.id), true, "rename"],
+          ]
+        : [
+        "#Open",
+        ...tabs.map((t): MenuItem => [t.name, t.id === cur ? "✓" : "", () => setCur(t.id), true, "film"]),
+        ...(more.length ? (["#Compositions", ...more] as MenuItem[]) : []),
+        "-",
+        ["New composition", "", () => newCut(tab, false), true, "plus"],
+        ["Duplicate this composition", "", () => newCut(tab, true), true, "copy"],
+        ["Rename this composition", "", () => setRenaming(tab.id), true, "rename"],
+        ...(tabs.length > 1 ? ([["Close this cut", "", () => closeTab(tab.id), true, "close"]] as MenuItem[]) : []),
+          ]) as MenuItem[], ...rest],
+    });
+  };
+  const TOOLS: [Tool, string, string, string][] = [
+    ["select", "cursor", "Select", "V"],
+    ["blade", "blade", "Blade", "B"],
+    ["range", "range", "Range", "R"],
+    ["hand", "hand", "Hand", "H"],
+  ];
+  const toolMenu = (ev: React.MouseEvent) =>
+    setMenu({ ...above(ev), items: TOOLS.map(([t, icon, n, k]): MenuItem => [n, k, () => e && ((e.tool = t), setDrawing(false), setRev((r) => r + 1)), true, icon]) });
+  const re = () => setRev((r) => r + 1);
+  const switchUnits = () => {
+    unitsRef.current = unitsRef.current === "frames" ? "time" : "frames";
+    localStorage.setItem("studio-units", unitsRef.current);
+    if (e) {
+      e.units = unitsRef.current;
+      e.dirty();
+      if (tcEl.current) tcEl.current.textContent = stamp(e.head);
+      if (lenEl.current) lenEl.current.textContent = stamp(e.length);
+    }
+    re();
+  };
+  const toggleSnap = () => {
+    if (!e) return;
+    e.snap = !e.snap;
+    re();
+    toast(e.snap ? "Clips snap to nearby edges" : "Snapping off: clips go exactly where you let go");
+  };
+  const toggleMagnet = () => {
+    if (!e) return;
+    const on = !e.magnetic;
+    e.magnetic = on;
+    re();
+    toast(on ? "Storyline clips stay together: the main line closes up" : "Storyline clips free: a moved or deleted clip leaves a gap");
+  };
+  toggleSnapRef.current = toggleSnap;
+  toggleMagnetRef.current = toggleMagnet;
+  const tlH = tlMode === "collapsed" ? "54px" : tlMode === "big" ? "68%" : `${Math.round(sizes.tl * 100)}%`;
+  const notesHost = chat?.on && chat.pane === "notes" && !away ? notesEl : null;
+  const nt: NoteApi = { elsewhere: !!chat?.on, list: e?.edit.notes ?? [], open: openNote, showDone, setShowDone, go: goNote, toggle: toggleNote, start: startComment, askAll: onAsk ? askAllNotes : undefined };
+  const crumbName = (e && engTab.current === tab.id ? e.edit.name : tab.edit?.name) || tab.name;
+
+  // ---------- the left panel ----------
+  let panel: React.ReactNode = null;
+  if (e && tab.edit && makeSeed && maker)
+    panel = (
+      <MakePanel
+        key={`${makeKind}${makeSeed.clip}`}
+        api={maker}
+        eng={e}
+        board={board}
+        seed={makeSeed}
+        kind={makeKind}
+        onClose={() => setMakeSeed(null)}
+        toast={toast}
+        drag={(p) => dragProps(p, addAtHead)}
+        onAdd={(p) => (addAtHead(p), toast(`${p.name} is in the cut`))}
+      />
+    );
+  else if (soundForm && e) panel = <SoundForm kind={soundForm} board={board} onClose={() => setSoundForm(null)} toast={toast} onMade={(p) => (e.label = `Made ${p.name}`, e.change(() => (e.edit.library ??= []).push(p)), addAtHead(p))} />;
+  else if (e && tab.edit && e.sel.size)
+    panel = (
+      <Inspector
+        eng={e}
+        tab={tab}
+        rev={rev}
+        onAdd={addAtHead}
+        board={web ? "" : board}
+        toast={toast}
+        make={maker && !web ? { open: openMake, made: (id) => maker.nodes.find((n) => n.id === linkedNode(board, tab.id, id)), nodes: maker.nodes, commit: maker.commit as never } : undefined}
+        ai={{ cutout: (c) => void cutOut(c), match: matchMenu, ask: () => setPalette(true), api: maker && !web ? maker : undefined }}
+        nt={nt}
+      />
+    );
+  else if (e && tab.edit && rail === "cut") panel = <Inspector eng={e} tab={tab} rev={rev} onAdd={addAtHead} board={web ? "" : board} toast={toast} nt={nt} onClose={() => setRail("library")} />;
+  else if (rail === "script")
+    panel = (
+      <div className="el-panel">
+        <div className="el-phead">
+          <span className="el-ptitle">Script</span>
+        </div>
+        <div className="el-pbody">
+          <ScriptPanel e={e} rev={rev} toast={toast} films={<WordsPane videos={shown} current={tab.film} onAdd={addAtHead} />} />
+        </div>
+      </div>
+    );
+  else if (rail === "captions")
+    panel = (
+      <div className="el-panel">
+        <div className="el-phead">
+          <span className="el-ptitle">Captions</span>
+        </div>
+        <div className="el-pbody">
+          <label className="el-field el-switch">
+            <span className="el-field-l">Live captions</span>
+            <input type="checkbox" role="switch" checked={!!e?.edit.captions?.on} onChange={() => e?.liveCaptions()} />
+          </label>
+          {e?.edit.captions?.on ? (
+            <>
+              <div className="el-label">Words at a time</div>
+              <div className="el-seg">
+                {[1, 2, 3, 4].map((n) => (
+                  <button key={n} className={(e.edit.captions?.words ?? 2) === n ? "on" : ""} onClick={() => e.change(() => ((e.edit.captions = { ...e.edit.captions!, words: n }), (e.label = `Captions ${n} ${n === 1 ? "word" : "words"} at a time`)))}>
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <CaptionLooks e={e} />
+            </>
+          ) : null}
+          <div className="el-label">From the words</div>
+          <AiRow icon="text" title="Captions as text cards" sub="One card per line, on a layer you can edit" run={() => e?.captions(linesOfCut())} off={!e} />
+          {e ? <CaptionFiles e={e} rev={rev} toast={toast} board={board} lines={linesOfCut} /> : null}
+        </div>
+      </div>
+    );
+  else
+    panel = (
+      <div className="el-panel">
+        <div className="el-phead">
+          <span className="el-ptitle">Library</span>
+          <span className="st-sp" />
+          {onReview && !web ? (
+            <button className="el-ib" onClick={openMediaFull} title="Review full screen: watch the clips, keep, skip, mark the good parts  ⇧F" aria-label="Review full screen">
+              <I n="expand" />
+            </button>
+          ) : null}
+          {web ? null : (
+            <button className="el-ib" onClick={() => uploadInput.current?.click()} title="Upload footage, stills or sound" aria-label="Upload">
+              <I n="upload" />
+            </button>
+          )}
+          <button className="el-btn primary" onClick={createMenu} aria-haspopup="menu">
+            Create <I n="plus" />
+          </button>
+        </div>
+        <div className="el-libtop">
+          <div className="el-seg" role="tablist" aria-label="Where from">
+            {(
+              [
+                ["film", "This film", !wide && !explore],
+                ["project", "Project", wide && !explore],
+              ] as const
+            ).map(([k, n, on]) => (
+              <button key={k} role="tab" aria-selected={on} className={on ? "on" : ""} onClick={() => (setExplore(false), setWide(k === "project"))}>
+                {n}
+              </button>
+            ))}
+          </div>
+          {explore ? null : (
+            <>
+              <div className="el-chips" role="tablist" aria-label="Kind">
+                {(
+                  [
+                    ["clips", "All", "Clips and stills: drag one into the timeline, or double-click to add it at the playhead"],
+                    ["frames", "Stills", "Single frames from each shot, to hold as a still"],
+                    ["sound", "Sound", "The film's sound taken apart: parts, layers and every single sound"],
+                    ["words", "Words", "What is said. Drag a line in"],
+                    ["moves", "Moves", "Camera moves: drop one onto a clip, or select clips and click one"],
+                  ] as const
+                ).map(([k, n, tip]) => {
+                  const on = k === "clips" || k === "sound" ? pane === k : pane === "more" && more === k;
+                  return (
+                    <button key={k} role="tab" aria-selected={on} className={on ? "on" : ""} onClick={() => (k === "clips" || k === "sound" ? setPane(k) : (setPane("more"), setMore(k)))} title={tip}>
+                      {n}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="el-search">
+                <input placeholder="Search..." value={q} onChange={(ev) => setQ(ev.target.value)} aria-label="Search" />
+                <button className={`el-ib sm${dense ? "" : " on"}`} onClick={() => (setDense(false), localStorage.setItem("studio-dense", "off"))} title="Two across" aria-label="Two across" aria-pressed={!dense}>
+                  <I n="grid2" />
+                </button>
+                <button className={`el-ib sm${dense ? " on" : ""}`} onClick={() => (setDense(true), localStorage.setItem("studio-dense", "on"))} title="Three across" aria-label="Three across" aria-pressed={dense}>
+                  <I n="grid3" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        {explore ? (
+          exploreSeed && !web ? (
+            <div className="el-explore">
+              <div className="el-explore-from">
+                <span>
+                  Like <b>{exploreSeed.label}</b>
+                </span>
+                <button className="el-btn ghost sm" onClick={() => exploreFrom(lookAtHead())} title="Shots like the frame at the playhead">
+                  <I n="explore" /> The playhead
+                </button>
+              </div>
+              <CosmosPanel key={seedNo} seed={exploreSeed} inline lib={cosmosLib} onClose={() => setExplore(false)} />
+            </div>
+          ) : (
+            <div className="el-empty">
+              <span className="el-empty-ic">
+                <I n="explore" />
+              </span>
+              <b>More like this, on Cosmos</b>
+              <p>Shots that look like the frame at the playhead. Drag one onto the timeline.</p>
+              <div className="el-empty-acts">
+                <button className="el-btn" disabled={!e || !!web} onClick={() => exploreFrom(lookAtHead())}>
+                  Find shots like this frame
+                </button>
+              </div>
+            </div>
+          )
+        ) : (
+          <div className={`st-lib-list${dense ? " dense" : ""}`}>
+            {pane === "clips" && added.some(pieceIsPic) ? (
+              <section className="stx-film">
+                <header>
+                  <span className="stx-film-head">
+                    <b>Added</b>
+                  </span>
+                </header>
+                <div className="stx-grid">
+                  {added.filter(pieceIsPic).map((p, i) => (
+                    <Tile key={i} p={p} m={breakdown(p.film).manifest} label={p.name} onAdd={addAtHead} src={p.thumb ?? small(p.film, 320, p.kind === "frame" ? undefined : p.in + p.dur / 2)} />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {pane === "sound" && added.some((p) => !pieceIsPic(p)) ? (
+              <div className="st-group">
+                <h4>Added</h4>
+                {added.filter((p) => !pieceIsPic(p)).map((p, i) => (
+                  <SoundRow key={i} p={p} name={p.name} onAdd={addAtHead} />
+                ))}
+              </div>
+            ) : null}
+            {pane === "clips" ? (
+              <>
+                {loose.length ? (
+                  <div className="stx-grid">
+                    {loose.map((v) => (
+                      <LooseTile key={v.id} v={v} sig={bsig(v.film)} uses={usesLabel(uses.get(v.film))} onAdd={addAtHead} />
+                    ))}
+                  </div>
+                ) : null}
+                {groups.map((v) => (
+                  <FilmTiles
+                    key={v.id}
+                    v={v}
+                    sig={bsig(v.film)}
+                    q={q}
+                    folded={folded.has(v.film)}
+                    current={v.film === tab.film}
+                    uses={usesLabel(uses.get(v.film))}
+                    onToggle={() => setFolded((s) => (s.has(v.film) ? new Set([...s].filter((x) => x !== v.film)) : new Set([...s, v.film])))}
+                    onAdd={addAtHead}
+                    onOpen={() => openVideo(v)}
+                  />
+                ))}
+                {unprepared ? (
+                  <p className="st-hint stx-media-foot">
+                    {unprepared} {unprepared === 1 ? "film is" : "films are"} not split into clips yet.{" "}
+                    <button className="stx-link" onClick={() => setExpanded((s) => new Set([...s, ...shown.filter((v) => !breakdown(v.film).manifest).map((v) => v.film)]))}>
+                      Split {unprepared === 1 ? "it" : "them"}
+                    </button>
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {pane === "more" && more === "moves" ? (
+              <div className="st-group st-movekit">
+                <div className="stx-label">Any clip</div>
+                <div className="st-chips">
+                  {MOVES.map(([n, mv]) => {
+                    const p: Piece = { kind: "move", film: "", name: n, in: 0, dur: 0, src: "", move: mv };
+                    return (
+                      <span key={n} className="st-chip named" {...dragProps(p, addAtHead)} onClick={() => addAtHead(p)} title="Drag onto a clip, or click to use it on the selected clip">
+                        <b>{n}</b>
+                      </span>
+                    );
+                  })}
+                </div>
+                <div className="stx-label">Taken from the films</div>
+              </div>
+            ) : null}
+            {q.trim() && !shown.length ? <p className="st-hint">Nothing for “{q.trim()}”. Search finds film names and what a shot shows.</p> : null}
+            {pane === "more" && more === "words" ? <WordsPane videos={shown} current={tab.film} onAdd={addAtHead} /> : null}
+            {pane === "sound" || (pane === "more" && more !== "cuts" && more !== "words")
+              ? shown.map((v) => (
+                  <FilmEntry
+                    key={v.id}
+                    v={v}
+                    current={v.film === tab.film}
+                    open={expanded.has(v.film)}
+                    show={pane === "sound" ? "audio" : more}
+                    q={q}
+                    sig={bsig(v.film)}
+                    onToggle={() => setExpanded((s) => (s.has(v.film) ? new Set([...s].filter((x) => x !== v.film)) : new Set([...s, v.film])))}
+                    onAdd={addAtHead}
+                    onOpen={() => openVideo(v)}
+                  />
+                ))
+              : null}
+          </div>
+        )}
+      </div>
+    );
 
   return (
     <div
@@ -3451,6 +5203,7 @@ export function Studio({
             document.querySelector(".topbar .topbar-films")!,
           )
         : null}
+      {notesHost && e ? createPortal(<Annotations nt={nt} column />, notesHost) : null}
       {menu ? <Menu menu={menu} close={() => setMenu(null)} /> : null}
       {laneName ? (
         <input
@@ -3476,10 +5229,21 @@ export function Studio({
           }}
         />
       ) : null}
+      <input
+        ref={uploadInput}
+        type="file"
+        multiple
+        hidden
+        accept="video/*,image/*,audio/*"
+        onChange={(ev) => {
+          void uploadFiles([...(ev.target.files ?? [])]);
+          ev.target.value = "";
+        }}
+      />
       <div
-        className={`studio ${mode}${lib ? "" : " no-lib"}${insp ? "" : " no-insp"}${slide ? " slide" : ""}`}
+        className={`studio el ${mode}${lib ? "" : " no-lib"}${slide ? " slide" : ""}${tlMode === "collapsed" ? " tl-folded" : ""}`}
         aria-hidden={away}
-        style={{ ...popStyle, "--lib": `${lib ? sizes.lib : 0}px`, "--insp": `${insp ? sizes.insp : 0}px`, "--tl": `${Math.round(sizes.tl * 100)}%` } as React.CSSProperties}
+        style={{ ...popStyle, "--lib": `${lib ? sizes.lib : 0}px`, "--tl": tlH } as React.CSSProperties}
         role="dialog"
         aria-label={`Studio: ${tab.name}`}
       >
@@ -3521,7 +5285,7 @@ export function Studio({
         <header
           className="st-bar"
           onPointerDown={(ev) => {
-            if (mode !== "pop" || (ev.target as Element).closest("button, input, .st-tab, .stx-export-menu")) return;
+            if (mode !== "pop" || (ev.target as Element).closest("button, input, .stx-export-menu")) return;
             const sx = ev.clientX,
               sy = ev.clientY,
               p0 = { ...pop };
@@ -3534,39 +5298,77 @@ export function Studio({
             window.addEventListener("pointerup", up);
           }}
         >
+          {/* top left: on the board the film's crumb joins the board's own group (FilmCrumb); the Studio on its own (web) keeps its group */}
+          {web ? (
+          <div className="el-bar-l">
           {web ? null : (
-            <button className="st-ib" onClick={onClose} title="Close  Esc" aria-label="Close the Studio">
+            <button className="el-ib md el-close" onClick={onClose} title="Back to the board  Esc" aria-label="Close the Studio">
               <I n="close" />
             </button>
           )}
-          {tabsNav}
+          <button className="el-ib md" onClick={mainMenu} title="Menu" aria-label="Menu" aria-haspopup="menu">
+            <I n="menu" />
+          </button>
+          <nav className="el-crumbs" aria-label="Where you are">
+            {web ? <b>Studio</b> : (
+              <button className="el-crumb" onClick={() => goBoard()} title="Back to the board">
+                Board
+              </button>
+            )}
+            <span className="el-crumb-sep">/</span>
+            {renaming === tab.id ? (
+              <input
+                className="el-crumb-in"
+                autoFocus
+                defaultValue={crumbName}
+                onFocus={(ev) => ev.currentTarget.select()}
+                onBlur={(ev) => renameCut(tab, ev.currentTarget.value)}
+                onKeyDown={(ev) => {
+                  ev.stopPropagation();
+                  if (ev.key === "Enter") renameCut(tab, ev.currentTarget.value);
+                  if (ev.key === "Escape") setRenaming("");
+                }}
+                aria-label="Cut name"
+              />
+            ) : (
+              <span className="el-crumb-name" role="button" tabIndex={0} onClick={() => setRenaming(tab.id)} onKeyDown={(ev) => ev.key === "Enter" && setRenaming(tab.id)} title="Rename this composition">
+                {crumbName}
+              </span>
+            )}
+          </nav>
+          </div>
+          ) : null}
+          {!web && !away && !embed?.warm && crumbHost ? (
+            <FilmCrumb
+              host={crumbHost}
+              name={crumbName}
+              renaming={renaming === tab.id}
+              onMenu={crumbMenu}
+              onRename={() => setRenaming(tab.id)}
+              onRenamed={(v) => renameCut(tab, v)}
+              onCancel={() => setRenaming("")}
+              onClose={onClose}
+            />
+          ) : null}
           <span className="st-sp" />
-          {busy || saved ? <span className="mono st-status">{busy ? `${busy}…` : saved}</span> : null}
+          {busy || saved ? <span className="el-status">{busy ? `${busy}…` : saved}</span> : null}
           {web?.notice ? <span className="stx-web-notice">{web.notice}</span> : null}
           {/* the board has its own theme switch; the Studio on its own (web) keeps one here */}
           {web ? themeToggle : null}
-          {chat ? (
-            <button className={`st-ib tog${chat.on ? " on" : ""}`} onClick={chat.toggle} title="Claude  /" aria-label="Claude" aria-pressed={chat.on}>
-              <I n="claude" />
-            </button>
-          ) : null}
-          <button className={`st-ib tog${lib ? " on" : ""}`} onClick={() => setLib((v) => !v)} title="Media  [" aria-label="Media" aria-pressed={lib}>
-            <I n="left" />
+          {web ? null : <EditsButton eng={e} Icon={I} />}
+          {/* over the board (edit mode) the board's own feedback button shows; full size covers it, so the Studio has one */}
+          {web || embed ? null : <FeedbackButton className="el-btn ghost" />}
+          <button className="el-btn ghost" onClick={aspectMenu} title="The frame's shape" aria-haspopup="menu" disabled={!e}>
+            <I n={ASPECTS.some(([n]) => n === aspectName) ? `ar-${aspectName}` : "aspect"} /> {aspectName}
           </button>
-          <button className={`st-ib tog${insp ? " on" : ""}`} onClick={() => setInsp((v) => !v)} title="Details  ]" aria-label="Details" aria-pressed={insp}>
-            <I n="right" />
-          </button>
-          {web ? null : <button className="st-ib st-modebtn" onClick={() => onMode(mode === "full" ? "pop" : "full")} title={mode === "full" ? "As a window over the board" : "Full size"} aria-label="Switch window size">
-            <I n={mode === "full" ? "pop" : "full"} />
-          </button>}
           {web ? null : exporting != null ? (
-            <button className="st-pill" onClick={() => stopExport.current?.abort()} title="Stop the export">
+            <button className="el-btn primary" onClick={() => stopExport.current?.abort()} title="Stop the export">
               Stop · {Math.round(exporting * 100)}%
             </button>
           ) : (
             <span className="stx-export" ref={exportRef}>
-              <button className="st-pill" onClick={() => setExportMenu((v) => !v)} disabled={!!busy} aria-expanded={exportMenu}>
-                <I n="down" /> Export
+              <button className="el-btn primary" onClick={() => setExportMenu((v) => !v)} disabled={!!busy} aria-expanded={exportMenu}>
+                Export
               </button>
               {exportMenu ? (
                 <div className="stx-export-menu" data-pop="" role="dialog" aria-label="Export" onKeyDown={(ev) => ev.stopPropagation()}>
@@ -3583,7 +5385,7 @@ export function Studio({
                   ).map(([label, key, choices]) => (
                     <div key={key} className="stx-export-row">
                       <span>{label}</span>
-                      <span className="st-seg">
+                      <span className="el-seg">
                         {choices.map(([v, n]) => (
                           <button key={String(v)} className={exportOpts[key] === v ? "on" : ""} onClick={() => setOpt({ [key]: v } as Partial<typeof exportOpts>)}>
                             {n}
@@ -3594,7 +5396,7 @@ export function Studio({
                   ))}
                   <div className="stx-export-row">
                     <span>Part</span>
-                    <span className="st-seg">
+                    <span className="el-seg">
                       <button className={!exportOpts.range || !e?.range ? "on" : ""} onClick={() => setOpt({ range: false })}>
                         Whole cut
                       </button>
@@ -3603,10 +5405,11 @@ export function Studio({
                       </button>
                     </span>
                   </div>
-                  <label className="stx-export-check">
-                    <input type="checkbox" checked={exportOpts.board} onChange={(ev) => setOpt({ board: ev.target.checked })} /> Put it on the board
+                  <label className="el-field el-switch">
+                    <span className="el-field-l">Put it on the board</span>
+                    <input type="checkbox" role="switch" checked={exportOpts.board} onChange={(ev) => setOpt({ board: ev.target.checked })} />
                   </label>
-                  <button className="st-pill stx-export-go" onClick={() => void exportFilm()}>
+                  <button className="el-btn primary stx-export-go" onClick={() => void exportFilm()}>
                     Export
                   </button>
                 </div>
@@ -3615,199 +5418,220 @@ export function Studio({
           )}
         </header>
 
-        <aside className="st-lib" aria-label="Media">
-          <div className="stx-media-head">
-            <div className="stx-media-title">
-              <h3>Media</h3>
-              {onReview && !web ? (
-                <button className="st-x stx-media-full" onClick={openMediaFull} title="Full screen: watch this film's clips, keep, skip, mark the good parts  ⇧F" aria-label="Media full screen">
-                  <I n="full" />
-                </button>
-              ) : null}
-              <button className="st-x" onClick={() => setLib(false)} title="Hide  [" aria-label="Hide media">
-                <I n="close" />
+        <nav className="el-rail" aria-label="Panels">
+          {RAIL.map(([k, icon, n]) => {
+            const on = lib && rail === k && !makeSeed && !soundForm && !e?.sel.size && !(embed && explore && k === "library");
+            return (
+              <button key={k} className={`el-rail-b${on ? " on" : ""}`} onClick={() => (embed && explore && k === "library" && rail === "library" ? (setExplore(false), setLib(true)) : (railClick(k), k === "library" && embed && setExplore(false)))} aria-pressed={on}>
+                <span className="el-rail-ic">
+                  <I n={icon} />
+                </span>
+                <span className="el-rail-l">{n}</span>
               </button>
-            </div>
-            <div className="stx-search-row">
-              <input className="st-search" placeholder={wide ? "Search every film" : "Search this film, or every film"} value={q} onChange={(ev) => setQ(ev.target.value)} aria-label="Search" />
-              <button className={`st-ib tog${wide ? " on" : ""}`} onClick={() => setWide((v) => !v)} title={wide ? "Show this film only" : "Show every film on the board"} aria-label="Every film" aria-pressed={wide}>
-                <I n="globe" />
-              </button>
-            </div>
-            <div className="st-seg" role="tablist" aria-label="Media">
-              {(
-                [
-                  ["clips", "Clips", "Drag a clip into the timeline, or double-click to add it at the playhead"],
-                  ["sound", "Sound", "The film's sound taken apart: parts, layers and every single sound. Hover a row and click the ear to listen, drag to use"],
-                  ["words", "Words", "What is said. Drag a line in, or make captions for the whole cut"],
-                  ["moves", "Moves", "Camera moves: drop one onto a clip, or select clips and click one"],
-                  ["frames", "Stills", "Single frames from each shot, to hold as a still"],
-                ] as const
-              ).map(([k, n, tip]) => {
-                const on = k === "clips" || k === "sound" ? pane === k : pane === "more" && more === k;
-                return (
-                  <button key={k} role="tab" aria-selected={on} className={on ? "on" : ""} onClick={() => (k === "clips" || k === "sound" ? setPane(k) : (setPane("more"), setMore(k)))} title={tip}>
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="st-lib-list">
-            {pane === "more" && more === "words" ? (
-              <button className="st-pill small stx-media-cta" onClick={() => e?.liveCaptions()}>
-                {e?.edit.captions?.on ? "Live captions off" : "Live captions for this cut"}
-              </button>
-            ) : null}
-            {pane === "clips" && added.some(pieceIsPic) ? (
-              <section className="stx-film">
-                <header>
-                  <span className="stx-film-head">
-                    <b>Added</b>
-                    <span className="stx-film-meta">from other films</span>
-                  </span>
-                </header>
-                <div className="stx-grid">
-                  {added.filter(pieceIsPic).map((p, i) => (
-                    <Tile key={i} p={p} m={breakdown(p.film).manifest} label={p.name} onAdd={addAtHead} src={p.thumb ?? small(p.film, 320, p.in + p.dur / 2)} />
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            {pane === "sound" && added.some((p) => !pieceIsPic(p)) ? (
-              <div className="st-group">
-                <h4>Added</h4>
-                {added.filter((p) => !pieceIsPic(p)).map((p, i) => (
-                  <SoundRow key={i} p={p} name={p.name} onAdd={addAtHead} />
-                ))}
-              </div>
-            ) : null}
-            {pane === "clips" ? (
-              <>
-                {loose.length ? (
-                  <div className="stx-grid">
-                    {loose.map((v) => (
-                      <LooseTile key={v.id} v={v} sig={bsig(v.film)} uses={usesLabel(uses.get(v.film))} onAdd={addAtHead} />
-                    ))}
-                  </div>
-                ) : null}
-                {groups.map((v) => (
-                  <FilmTiles
-                    key={v.id}
-                    v={v}
-                    sig={bsig(v.film)}
-                    q={q}
-                    folded={folded.has(v.film)}
-                    current={v.film === tab.film}
-                    uses={usesLabel(uses.get(v.film))}
-                    onToggle={() => setFolded((s) => (s.has(v.film) ? new Set([...s].filter((x) => x !== v.film)) : new Set([...s, v.film])))}
-                    onAdd={addAtHead}
-                    onOpen={() => openVideo(v)}
-                  />
-                ))}
-                {unprepared ? (
-                  <p className="st-hint stx-media-foot">
-                    {unprepared} {unprepared === 1 ? "film is" : "films are"} not split into clips yet.{" "}
-                    <button className="stx-link" onClick={() => setExpanded((s) => new Set([...s, ...shown.filter((v) => !breakdown(v.film).manifest).map((v) => v.film)]))}>
-                      Split {unprepared === 1 ? "it" : "them"}
-                    </button>
-                  </p>
-                ) : null}
-              </>
-            ) : null}
-            {pane === "more" && more === "cuts" ? (
-              <div className="st-cuts">
-                {shown.filter((v) => !v.piece).map((v) => {
-                  const mine = cutList.filter((c) => videoOf(c.id)?.id === v.id);
-                  return (
-                    <div key={v.id} className="st-cutgroup">
-                      <div className="st-cutfilm">{v.name}</div>
-                      {(mine.length ? mine : [{ id: safeId(v.id), film: v.film, clips: 0 }]).map((c) => {
-                        const tid = c.id.includes("~") ? `${v.id}~${c.id.split("~")[1]}` : v.id;
-                        const isOpen = tabs.some((t) => t.id === tid);
-                        return (
-                          <button key={c.id} className={`st-cut${tid === cur ? " on" : ""}`} onClick={() => openCut(c)} title="Open this cut as a tab">
-                            <span>{c.id.includes("~") ? (c.name ?? "Cut") : "Original cut"}</span>
-                            <span className="mono">{c.clips ? `${c.clips} CLIPS` : "UNTOUCHED"}{isOpen ? " · OPEN" : ""}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-                <p className="st-hint">Right-click a tab for a new cut of that film, or a copy to try things on.</p>
-              </div>
-            ) : null}
-            {pane === "more" && more === "moves" ? (
-              <div className="st-group st-movekit">
-                <div className="stx-label">Any clip</div>
-                <div className="st-chips">
-                  {MOVES.map(([n, mv]) => {
-                    const p: Piece = { kind: "move", film: "", name: n, in: 0, dur: 0, src: "", move: mv };
-                    return (
-                      <span key={n} className="st-chip named" {...dragProps(p, addAtHead)} onClick={() => addAtHead(p)} title="Drag onto a clip, or click to use it on the selected clip">
-                        <b>{n}</b>
-                      </span>
-                    );
-                  })}
-                </div>
-                <div className="stx-label">Taken from the films</div>
-              </div>
-            ) : null}
-            {q.trim() && !shown.length ? <p className="st-hint">Nothing for “{q.trim()}”. Search finds film names and what a shot shows.</p> : null}
-            {pane === "more" && more === "words" ? <WordsPane videos={shown} current={tab.film} onAdd={addAtHead} /> : null}
-            {pane === "sound" || (pane === "more" && more !== "cuts" && more !== "words")
-              ? shown.map((v) => (
-                  <FilmEntry
-                    key={v.id}
-                    v={v}
-                    current={v.film === tab.film}
-                    open={expanded.has(v.film)}
-                    show={pane === "sound" ? "audio" : more}
-                    q={q}
-                    sig={bsig(v.film)}
-                    onToggle={() => setExpanded((s) => (s.has(v.film) ? new Set([...s].filter((x) => x !== v.film)) : new Set([...s, v.film])))}
-                    onAdd={addAtHead}
-                    onOpen={() => openVideo(v)}
-                  />
-                ))
-              : null}
-          </div>
-        </aside>
-        <div className="st-div v lib" onPointerDown={drag("lib")} onDoubleClick={() => setSizes((s: typeof sizes) => ({ ...s, lib: 300 }))} role="separator" aria-label="Resize Media" />
+            );
+          })}
+          {/* Inspiration (Cosmos, Pinterest) lives on the rail only, never as a Library tab too (round 8) */}
+          {!web ? (
+            <button
+              className={`el-rail-b${lib && rail === "library" && explore && !makeSeed && !soundForm && !e?.sel.size ? " on" : ""}`}
+              onClick={() => {
+                if (lib && rail === "library" && explore && !e?.sel.size) return setLib(false);
+                // from the Library itself: switch to Inspiration (railClick would take it as "the open one again" and close)
+                setRail("library");
+                setMakeSeed(null);
+                setSoundForm(null);
+                e?.select([]);
+                setLib(true);
+                setExplore(true);
+                if (!exploreSeed) setExploreSeed(seedAtHead());
+              }}
+              aria-pressed={lib && rail === "library" && explore}
+              title="Inspiration: Cosmos and Pinterest"
+            >
+              <span className="el-rail-ic">
+                <I n="explore" />
+              </span>
+              <span className="el-rail-l">Inspiration</span>
+            </button>
+          ) : null}
+        </nav>
 
-        <div className="st-view">
+        <aside className="st-lib" aria-label="Library">
+          {panel}
+        </aside>
+        {/* round 8: drawer handles after ElevenLabs on the library's inner edge and (beside the Studio) Claude's; in edit
+            mode Claude is the board's own right panel, with the board's handle (App.tsx) */}
+        {fs ? null : (
+          <DrawerHandle
+            side="left"
+            fixed={!!embed}
+            at={embed ? 76 : 64}
+            top={embed ? 65 : mode === "pop" ? 48 : 0}
+            bottom={embed ? 12 : 0}
+            open={lib}
+            width={sizes.lib}
+            min={260}
+            max={600}
+            onWidth={(w) => setSizes((s: typeof sizes) => (s.lib === w ? s : { ...s, lib: w }))}
+            preview={(w) => {
+              const st = document.querySelector<HTMLElement>(".studio.el");
+              // closed, the library's width is the closed one (0): a width for later is kept in sizes, not painted
+              if (st && !(w > 0 && st.classList.contains("no-lib"))) st.style.setProperty("--lib", `${w}px`);
+            }}
+            onOpen={(o) => (setLib(o), setSizes((s: typeof sizes) => (localStorage.setItem("studio-sizes-2", JSON.stringify(s)), s)), requestAnimationFrame(() => eng.current?.dirty()))}
+            label="Library"
+            keyHint="["
+            className="st-dh"
+          />
+        )}
+        {fs || !chat || embed ? null : (
+          <DrawerHandle
+            side="right"
+            fixed={false}
+            at={(chat.on ? -chat.width : 0) + 6}
+            top={mode === "pop" ? 48 : 0}
+            open={chat.on}
+            width={chat.width}
+            min={300}
+            max={640}
+            onWidth={(w) => chat.setWidth?.(w)}
+            preview={(w) => {
+              document.querySelector<HTMLElement>(".studio-layer")?.style.setProperty("--chat", `${w}px`);
+              document.querySelector<HTMLElement>(".studio-chat")?.style.setProperty("width", `${w}px`);
+            }}
+            onOpen={(o) => o !== chat.on && chat.toggle()}
+            label="Claude"
+            keyHint="]"
+            className="st-dh"
+          />
+        )}
+
+        <div className={`st-view${fs ? " fs" : ""}`} ref={viewRef} onPointerEnter={() => (overView.current = true)} onPointerLeave={() => (overView.current = false)}>
+          {/* round 8: the panels' drawer handles are DrawerHandles on the Studio itself (below), not grips in the view */}
           <div
-            className="st-screen"
+            className={`st-screen${vz !== FIT ? " moved" : ""}`}
             ref={screenRef}
             onWheel={(ev) => {
-              if (!(ev.ctrlKey || ev.metaKey)) return;
-              const f = Math.exp(-ev.deltaY * 0.01);
-              setVz((z) => {
-                const s = clamp(z.s * f, 1, 8);
-                return s <= 1.001 ? { s: 1, x: 0, y: 0 } : { s, x: z.x * (s / z.s), y: z.y * (s / z.s) };
-              });
+              // on the board (edit mode) the wheel is the board's: the picture moves with it, never on its own
+              if (embedRef.current) return;
+              const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+              if (ev.ctrlKey || ev.metaKey) {
+                // zoom about the pointer, out to a small picture and in to 8x
+                const f = Math.exp(-ev.deltaY * 0.01);
+                const cx = ev.clientX - r.left - r.width / 2,
+                  cy = ev.clientY - r.top - r.height / 2;
+                setVz((z) => {
+                  const s2 = clamp(z.s * f, 0.1, 8);
+                  if (Math.abs(s2 - 1) < 0.02 && Math.abs(z.x) < 4 && Math.abs(z.y) < 4) return FIT;
+                  return { s: s2, x: cx - ((cx - z.x) / z.s) * s2, y: cy - ((cy - z.y) / z.s) * s2 };
+                });
+              } else if (vz !== FIT) setVz((z) => ({ ...z, x: z.x - ev.deltaX, y: z.y - ev.deltaY }));
             }}
             onPointerDown={(ev) => {
-              if (vz.s <= 1 || noting) return;
+              if (noting || ev.button !== 0) return;
+              // the picture moves with Space held, the hand tool, or a drag on the empty room around it
+              const bg = ev.target === ev.currentTarget;
+              if (!spaceRef.current && e?.tool !== "hand" && !bg) return;
+              ev.preventDefault();
+              ev.stopPropagation();
               panRef.current = { x: ev.clientX, y: ev.clientY, vx: vz.x, vy: vz.y };
               (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
             }}
             onPointerMove={(ev) => {
               const p = panRef.current;
-              if (p) setVz((z) => ({ ...z, x: p.vx + ev.clientX - p.x, y: p.vy + ev.clientY - p.y }));
+              if (!p || (Math.abs(ev.clientX - p.x) < 3 && Math.abs(ev.clientY - p.y) < 3 && vz.x === p.vx && vz.y === p.vy)) return;
+              if (spaceRef.current) spaceRef.current.moved = true;
+              setVz((z) => ({ ...z, x: p.vx + ev.clientX - p.x, y: p.vy + ev.clientY - p.y }));
             }}
             onPointerUp={() => (panRef.current = null)}
-            onDoubleClick={() => !noting && setVz({ s: 1, x: 0, y: 0 })}
+            onDoubleClick={(ev) => !noting && ev.target === ev.currentTarget && setVz(FIT)}
           >
-            <div className="st-stage" ref={stage} style={{ width: sw, height: sh, transform: `translate(${vz.x}px, ${vz.y}px) scale(${vz.s})` }}>
+            {/* centred by position, not by the grid: anything else in the screen (a bar, a portal) never moves the picture
+                away from the frame, handles and toolbar drawn over it (they are placed from the screen's centre too) */}
+            <div className="st-stage" ref={stage} style={{ position: "absolute", left: "50%", top: "50%", width: sw, height: sh, marginLeft: -sw / 2, marginTop: -sh / 2, transform: `translate(${vz.x}px, ${vz.y}px) scale(${vz.s})` }}>
               <div className="st-vhost" ref={vhost} />
               <img className="st-still" ref={still} alt="" />
               <canvas className="st-pic" ref={pic} />
               <Preparing film={tab.film} at={tab.at} show={!m?.proxy && breakdown(tab.film).state !== "done"} />
               {e && !e.playing && !noting && !draft && e.edit.captions?.on ? <CaptionLayer e={e} /> : null}
               {!e?.playing ? <NoteStage noting={noting} draft={draft} setDraft={setDraft} pen={pen} setPen={setPen} open={openNoteObj} at={() => eng.current?.head ?? 0} /> : null}
+              <TrackPick eng={e} toast={toast} />
+              <BrushLayer eng={e} board={board} toast={toast} />
             </div>
+            <AiRangeBar eng={e} api={web ? undefined : maker} board={board} cut={tab.id} toast={toast} />
+            <AiRangeHandles eng={e} canvas={canvas.current} />
+            {e && one && !e.playing && !noting && !draft && (one.kind === "video" || one.kind === "still") ? croppingId() === one.id ? <CropFrame eng={e} c={one} w={sw} h={sh} vz={vz} /> : <SelFrame eng={e} c={one} w={sw} h={sh} vz={vz} /> : null}
+            {e && selClips.length && !e.playing && !noting && !draft && !aiOpen ? (
+              <div className="el-float" role="toolbar" aria-label="Selected clip" style={{ top: embed ? `calc(50% + ${(sh * vz.s) / 2 + vz.y + 14}px)` : `min(calc(50% + ${(sh * vz.s) / 2 + vz.y + 8}px), calc(100% - 52px))`, left: `calc(50% + ${vz.x}px)` }}>
+                {/* one AI button (round 5, M12): a part of one clip with a prompt, else the clips to Claude */}
+                {selClips.length === 1 && !web ? (
+                  // E12: the same "Describe the change" pill as Draw, without the pen, under the frame
+                  <button
+                    className="el-ib fl"
+                    onClick={() => {
+                      const r = stage.current?.getBoundingClientRect();
+                      openDescribe({ target: { clip: selClips[0].id }, t: e.head, anchor: r ? { x: Math.max(8, r.left + r.width / 2 - 220), y: r.bottom + 10 } : undefined });
+                    }}
+                    title="Describe the change"
+                    aria-label="Describe the change"
+                  >
+                    <I n="wand" />
+                  </button>
+                ) : chat || onAsk ? (
+                  <button className="el-ib fl" onClick={() => void addToChat()} title="Edit with AI: ask Claude about these clips" aria-label="Edit with AI">
+                    <I n="wand" />
+                  </button>
+                ) : null}
+                <button className="el-ib fl" onClick={() => e.splitAtHead()} title="Split at the playhead  S" aria-label="Split at the playhead">
+                  <I n="blade" />
+                </button>
+                <button className="el-ib fl" onClick={() => e.remove()} title="Delete  ⌫" aria-label="Delete">
+                  <I n="trash" />
+                </button>
+                <button
+                  className="el-ib fl"
+                  onClick={(ev) => {
+                    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+                    clipMenu(selClips[0], r.left, r.bottom + 6);
+                  }}
+                  title="More"
+                  aria-label="More"
+                >
+                  <I n="more" />
+                </button>
+              </div>
+            ) : null}
+            <MediaFull
+              api={web ? undefined : maker}
+              toast={toast}
+              onAdd={addAtHead}
+              onMake={maker && !web ? (role, frame) => (setMakeKind("video"), setMakeSeed({ cut: tab.id, clip: `new-${uid()}`, role, frame }), setSoundForm(null), setLib(true)) : undefined}
+            />
+            <StudioDraw
+              on={drawing}
+              eng={e}
+              stage={stage.current}
+              pic={pic.current}
+              tl={canvas.current}
+              board={board}
+              cut={tab.id}
+              api={web ? undefined : maker}
+              onAsk={onAsk ? (text, files) => onAsk(text, { id: tab.id, film: tab.film, path: editPath(tab) }, files) : undefined}
+              toast={toast}
+              onLeave={() => setDrawing(false)}
+              keys={drawKeys}
+            />
+            {/* the living pen (round 8, D1): at rest just above the timeline's right end */}
+            <LivingPen
+              on={drawing}
+              setOn={setDrawing}
+              hidden={away || fs || !!web || !!embed?.warm}
+              spot={() => {
+                // its spot at the right end of the timeline's toolbar (only when that toolbar is really on screen)
+                const r = canvas.current?.closest(".st-tl")?.querySelector(".st-penspot")?.getBoundingClientRect();
+                return r && r.width > 2 && r.top > 100 && r.bottom <= innerHeight + 4 ? new DOMRect(r.left - 4, r.bottom - 54, 60, 60) : null;
+              }}
+            />
             <NoteCard
               draft={draft}
               setDraft={setDraft}
@@ -3821,67 +5645,73 @@ export function Studio({
               onDelete={deleteNote}
               onAsk={onAsk ? askNote : undefined}
             />
-            {vz.s > 1.01 ? <span className="st-zl mono">{vz.s.toFixed(1)}×</span> : null}
-          </div>
-          <div className="st-transport">
-            <button className={`st-ib stx-annotbtn${noting ? " on" : ""}`} onClick={() => (noting ? cancelNote() : startComment())} title={noting ? "Cancel  C" : "Annotate for AI  C"} aria-label={noting ? "Cancel the annotation" : "Annotate for AI"} aria-pressed={noting}>
-              <I n="note" />
-            </button>
-            {/* open annotations: one click hands them all to Claude to carry out (shown only when there are some) */}
-            {onAsk && !noting && (e?.edit.notes ?? []).some((n) => !n.done) ? (
-              <button className="st-ib stx-runnotes" onClick={askAllNotes} title="Carry out the open annotations with Claude" aria-label="Carry out the open annotations">
-                <I n="run" />
-                <span className="mono">{(e?.edit.notes ?? []).filter((n) => !n.done).length}</span>
+            {vz !== FIT && !fs ? (
+              <span className="el-vzoom">
+                <span className="mono">{Math.round(vz.s * 100)}%</span>
+                <button className="el-ib sm" onClick={() => setVz(FIT)} title="Fit the picture  ⇧1" aria-label="Fit the picture">
+                  <I n="fit" />
+                </button>
+              </span>
+            ) : null}
+            {e && !noting && !draft ? (
+              <button
+                className="el-ib el-fsbtn"
+                style={fs ? undefined : { left: `calc(50% + ${vz.x + (sw * vz.s) / 2 - 40}px)`, top: `calc(50% + ${vz.y + (sh * vz.s) / 2 - 40}px)` }}
+                onClick={fullScreen}
+                title={fs ? "Leave full screen  Esc" : "Full screen"}
+                aria-label={fs ? "Leave full screen" : "Full screen"}
+              >
+                <I n={fs ? "fit" : "expand"} />
               </button>
             ) : null}
-            {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
-            <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
-              <span className="p">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M9.6 7.6v8.8L17 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
-                </svg>
-              </span>
-              <span className="z">
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <rect x="8" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
-                  <rect x="13" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
-                </svg>
-              </span>
-            </button>
-            <span className="mono st-tc" ref={tcEl}>
-              0:00.00
-            </span>
           </div>
         </div>
-        <div className="st-div v insp" onPointerDown={drag("insp")} onDoubleClick={() => setSizes((s: typeof sizes) => ({ ...s, insp: 290 }))} role="separator" aria-label="Resize Details" />
-        <aside className="st-side" aria-label="Details">{e && tab.edit ? <Inspector eng={e} tab={tab} rev={rev} onAdd={addAtHead} board={web ? "" : board} toast={toast} nt={{ list: e.edit.notes ?? [], open: openNote, showDone, setShowDone, go: goNote, toggle: toggleNote, start: startComment, askAll: onAsk ? askAllNotes : undefined }} /> : null}</aside>
 
-        <div className="st-div h" onPointerDown={drag("tl")} onDoubleClick={() => setSizes((s: typeof sizes) => ({ ...s, tl: 0.42 }))} role="separator" aria-label="Resize the timeline" />
         <div className="st-tl">
+          <div className="el-grip h" onPointerDown={drag("tl")} onDoubleClick={() => (setTlMode("normal"), setSizes((s: typeof sizes) => ({ ...s, tl: 0.3 })))} role="separator" aria-label="Resize the timeline" />
           <div className="st-tools">
-            <span className="st-toolpill" role="toolbar" aria-label="Tools">
-              {(
-                [
-                  ["select", "cursor", "Select  V"],
-                  ["blade", "blade", "Blade: click a clip to cut it  B"],
-                  ["range", "range", "Range: drag over the timeline to mark a part, or I and O at the playhead  R"],
-                  ["hand", "hand", "Hand: drag to move around  H"],
-                ] as [Tool, string, string][]
-              ).map(([t, icon, title]) => (
-                <button key={t} className={`st-ib${e?.tool === t ? " on" : ""}`} onClick={() => e && ((e.tool = t), setRev((r) => r + 1))} title={(([l, k]) => `${l} (hold the key to use it for a moment)  ${k}`)(title.split(/ {2}/))} aria-label={title.split(/ {2}/)[0]}>
-                  <I n={icon} />
-                </button>
-              ))}
-            </span>
-            <button
-              className={`st-ib tog${e?.view === "lanes" ? " on" : ""}`}
-              onClick={() => e && ((e.view = e.view === "lanes" ? "main" : "lanes"), e.clampView(), e.dirty(), setRev((r) => r + 1))}
-              title="Sound lanes  ⇧L"
-              aria-label="Sound lanes"
-              aria-pressed={e?.view === "lanes"}
-            >
-              <I n="lanes" />
+            {/* round 9: the compositions (an icon, no words): the original stays Composition 1, changes go on in the working one */}
+            <button className="el-ib md dim" onClick={(ev) => cutMenu(ev)} disabled={web != null} title="Compositions: the original and every version" aria-label="Compositions" aria-haspopup="menu">
+              <I n="layers" />
             </button>
+            <span className="el-div" />
+            <button className="el-btn ghost el-toolpick" onClick={toolMenu} title={`${TOOLS.find(([t]) => t === e?.tool)?.[2] ?? "Select"} tool (hold its key to use it for a moment)`} aria-haspopup="menu">
+              <I n={TOOLS.find(([t]) => t === e?.tool)?.[1] ?? "cursor"} />
+              <I n="chevdown" />
+            </button>
+            <span className="el-div" />
+            <button className="el-ib md dim" onClick={() => e?.undo()} disabled={!e?.undoS.length} title="Undo  ⌘Z" aria-label="Undo">
+              <I n="undo" />
+            </button>
+            <button className="el-ib md dim" onClick={() => e?.undo(true)} disabled={!e?.redoS.length} title="Redo  ⇧⌘Z" aria-label="Redo">
+              <I n="redo" />
+            </button>
+            <span className="el-div" />
+            <ClipActions eng={e} board={web ? "" : board} toast={toast} more={e ? ([["snapedge", "Snap to nearby edges", "N", !!e.snap, toggleSnap], ["skim", "Hover preview", "⇧S", !!e.skim, () => toggleSkim(e, toast)], ...(e.hasMusic() ? ([["metronome", e.showBeat ? "Hide the beat" : "Show the beat", "⇧B", !!e.showBeat, () => (e.setBeat(!e.showBeat), setRev((r) => r + 1))], ...(e.showBeat ? ([["metronome", "How many beats", "", false, () => setBeatPop(document.querySelector(".st-tools .qf-more")?.getBoundingClientRect() ?? null)]] as MoreRow[]) : [])] as MoreRow[]) : [])] as MoreRow[]) : []} onWords={() => (setLib(true), setRail("script"))} onAi={(c) => e && void import("./AiRange").then((m) => m.startAiRange(e, c)).catch(() => toast("Edit with AI is not ready yet"))} />
+            <button className="el-time" onClick={switchUnits} title={unitsRef.current === "frames" ? "In frames: click for seconds" : "In seconds: click for frames"} aria-label="Time: click to count in seconds or frames">
+              <span ref={tcEl}>{stamp(e?.head ?? 0)}</span>
+              <span className="el-time-sep"> / </span>
+              <span className="el-time-all" ref={lenEl}>
+                {stamp(e?.length ?? 0)}
+              </span>
+            </button>
+            <div className="st-transport" role="group" aria-label="Playback">
+              {/* one control: play or pause (Home, the arrow keys and L still go to the start, step a frame and loop) */}
+              <button className="st-play" ref={playBtn} onClick={() => e?.toggle()} title="Play  Space" aria-label="Play or pause">
+                <span className="p">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9.6 7.6v8.8L17 12z" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
+                  </svg>
+                </span>
+                <span className="z">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="8" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
+                    <rect x="13" y="7" width="3" height="10" rx="1.2" fill="currentColor" />
+                  </svg>
+                </span>
+              </button>
+            </div>
+            <span className="st-sp" />
             {(() => {
               // the film is still being taken apart: say what is going on, so a cut of one long shot is not taken as done
               const b = breakdown(tab.film);
@@ -3895,43 +5725,54 @@ export function Studio({
                 </span>
               );
             })()}
-            <span className="st-sep" />
-            <button className={`st-ib tog${e?.snap ? " on" : ""}`} onClick={() => e && ((e.snap = !e.snap), setRev((r) => r + 1))} title="Snap to cuts, hits and edges  N" aria-label="Snapping">
-              <I n="magnet" />
-            </button>
-            <button
-              className={`st-ib tog${e?.link ? " on" : ""}`}
-              onClick={() => e && ((e.link = !e.link), setRev((r) => r + 1), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own"))}
-              title="A shot's own sound moves with it (off: free hand)  U"
-              aria-label="Linked sound"
-            >
-              <I n={e?.link === false ? "unlink" : "link"} />
-            </button>
-            <button className="st-ib" onClick={() => e?.splitAtHead()} title="Split at the playhead  S" aria-label="Split at the playhead">
-              <I n="split" />
-            </button>
-            {e?.undoS.length || e?.redoS.length ? <span className="st-sep" /> : null}
-            {e?.undoS.length ? (
-              <button className="st-ib" onClick={() => e?.undo()} title="Undo  ⌘Z" aria-label="Undo">
-                <I n="undo" />
+            <span className="el-togs">
+              <button
+                className={`el-ib tg${e?.link !== false ? " on" : ""}`}
+                onClick={() => e && ((e.link = !e.link), re(), toast(e.link ? "A shot's own sound moves with it" : "Free hand: every clip moves on its own"))}
+                title="Linked sound: a shot's own sound moves with it  U"
+                aria-label="Linked sound"
+                aria-pressed={e?.link !== false}
+              >
+                <I n={e?.link === false ? "unlink" : "link"} />
               </button>
-            ) : null}
-            {e?.redoS.length ? (
-              <button className="st-ib" onClick={() => e?.undo(true)} title="Redo  ⇧⌘Z" aria-label="Redo">
-                <I n="redo" />
+              <button className={`el-ib tg${!e || magneticOf(e) ? " on" : ""}`} onClick={toggleMagnet} title="Keep storyline clips together  M" aria-label="Keep storyline clips together" aria-pressed={!e || magneticOf(e)}>
+                <I n="magnet" />
               </button>
-            ) : null}
-            <span className="st-sp" />
-            {e && !e.edit.clips.length ? <span className="st-hint-inline">Empty. Drag clips in from Media</span> : null}
-            <button className="st-ib" onClick={() => e?.fit()} title="Fit  ⇧Z  (pinch or ⌘-scroll to zoom)" aria-label="Fit">
-              <I n="fit" />
+            </span>
+            <span className="el-div" />
+            <button className="el-ib md dim" onClick={() => e?.zoomAt(1 / 1.4)} title="Zoom out  -" aria-label="Zoom out">
+              <I n="minus" />
             </button>
+            <button className="el-ib md dim" onClick={() => e?.zoomAt(1.4)} title="Zoom in  +  (⇧Z fits)" aria-label="Zoom in">
+              <I n="plus" />
+            </button>
+            <span className="el-div" />
+            <button className={`el-ib md dim${tlMode === "collapsed" ? " on" : ""}`} onClick={() => (setTlMode((v) => (v === "collapsed" ? "normal" : "collapsed")), requestAnimationFrame(() => eng.current?.dirty()))} title={tlMode === "collapsed" ? "Show the timeline" : "Collapse the timeline"} aria-label="Collapse the timeline" aria-pressed={tlMode === "collapsed"}>
+              <I n="collapse" />
+            </button>
+            <span className="st-penspot" aria-hidden="true" />
           </div>
           <div className="st-cv" onContextMenu={timelineMenu} onDragOver={onTlDragOver} onDragLeave={() => e?.clearGhost()} onDrop={onTlDrop}>
             <canvas ref={canvas} tabIndex={0} aria-label="Timeline" />
-            {!tab.edit || (!tab.edit.touched && !m?.done?.includes("shots") && !["done", "error"].includes(breakdown(tab.film).state)) ? <TimelineWait film={tab.film} view={e?.view ?? "lanes"} /> : null}
+            {!tab.edit || (!tab.edit.touched && !m?.done?.includes("shots") && breakdown(tab.film).state !== "done") ? <TimelineWait film={tab.film} view={e?.view ?? "lanes"} /> : null}
+            {e && tab.edit && !e.edit.clips.length && (tab.edit.touched || m?.done?.includes("shots") || ["done", "error"].includes(breakdown(tab.film).state)) ? <div className="st-tl-empty">Drop clips, sound or pictures here, or double-click to make one</div> : null}
+            {e && tab.edit && e.edit.clips.length ? <EndAdd eng={e} onOpen={(ev, t) => endAddMenu(ev, t)} /> : null}
+            {lanePill && e ? <LanePill at={lanePill} eng={e} api={web ? undefined : maker} board={board} cut={tab.id} toast={toast} onClose={() => setLanePill(null)} /> : null}
           </div>
         </div>
+        {beatPop && e ? (
+          <div className="st-beatpop" style={{ left: beatPop.left + beatPop.width / 2, bottom: innerHeight - beatPop.top + 8 }} onPointerDown={(ev) => ev.stopPropagation()}>
+            <div className="st-beatpop-h">
+              <span>Beats</span>
+              <button onClick={() => (e.setBeat(false), setBeatPop(null), setRev((r) => r + 1))}>Hide</button>
+            </div>
+            <input type="range" min={1} max={4} step={1} value={e.beatSense} onChange={(ev) => (e.setBeatSense(Number(ev.target.value)), setRev((r) => r + 1))} aria-label="Beat sensitivity" />
+            <div className="st-beatpop-s">
+              <span>Fewer</span>
+              <span>More</span>
+            </div>
+          </div>
+        ) : null}
         {toastMsg ? (
           <div className={`st-toast${toastAct ? " act" : ""}`}>
             {toastMsg}

@@ -1,0 +1,14 @@
+/* mention chips and the field that holds them (src/Mentions.tsx) */
+.mfield { white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; min-width: 0; }
+.mfield.single { white-space: pre; overflow: hidden; overflow-wrap: normal; }
+.mfield:empty::before { content: attr(data-placeholder); color: var(--fl-ink-3, var(--mute)); pointer-events: none; }
+.mfield[contenteditable="false"] { cursor: inherit; }
+.mchip {
+  display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 6px 0 2px; margin: 0 1px; border-radius: 4px; vertical-align: middle;
+  background: color-mix(in srgb, currentColor 11%, transparent); font-size: 12px; line-height: 1; white-space: nowrap; cursor: default; user-select: none; -webkit-user-select: none;
+}
+.mchip:not(:has(img)) { padding-left: 6px; }
+.mchip img { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; flex: none; }
+.mchip.gone { opacity: 0.5; text-decoration: line-through; }
+.node.mention-lit { outline: 2px solid #facc14; outline-offset: 3px; border-radius: 6px; }
+.cp-input.mfield { overflow: auto; }

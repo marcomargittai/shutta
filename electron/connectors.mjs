@@ -5,6 +5,8 @@
 //   GET    /api/connectors/pinterest/boards     the user's boards
 //   GET    /api/connectors/pinterest/pins?board=&q=&bookmark=   the user's pins (all, one board's, or found by words)
 //   GET    /api/connectors/pinterest/done       where Pinterest sends the browser back (the window catches it first)
+//   POST   /api/connectors/pinterest/setup      the one-time setup: developers.pinterest.com in a Shutta window
+//   POST   /api/connectors/pinterest/app { id, secret }   the user's own Pinterest app (Keychain), DELETE forgets it
 //   POST   /api/connectors/higgsfield { key }   store the Higgsfield key (Keychain), DELETE removes it
 //   POST   /api/connectors/runner { runner }    what the chat runs on: "claude" (default) or "cursor"
 //
@@ -13,22 +15,60 @@
 // the board through the same download path as any picture link (bringMedia in server.mjs).
 
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readSecret, removeSecret, writeSecret } from "./keychain.mjs";
 import { higgsfieldStatus, removeHiggsfieldKey, setHiggsfieldKey } from "./higgsfield.mjs";
 import { chatRunner, cursorStatus, setChatRunner } from "./agent.mjs";
 
 /**
- * The Pinterest app Shutta signs in as (developers.pinterest.com). Empty: the row says "Coming soon" and nothing else.
- * Pinterest's token call wants the app secret (HTTP Basic). Shipping it inside the app is only fine for testing; for
- * sale, set PINTEREST_TOKEN_URL to a small exchange service that holds the secret and forwards to Pinterest.
+ * The Pinterest app Shutta signs in as (developers.pinterest.com). Three places, first one wins:
+ * 1. FILM_BOARD_PINTEREST_ID / _SECRET / _TOKEN_URL (for testing);
+ * 2. the user's own app, set up in Connectors ("Set up Pinterest"), kept in the Keychain as "Film Board Pinterest App";
+ * 3. the app Shutta ships for everyone: electron/pinterest-app.json { "appId", "tokenUrl" }. Its secret is never shipped:
+ *    tokenUrl is a small exchange service that holds it and forwards to Pinterest (see the file).
+ * None: the row offers "Set up". Every app needs REDIRECT (below) as a redirect link at developers.pinterest.com.
  */
-const PINTEREST_CLIENT_ID = process.env.FILM_BOARD_PINTEREST_ID || "";
-const PINTEREST_CLIENT_SECRET = process.env.FILM_BOARD_PINTEREST_SECRET || "";
-const PINTEREST_TOKEN_URL = process.env.FILM_BOARD_PINTEREST_TOKEN_URL || "https://api.pinterest.com/v5/oauth/token";
+const PINTEREST_DEFAULT_TOKEN_URL = "https://api.pinterest.com/v5/oauth/token";
 const PINTEREST_API = "https://api.pinterest.com/v5";
 const SCOPES = "boards:read,pins:read";
 const SERVICE = "Film Board Pinterest";
 const ACCOUNT = "pinterest";
+const APP_SERVICE = "Film Board Pinterest App";
+/**
+ * Where Pinterest sends the browser back. Always this one link, whatever port Shutta runs on: the sign-in window
+ * catches it before anything loads, so it only has to match what the app at developers.pinterest.com lists.
+ */
+export const PINTEREST_REDIRECT = "http://localhost:3126/api/connectors/pinterest/done";
+
+let bundled; // electron/pinterest-app.json, read once
+const shipped = () => {
+  if (bundled !== undefined) return bundled;
+  try {
+    const d = JSON.parse(readFileSync(new URL("./pinterest-app.json", import.meta.url), "utf8"));
+    bundled = d?.appId ? { id: String(d.appId).trim(), secret: "", tokenUrl: String(d.tokenUrl || "").trim() || PINTEREST_DEFAULT_TOKEN_URL, by: "shutta" } : null;
+  } catch {
+    bundled = null;
+  }
+  return bundled;
+};
+let own; // undefined: not read yet; null: none; { id, secret }
+const ownApp = async () => {
+  if (own !== undefined) return own;
+  try {
+    const d = JSON.parse((await readSecret(APP_SERVICE, ACCOUNT)) ?? "null");
+    own = d?.id ? { id: String(d.id), secret: String(d.secret ?? "") } : null;
+  } catch {
+    own = null;
+  }
+  return own;
+};
+/** The app to sign in as, or null when none is set up. */
+async function pinApp() {
+  if (process.env.FILM_BOARD_PINTEREST_ID) return { id: process.env.FILM_BOARD_PINTEREST_ID, secret: process.env.FILM_BOARD_PINTEREST_SECRET || "", tokenUrl: process.env.FILM_BOARD_PINTEREST_TOKEN_URL || PINTEREST_DEFAULT_TOKEN_URL, by: "env" };
+  const o = await ownApp();
+  if (o) return { ...o, tokenUrl: PINTEREST_DEFAULT_TOKEN_URL, by: "own" };
+  return shipped();
+}
 
 let tokens; // undefined: not read yet; null: not connected; { access, refresh, expires, user }
 const loadTokens = async () => {
@@ -45,15 +85,17 @@ const saveTokens = async (t) => {
   await writeSecret(SERVICE, ACCOUNT, JSON.stringify(t));
 };
 
-/** Ask Pinterest's token endpoint (a code, or a refresh). */
+/** Ask Pinterest's token endpoint (a code, or a refresh), as the app that is set up. */
 async function tokenCall(fields) {
+  const pa = await pinApp();
+  if (!pa) throw Object.assign(new Error("Set up Pinterest first."), { status: 412 });
   const form = new URLSearchParams(fields);
-  if (!PINTEREST_CLIENT_SECRET) form.set("client_id", PINTEREST_CLIENT_ID);
+  if (!pa.secret) form.set("client_id", pa.id);
   const headers = { "content-type": "application/x-www-form-urlencoded" };
-  if (PINTEREST_CLIENT_SECRET) headers.authorization = `Basic ${Buffer.from(`${PINTEREST_CLIENT_ID}:${PINTEREST_CLIENT_SECRET}`).toString("base64")}`;
-  const r = await fetch(PINTEREST_TOKEN_URL, { method: "POST", headers, body: form });
+  if (pa.secret) headers.authorization = `Basic ${Buffer.from(`${pa.id}:${pa.secret}`).toString("base64")}`;
+  const r = await fetch(pa.tokenUrl, { method: "POST", headers, body: form });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok || !d.access_token) throw new Error(d.message || "Pinterest did not accept the sign-in.");
+  if (!r.ok || !d.access_token) throw new Error(/client|invalid_client|unauthor/i.test(`${d.message ?? ""} ${d.error ?? ""}`) ? "Pinterest did not accept the app ID and secret. Check them in Set up." : d.message || "Pinterest did not accept the sign-in.");
   return { access: d.access_token, refresh: d.refresh_token ?? fields.refresh_token ?? null, expires: Date.now() + (Number(d.expires_in) || 2592000) * 1000 };
 }
 
@@ -79,22 +121,28 @@ async function pinterest(pathAndQuery) {
   return d;
 }
 
-const redirectUri = (port) => `http://localhost:${port}/api/connectors/pinterest/done`;
-
 /**
  * Pinterest's own sign-in page in a Shutta window (its own private storage, like Cosmos's). Authorization code with
  * PKCE and a state check; the window catches the way back to the local route and closes by itself.
  */
-async function connectPinterest(port) {
+let signingIn = null; // the one sign-in window while it is open
+function connectPinterest() {
+  signingIn ??= signInPinterest().finally(() => (signingIn = null));
+  return signingIn;
+}
+async function signInPinterest() {
   const { BrowserWindow } = await import("electron");
+  const pa = await pinApp();
+  if (!pa) throw Object.assign(new Error("Set up Pinterest first."), { status: 412 });
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("hex");
-  const back = redirectUri(port);
+  const back = PINTEREST_REDIRECT;
   const auth = new URL("https://www.pinterest.com/oauth/");
-  for (const [k, v] of Object.entries({ client_id: PINTEREST_CLIENT_ID, redirect_uri: back, response_type: "code", scope: SCOPES, state, code_challenge: challenge, code_challenge_method: "S256" })) auth.searchParams.set(k, v);
+  for (const [k, v] of Object.entries({ client_id: pa.id, redirect_uri: back, response_type: "code", scope: SCOPES, state, code_challenge: challenge, code_challenge_method: "S256" })) auth.searchParams.set(k, v);
   const code = await new Promise((resolve, reject) => {
-    const win = new BrowserWindow({ width: 900, height: 780, title: "Connect Pinterest", webPreferences: { partition: "persist:pinterest" } });
+    const win = new BrowserWindow({ width: 900, height: 780, title: "Connect Pinterest", center: true, autoHideMenuBar: true, backgroundColor: "#ffffff", webPreferences: { partition: "persist:pinterest" } });
+    win.on("page-title-updated", (e) => e.preventDefault());
     let done = false;
     const finish = (err, value) => {
       if (done) return;
@@ -125,10 +173,48 @@ async function connectPinterest(port) {
   return pinterestState();
 }
 
+/**
+ * Where Pinterest stands: `available` once an app is set up (`app`: "own" when it is the user's own, set up in
+ * Connectors, "shutta" when it is the one Shutta ships), `redirect` the link the app must list.
+ */
 async function pinterestState() {
-  if (!PINTEREST_CLIENT_ID) return { available: false, connected: false, user: null };
+  const pa = await pinApp();
+  if (!pa) return { available: false, connected: false, user: null, app: null, redirect: PINTEREST_REDIRECT };
   const t = await loadTokens();
-  return { available: true, connected: !!t, user: t?.user ?? null };
+  return { available: true, connected: !!t, user: t?.user ?? null, app: pa.by === "own" ? "own" : "shutta", redirect: PINTEREST_REDIRECT };
+}
+
+/**
+ * Pinterest's developer site in a Shutta window, for the one-time setup: the user signs in there and makes an app.
+ * The same private storage as the sign-in window, so Connect afterwards finds them signed in already.
+ */
+let devWin = null;
+async function openPinterestSetup() {
+  const { BrowserWindow, shell } = await import("electron");
+  if (devWin && !devWin.isDestroyed()) return void devWin.focus();
+  devWin = new BrowserWindow({ width: 1180, height: 860, minWidth: 900, title: "Set up Pinterest", center: true, autoHideMenuBar: true, backgroundColor: "#ffffff", webPreferences: { partition: "persist:pinterest" } });
+  devWin.on("page-title-updated", (e) => e.preventDefault());
+  devWin.on("closed", () => (devWin = null));
+  // Pinterest's own pages stay here; anything else opens in the browser
+  devWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/([\w-]+\.)*(pinterest\.com|pinimg\.com)\//.test(url)) return { action: "allow" };
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  void devWin.loadURL("https://developers.pinterest.com/apps/");
+}
+
+/** Save the user's own Pinterest app (its ID and secret, as Pinterest shows them) in the Keychain. */
+async function setPinApp({ id, secret }) {
+  const i = String(id ?? "").trim();
+  const sec = String(secret ?? "").trim();
+  if (!/^\d{4,}$/.test(i)) throw new Error("The app ID is the number Pinterest shows on the app's page.");
+  if (sec.length < 8 || /\s/.test(sec)) throw new Error("Paste the app secret as Pinterest shows it.");
+  await writeSecret(APP_SERVICE, ACCOUNT, JSON.stringify({ id: i, secret: sec }));
+  own = { id: i, secret: sec };
+  // tokens made with another app do not work with this one
+  tokens = null;
+  await removeSecret(SERVICE, ACCOUNT);
 }
 
 /** The picture sizes Pinterest gives, largest last. */
@@ -192,7 +278,7 @@ export async function bringPins(ids, bringMedia) {
 }
 
 /** /api/connectors…, for this Mac only (server.mjs checks that). `res` is used only for the redirect page. */
-export async function connectorsApi(req, res, url, { reply, body, port }) {
+export async function connectorsApi(req, res, url, { reply, body }) {
   const p = url.pathname;
   const json = async () => JSON.parse((await body(req)).toString("utf8") || "{}");
   try {
@@ -207,8 +293,8 @@ export async function connectorsApi(req, res, url, { reply, body, port }) {
     }
     if (p === "/api/connectors/pinterest") {
       if (req.method === "POST") {
-        if (!PINTEREST_CLIENT_ID) return reply(400, { error: "Pinterest is coming soon." });
-        return reply(200, await connectPinterest(port));
+        if (!(await pinApp())) return reply(412, { error: "Set up Pinterest first." });
+        return reply(200, await connectPinterest());
       }
       if (req.method === "DELETE") {
         tokens = null;
@@ -217,6 +303,21 @@ export async function connectorsApi(req, res, url, { reply, body, port }) {
         const { session } = await import("electron");
         await session.fromPartition("persist:pinterest").clearStorageData();
         return reply(200, await pinterestState());
+      }
+      return reply(200, await pinterestState());
+    }
+    // the one-time setup: open the developer site, then save the app's ID and secret (DELETE forgets the app)
+    if (p === "/api/connectors/pinterest/setup" && req.method === "POST") {
+      await openPinterestSetup();
+      return reply(200, { ok: true, redirect: PINTEREST_REDIRECT });
+    }
+    if (p === "/api/connectors/pinterest/app") {
+      if (req.method === "POST") await setPinApp(await json());
+      if (req.method === "DELETE") {
+        own = null;
+        tokens = null;
+        await removeSecret(APP_SERVICE, ACCOUNT);
+        await removeSecret(SERVICE, ACCOUNT);
       }
       return reply(200, await pinterestState());
     }
