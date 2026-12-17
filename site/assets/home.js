@@ -75,6 +75,15 @@
     const esc = scene.querySelector(".hs-esc");
     const head = scene.querySelector(".hs-head");
     const time = scene.querySelector(".hs-time");
+    const sayEl = root.querySelector(".hs-say");
+    // the caption under the scene: names the step that is happening now
+    const say = (text) => {
+      if (sayEl.textContent === text) return;
+      sayEl.classList.remove("in");
+      void sayEl.offsetWidth;
+      sayEl.textContent = text;
+      sayEl.classList.add("in");
+    };
 
     // where things sit, in the scene's own 1200 x 680
     const DUR = [1.8, 2.2, 2.0, 1.6, 2.2, 1.8, 2.4, 2.4];
@@ -84,7 +93,9 @@
     const LANE = { x: 136, w: 1008, y: 439, h: 64 };
     const SEC = { board: [50, 80, 760, 242], film: [330, 46, 540, 304] };
     const place = {
-      strip: (n) => [230 + startOf(n) * 740 + 1, 270, (DUR[n] / T) * 740 - 2, 62],
+      strip: (n) => (gapped
+        ? [230 + startOf(n) * (740 - 7 * 10) + n * 10, 270, (DUR[n] / T) * (740 - 70), 62]
+        : [230 + startOf(n) * 740, 270, (DUR[n] / T) * 740 + 0.5, 62]),
       board: (n) => [50 + 18 + (n % 4) * 184, 80 + 18 + Math.floor(n / 4) * 109, 172, 97],
       film: (n) => [LANE.x + startOf(n) * LANE.w + 1.5, LANE.y, (DUR[n] / T) * LANE.w - 3, LANE.h],
     };
@@ -93,6 +104,7 @@
     // a hit on every cut, in the timeline; the cut marks the breakdown finds
     const hits = scene.querySelector(".hs-hits");
     const cuts = scene.querySelector(".hs-cuts");
+    const marks = scene.querySelector(".hs-hitmarks");
     cuts.appendChild(document.createElement("b"));
     CUTS.forEach((c) => {
       const h = document.createElement("i");
@@ -100,18 +112,24 @@
       hits.appendChild(h);
       const k = document.createElement("i");
       k.style.left = `${c * 100}%`;
-      k.style.setProperty("--d", `${c * 0.9}s`);
+      k.style.setProperty("--d", `${0.15 + c * 1.5}s`);
       cuts.appendChild(k);
+      const m = document.createElement("i");
+      m.style.left = `${c * 100}%`;
+      m.style.setProperty("--q", String(marks.children.length));
+      marks.appendChild(m);
     });
 
     let mode = "";
+    let gapped = false;
     const setMode = (m, snap) => {
       if (snap) scene.classList.add("snap");
+      const mode0 = mode;
       mode = m;
       scene.dataset.mode = m;
       put(sec, m === "film" ? SEC.film : SEC.board);
       shots.forEach((s, n) => {
-        s.style.setProperty("--dl", `${(m === "film" || m === "board" ? n : 7 - n) * 0.045}s`);
+        s.style.setProperty("--dl", `${(m === "film" || m === "board" ? n : 7 - n) * (m === "board" && mode0 === "strip" ? 0.09 : 0.045)}s`);
         put(s, place[m](n));
       });
       if (snap) { void scene.offsetWidth; scene.classList.remove("snap"); }
@@ -135,7 +153,10 @@
       cur.classList.toggle("on", on);
       if (snap) { void cur.offsetWidth; cur.style.transition = ""; }
     };
+    const unlight = () => shots.forEach((s) => s.classList.remove("lit"));
     const quiet = () => {
+      unlight();
+      ["hits", "sweep"].forEach((f) => flag(f, false));
       stopFilm();
       esc.classList.remove("on", "press");
       cur.classList.remove("click");
@@ -157,32 +178,41 @@
           status.textContent = "Finding the cuts";
           lvid.pause();
           try { lvid.currentTime = 0; } catch {}
+          gapped = false;
           setMode("paste");
           playhead(0);
+          say("Paste a link from anywhere");
         },
         at: [
           ...LINKS.map((_, k) => [200 + k * 250, () => pasteLink(k)]),
-          [2450, () => { flag("link-on", true); play(lvid); }],
+          [2450, () => { flag("link-on", true); play(lvid); say("Shutta finds the film"); }],
         ],
       },
       {
-        ms: 5000,
+        // spread over the whole stage: cuts found one by one, the film splits into shots, they fly onto the board,
+        // the sound splits into voice, music and effects, the hits light up on the cuts, then a playhead runs through
+        // the sound and lights each shot as it passes
+        ms: 8600,
         enter() {
           quiet();
           if (!field.classList.contains("has")) pasteLink(LINKS.length - 1);
-          flag("link-on", true);
-          flag("split", false);
+          ["link-on"].forEach((f) => flag(f, true));
+          ["split", "found", "cutting"].forEach((f) => flag(f, false));
+          status.textContent = "Finding the cuts";
           play(lvid);
-          if (mode !== "strip") setMode("strip", mode !== "paste");
+          gapped = false;
+          setMode("strip", mode !== "paste");
           flag("snd", true);
-          flag("cutting", false);
           void scene.offsetWidth;
           flag("cutting", true);
+          say("It finds every cut");
         },
         at: [
-          [850, found],
-          [1150, () => { lvid.pause(); setMode("board"); }],
-          [1600, () => flag("split", true)],
+          [1900, () => { gapped = true; setMode("strip"); found(); say("8 shots"); }],
+          [2700, () => { lvid.pause(); setMode("board"); say("Every shot lands on your board"); }],
+          [3900, () => { flag("split", true); say("The sound splits into voice, music and effects"); }],
+          [5300, () => { flag("hits", true); say("A sound hit on every cut"); }],
+          [6300, () => { flag("sweep", true); }],
         ],
       },
       {
@@ -194,13 +224,14 @@
           try { film.currentTime = 0; } catch {}
           cursor(false, 980, 620, true);
           playhead(0);
+          say("Double-click the section");
         },
         at: [
           [80, () => cursor(true, 980, 620)],
           [180, () => cursor(true, 600, 210)],
           [900, () => sec.classList.add("hot")],
           [1050, () => { cur.classList.remove("click"); void cur.offsetWidth; cur.classList.add("click"); }],
-          [1450, () => { cursor(false); sec.classList.remove("hot"); setMode("film"); }],
+          [1450, () => { cursor(false); sec.classList.remove("hot"); setMode("film"); say("It plays as a film, the shots become the timeline"); }],
           [1950, () => startFilm(0)],
         ],
       },
@@ -211,6 +242,7 @@
           sec.classList.remove("hot");
           ["snd", "split", "cutting", "link-on"].forEach((f) => flag(f, false));
           if (mode !== "film") { setMode("film", true); startFilm(6.2); }
+          say("Esc: the shots go back to the board");
         },
         at: [
           [200, () => esc.classList.add("on")],
@@ -247,6 +279,10 @@
         while (fired < st.at.length && st.at[fired][0] <= t) st.at[fired++][1]();
         tabs[step].style.setProperty("--p", String(Math.min(1, t / st.ms)));
         if (mode === "film" && film.classList.contains("on")) playhead(film.currentTime || 0);
+        if (step === 1 && scene.classList.contains("sweep")) {
+          const f = Math.min(1, (t - 6300) / 2100);
+          shots.forEach((s, n) => s.classList.toggle("lit", f >= startOf(n) && f < startOf(n) + DUR[n] / T));
+        }
         if (t >= st.ms) show((step + 1) % STAGES.length);
       }
       requestAnimationFrame(tick);
