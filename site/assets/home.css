@@ -41,7 +41,7 @@ body.home > .dots { z-index: -1; }
 
 /* ---- Hero ---- */
 .home .hero { padding: 60px 0 10px; }
-.home .hero h1 { font-size: clamp(44px, 7.2vw, 84px); line-height: 0.98; letter-spacing: -0.035em; font-weight: 550; }
+.home .hero h1 { font-size: clamp(40px, 6.4vw, 80px); line-height: 1; letter-spacing: -0.035em; font-weight: 550; max-width: 1000px; }
 .home .hero .sub { max-width: 600px; font-size: 18px; color: var(--fl-ink-2); }
 .home .eyebrow { background: var(--fl-float); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: inset 0 0 0 1px var(--fl-ring); }
 

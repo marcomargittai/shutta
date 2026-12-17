@@ -1,6 +1,6 @@
 # Shutta
 
-> Shutta is a free, open source Mac app (Apple Silicon, AGPL-3.0) where the board is the film. Shots, clips, stills and references sit on one canvas; double-clicking a section plays it as a film with a timeline under it, and moving cards on the board changes the cut. Draw on anything with the pen and Claude makes the change. Wire cards together to make missing pictures, clips and sound (GPT Image, Higgsfield, Kling, ElevenLabs on the user's own keys), edit pictures on the board, take any film or ad apart into shots and sound layers (YouTube, Vimeo, Instagram, TikTok, X or a file), and cut in a full editor. Runs on the user's Mac; projects live in ~/Documents/Shutta.
+> Shutta is a free, open source Mac app (Apple Silicon, AGPL-3.0): Figma, ElevenLabs and CapCut in one board. Shots, clips, stills and references sit on one canvas; double-clicking a section plays it as a film with a timeline under it, and moving cards on the board changes the cut. Draw on anything with the pen and Claude makes the change. Wire cards together to make missing pictures, clips and sound (GPT Image, Higgsfield, Kling, ElevenLabs on the user's own keys), edit pictures on the board, take any film or ad apart into shots and sound layers (YouTube, Vimeo, Instagram, TikTok, X or a file), and cut in a full editor. Runs on the user's Mac; projects live in ~/Documents/Shutta.
 
 ## Install (for coding agents)
 
