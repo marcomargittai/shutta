@@ -88,3 +88,17 @@ Not found as separate files: Higgsfield wordmark, Cursor/ElevenLabs/Pinterest wo
 ## 5. Signature (in /Users/marcomargittai/Developer/shutta/site/assets/)
 
 signature.svg: Marco's signature, traced from signature-src.webp (his own ink, flattened onto white, cropped, potrace) plus eight centerline pen strokes in a mask for the write-on animation. signature-src.webp is the source only; do not deploy it.
+
+## 5. App captures (round 5): media/app/
+
+Real captures of Shutta (installed build of 17 Dec 2026, dark theme) on a demo board "Night ride" made only from the Mixkit clips above (section 2): never Marco's own boards. Captured without touching the user's app: Shutta's own server run under plain Node on a scratch data folder, shown in a hidden Electron window at 1440x900, 2x, driven over the DevTools protocol (screenshots and screencast frames, turned into video with their real timing).
+
+| File | What it shows | Size |
+|---|---|---|
+| board-to-film.mp4 (+ .jpg poster, -sm.mp4 for phones) | 15 s: the board, a double-click on a shot, the cards fly into a timeline, the film plays on the board, Esc, they fly home | 1440x868, 0.9 MB (phone 0.24 MB) |
+| board.jpg | The Night ride section (8 shots) and the Look section (4 references, 4 swatches), cropped | 2240x660 |
+| edit-mode.jpg | Night ride playing as a film on the board, timeline under it, Look dimmed beside it | 2240x1244 |
+| pen.mp4 (+ pen-start.jpg poster, pen.jpg) | The living pen picked up from its corner circles a picture; the pill "Describe the change", Run (pen.jpg: with "Make this one at dusk, rain on the road" typed in) | 1200x920, 0.3 MB |
+| editor.jpg | The picture editor open on a picture (Replace, Retouch, Relight, Select, Adjust sliders) | 1400x1240 |
+
+To redo them after the app changes, rebuild the demo board and capture again; the coded animations (Make, Take any film apart) live in index.html, home.css and home.js. media/film.mp4 and film-sm.mp4 are no longer used by the homepage.

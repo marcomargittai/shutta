@@ -2,6 +2,42 @@
 
 Shutta is free and open source (AGPL-3.0, https://github.com/marcomargittai/shutta). No paid plan. The site also shows who made it: Marco Margittai.
 
+## Round 5 (17 Dec 2026): "Your board is your film"
+
+The app moved past the old story (take films apart, then make your own). Its core now is that board and cut are one: a section on the board plays as a film with the timeline under it, the living pen sends marks to Claude, cards make the next card through wires. The homepage was rebuilt around that. The old 4-step story (paste, shots, make, cut) and the "One app" and "Time" sections are gone; breaking films down is one section further down.
+
+**Look:** the page is drawn like the app's board after ElevenLabs Flows: the dotted ground (#0f0f10) to the edges, the top bar as two floating blurred groups (logo left; GitHub and the button right), media in rounded sections. Greys only, colour from the footage. Styles in `assets/home.css`, motion in `assets/home.js`; the other pages keep `assets/site.css`.
+
+**Visuals, a mix:** real captures of the app (dark theme, demo board "Night ride" made from the site's own Mixkit clips, never Marco's own boards) plus small coded animations. See media/ASSETS.md section 5.
+
+**Hero**
+- Eyebrow: Free · Open source, for Mac
+- Headline: **Your board is your film.**
+- Subline: Put your shots, clips and references on one canvas. Double-click a section and it plays as a film, with the timeline right under it. Draw on anything and Claude does the rest.
+- The one button and the trust row, as before.
+- Under it: the real recording (media/app/board-to-film.mp4): board, double-click, the cards fly into a timeline and it plays, Esc, they fly home. Three pills under it light up with the recording: Shots on the board / Double-click: it is a film / Esc: cards fly home.
+
+**One canvas** ("From the first idea to the final cut, in one place.")
+1. Collect everything for one film. (board still, full width)
+2. Double-click a section. It plays. (edit mode still, full width)
+3. Draw what you want. Claude does it. (pen recording: the pen circles a shot, "Make this one at dusk, rain on the road", Run)
+
+**Make the shots you are missing.** Coded: a shot card and a Prompt card wire into a made Picture (GPT Image 2), which wires into a Clip (Kling 3.0 Pro, 5 s) as its start frame; role tags on the wires; the made cards shimmer then fill; the clip plays real footage. Four boxes: Pictures, Clips, Sound, Your keys.
+
+**Fix a picture without leaving the board.** Picture editor still.
+
+**Take any film apart.** Coded: the film strip, a scan finds the cuts, Voice/Music/Effects lanes, four shot cards with length and a line each.
+
+**A real editor underneath.** Six tiles: Layers and keyframes, Captions from the words, Isolate a sound, Reframe to 9:16, Review, Skills.
+
+**Yours, on your Mac.** Your files stay here / Your own Claude / Exports on your Mac.
+
+Then, kept: Free and open source, Support, About (last paragraph now says "one canvas where the board is the film"), FAQ (the "Do I need Claude" answer says the pen and the chat need Claude), and the close "Start your first film."
+
+---
+
+## Before round 5 (kept for the record)
+
 ## Hero
 
 **Eyebrow:** Free · Open source, for Mac (links to support.html)
