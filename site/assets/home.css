@@ -36,6 +36,8 @@ body.home > .dots { z-index: -1; }
 .home .top .brand { padding: 8px 14px 8px 10px; }
 .home .top-r { padding: 5px; gap: 6px; }
 .home .top-r .gh { box-shadow: none; background: transparent; }
+/* nested corners: the group is 12 px round with 5 px padding, so what sits in it is 7 px round */
+.home .top-r .gh, .home .top-r .cta { border-radius: 7px; }
 .home .top-r .gh:hover { background: rgba(255, 255, 255, 0.07); }
 .home main { padding-top: 76px; }
 

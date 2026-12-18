@@ -25,23 +25,8 @@ const SOCIAL = { linkedin: LINKEDIN_URL, instagram: INSTAGRAM_URL, x: X_URL };
 document.querySelectorAll("[data-social]").forEach((a) => (a.href = SOCIAL[a.getAttribute("data-social")] || "#"));
 document.querySelectorAll("[data-year]").forEach((el) => (el.textContent = String(new Date().getFullYear())));
 
-// ---- The one call to action: "Copy prompt for Claude", with a chevron to pick Claude, Cursor or Codex. ----
-// The pick is remembered (localStorage) and shared by every such button on the page.
-const AGENTS = {
-  claude: { name: "Claude", logo: "assets/logos/claude-mark.svg", where: "Paste it into Claude Code" },
-  cursor: { name: "Cursor", logo: "assets/logos/cursor.svg", where: "Paste it into Cursor's agent" },
-  codex: { name: "Codex", logo: "assets/logos/openai.svg", where: "Paste it into Codex" },
-};
-let agent = "claude";
-try { if (AGENTS[localStorage.getItem("shutta-agent")]) agent = localStorage.getItem("shutta-agent"); } catch {}
+// ---- The one call to action: "Copy prompt", with the marks of the agents it works in (Claude Code, Codex, Cursor). ----
 const ctas = [...document.querySelectorAll("[data-cta]")];
-function paintAgent() {
-  for (const c of ctas) {
-    if (!c.classList.contains("done")) c.querySelector(".cta-label").textContent = c.hasAttribute("data-short") ? "Copy prompt" : `Copy prompt for ${AGENTS[agent].name}`;
-    c.querySelector(".cta-logo").src = AGENTS[agent].logo;
-    c.querySelectorAll("[data-agent]").forEach((b) => b.setAttribute("aria-checked", String(b.getAttribute("data-agent") === agent)));
-  }
-}
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -60,52 +45,17 @@ async function copyText(text) {
     return ok;
   }
 }
-const closeMenus = (except) => ctas.forEach((c) => {
-  if (c === except) return;
-  c.classList.remove("open");
-  c.querySelector(".cta-more").setAttribute("aria-expanded", "false");
-});
 for (const c of ctas) {
-  const main = c.querySelector(".cta-main");
-  const more = c.querySelector(".cta-more");
   const label = c.querySelector(".cta-label");
   let timer = 0;
-  main.addEventListener("click", async () => {
+  c.querySelector(".cta-main").addEventListener("click", async () => {
     const ok = await copyText(INSTALL_PROMPT);
     c.classList.toggle("done", ok);
-    label.textContent = ok ? (c.hasAttribute("data-short") ? "Copied" : `Copied. ${AGENTS[agent].where}`) : "Copy failed, try again";
+    label.textContent = ok ? (c.hasAttribute("data-short") ? "Copied" : "Copied. Paste it into your agent") : "Copy failed, try again";
     clearTimeout(timer);
-    timer = setTimeout(() => { c.classList.remove("done"); paintAgent(); }, 4000);
-  });
-  more.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = !c.classList.contains("open");
-    closeMenus(c);
-    c.classList.toggle("open", open);
-    more.setAttribute("aria-expanded", String(open));
-    if (open) c.querySelector(`[data-agent="${agent}"]`).focus({ preventScroll: true });
-  });
-  c.querySelectorAll("[data-agent]").forEach((b) =>
-    b.addEventListener("click", () => {
-      agent = b.getAttribute("data-agent");
-      try { localStorage.setItem("shutta-agent", agent); } catch {}
-      paintAgent();
-      closeMenus();
-      more.focus({ preventScroll: true });
-    }),
-  );
-  c.querySelector(".cta-menu").addEventListener("keydown", (e) => {
-    const items = [...c.querySelectorAll("[data-agent]")];
-    const i = items.indexOf(document.activeElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
-    }
+    timer = setTimeout(() => { c.classList.remove("done"); label.textContent = "Copy prompt"; }, 4000);
   });
 }
-document.addEventListener("click", (e) => { if (!e.target.closest("[data-cta]")) closeMenus(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenus(); });
-paintAgent();
 
 // ---- GitHub: the live star count, only once there are 50 or more; else "Star on GitHub". ----
 (async () => {

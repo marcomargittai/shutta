@@ -107,7 +107,6 @@ p { margin: 0; }
 .drawer.open .drawer-body > * + * { transition-delay: .18s; }
 .cta.wide { display: flex; width: 100%; height: 48px; }
 .cta.wide .cta-main { flex: 1; justify-content: center; }
-.cta.wide .cta-menu { left: 0; right: 0; }
 html.locked, html.locked body { overflow: hidden; }
 
 /* ---------- Buttons ---------- */
@@ -138,30 +137,26 @@ a.eyebrow:hover { color: var(--ink); background: var(--surface-2); }
 .hero-cta.left { justify-content: flex-start; margin-top: 30px; }
 .cta { position: relative; display: inline-flex; align-items: stretch; height: 46px; border-radius: 999px; background: var(--ink); color: var(--on-ink); }
 .cta button { border: 0; background: transparent; color: inherit; font: 500 15px/1 var(--sans); cursor: pointer; display: inline-flex; align-items: center; }
-.cta-main { gap: 9px; padding: 0 16px 0 20px; border-radius: 999px 0 0 999px; white-space: nowrap; transition: background-color .15s; }
-.cta-more { width: 40px; justify-content: center; border-radius: 0 999px 999px 0; box-shadow: inset 1px 0 0 rgba(0,0,0,.14); transition: background-color .15s; }
-.cta-main:hover, .cta-more:hover, .cta-more[aria-expanded="true"] { background: rgba(0,0,0,.07); }
+.cta-main { gap: 10px; padding: 0 22px 0 10px; border-radius: inherit; white-space: nowrap; transition: background-color .15s; }
+.cta-main:hover { background: rgba(0,0,0,.07); }
 .cta-main:active { transform: scale(.98); }
-.cta-logo { width: 16px; height: 16px; }
-.cta-ok { display: none; width: 16px; height: 16px; }
-.cta.done .cta-logo { display: none; }
+/* the agents' marks, overlapping like a row of avatars: each on its own disc with a ring of the button's colour */
+.cta-logos { display: inline-flex; align-items: center; }
+.cta-logos i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #e4e4e1; box-shadow: 0 0 0 2px var(--ink); }
+.cta-logos i + i { margin-left: -7px; }
+.cta-logos img { width: 15px; height: 15px; }
+.cta-ok { display: none; width: 16px; height: 16px; margin-left: 8px; }
+.cta.done .cta-logos { display: none; }
 .cta.done .cta-ok { display: block; }
-.cta-more svg { width: 15px; height: 15px; transition: transform .2s var(--ease); }
-.cta-more[aria-expanded="true"] svg { transform: rotate(180deg); }
-.cta-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 100%; padding: 4px; border-radius: 14px; background: #1d1d1d; box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-2); display: grid; gap: 2px; text-align: left;
-  opacity: 0; visibility: hidden; transform: translateY(-4px) scale(.97); transform-origin: top right; transition: opacity .16s var(--ease), transform .2s var(--ease), visibility 0s .2s; }
-.cta.open .cta-menu { opacity: 1; visibility: visible; transform: none; transition: opacity .16s var(--ease), transform .2s var(--ease); }
-.cta-menu button { height: 40px; padding: 0 12px; gap: 10px; border-radius: 10px; color: var(--ink-body); font-size: 14px; }
-.cta-menu button:hover, .cta-menu button:focus-visible { background: rgba(255,255,255,.07); color: var(--ink); }
-.cta-menu img { width: 15px; height: 15px; }
-.cta-menu .tick { width: 14px; height: 14px; margin-left: auto; opacity: 0; }
-.cta-menu [aria-checked="true"] { color: var(--ink); }
-.cta-menu [aria-checked="true"] .tick { opacity: 1; }
+.cta.done .cta-main { padding-left: 18px; }
 .cta.small { height: 34px; }
 .cta.small button { font-size: 13px; }
-.cta.small .cta-main { padding: 0 11px 0 14px; gap: 7px; }
-.cta.small .cta-more { width: 32px; }
-.cta.small .cta-logo, .cta.small .cta-ok { width: 14px; height: 14px; }
+.cta.small .cta-main { padding: 0 14px 0 5px; gap: 7px; }
+.cta.small .cta-logos i { width: 24px; height: 24px; }
+.cta.small .cta-logos i + i { margin-left: -6px; }
+.cta.small .cta-logos img { width: 13px; height: 13px; }
+.cta.small .cta-ok { width: 14px; height: 14px; }
+.cta.small.done .cta-main { padding-left: 12px; }
 
 /* Marco's socials: icon buttons, 44 px to tap */
 .socials { display: flex; gap: 2px; margin: 8px 0 0 -12px; }
@@ -866,7 +861,7 @@ footer a:hover { color: var(--ink); }
 @media (max-width: 720px) {
   .top-r { display: none; }
   .burger { display: block; }
-  .trust { gap: 14px 0; margin-top: 22px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 360px; }
+  .trust { gap: 14px 22px; margin-top: 22px; max-width: 360px; }
   .trust li { justify-content: center; font-size: 13px; gap: 6px; }
   .trust img { height: 14px; }
   .trust img.wm { height: 15px; }

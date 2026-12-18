@@ -59,7 +59,7 @@ Then, kept: Free and open source, Support, About (last paragraph now says "one c
 
 Why 1: it covers analysis and making in seven words, it is concrete (a film, apart, your own), and the subline fills in the how (prompts, sound split, AI shots, Claude) plus free and local.
 
-**One call to action, everywhere (nav top right, hero, closing, Install page):** a split pill. Left: the real Claude mark and "Copy prompt for Claude". Right: a chevron that opens a small dropdown with Claude (default, checked), Cursor and Codex, each with its mark. Picking one makes it "Copy prompt for Cursor" (or Codex) on every button and is remembered (localStorage). A click copies the install prompt and shows "Copied" with a check for 2 s. No prompt text, code box, tabs or hint line on the page.
+**One call to action, everywhere (nav top right, hero, closing, Install page):** one pill, "Copy prompt", with the marks of Claude, Codex and Cursor overlapping on its left (each on a small disc), so it reads as the same prompt for every agent. No dropdown, no "for Claude". A click copies the install prompt; the label turns to "Copied. Paste it into your agent" ("Copied" in the nav) for 4 s. In the nav group (12 px corners, 5 px padding) the button and GitHub link have 7 px corners so the curves nest.
 
 - The prompt, exact (only in `INSTALL_PROMPT`, assets/site.js): `Install Shutta on this Mac by following https://github.com/marcomargittai/shutta/blob/main/INSTALL-AGENT.md`
 - There is no app download. Install is only through the prompt (the code is on GitHub). download.html is now a short "Install Shutta" page with the same button; `site/llms.txt` points agents to INSTALL-AGENT.md.
