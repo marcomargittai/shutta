@@ -20,7 +20,8 @@ import { reframeEdit } from "./smart";
 import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, peaksOf, releaseVideos, retryBreakdown, saveLines, setVideoHost, soundFile, spriteCell, spriteOf, spriteReady, spriteUrl } from "./media";
 import { base, clamp, defaultEdit, end, fileUrl, FPS, fromDb, liftLayers, once, pieceIsPic, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
 import { CODE_FX, LOOKS, MOVES, Picture, type Grade, type TextCard, type Transform } from "./gl";
-import { exportCut, sizeOf } from "./render";
+import { sizeOf } from "./render";
+import { exporting, startExport, useExportJob } from "./exportJob";
 import { CaptionFiles, ScriptPanel } from "./Words";
 import { success } from "../Support";
 import { caption } from "./scene";
@@ -3026,8 +3027,7 @@ export function Studio({
   const [laneName, setLaneName] = useState<{ id: string; x: number; y: number; name: string } | null>(null);
   const [toastMsg, setToast] = useState("");
   const [toastAct, setToastAct] = useState<{ label: string; run: () => void } | null>(null);
-  const [exporting, setExporting] = useState<number | null>(null);
-  const stopExport = useRef<AbortController | null>(null);
+  const job = useExportJob();
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   // comments: C (or the Comment button) pins one on the picture at the playhead; they live in the edit, for Claude too
@@ -4173,29 +4173,19 @@ export function Studio({
   };
   const exportFilm = async () => {
     const e = eng.current;
-    if (!e) return;
+    if (!e || exporting()) return;
     e.pause();
     setExportMenu(false);
     const o = exportOpts;
     const part = o.range && e.range ? { from: e.range[0], to: e.range[1] } : {};
-    setBusy("Exporting the film");
-    setExporting(0);
-    const ab = (stopExport.current = new AbortController());
-    try {
-      const j = await exportCut(board, `${tab.name} edit`, { ...e.edit, length: e.length, main: e.main }, (f) => (setExporting(f), setBusy(`Exporting the film · ${Math.round(f * 100)}%`)), ab.signal, { format: o.format, side: o.side, quality: o.quality, ...part });
-      const dur = part.to != null ? part.to - part.from! : e.length;
-      if (o.board) onBoard({ kind: "clip", film: j.src, name: `${tab.name} edit`, in: 0, dur, src: j.src });
-      const reveal = { label: "Show in Finder", run: () => void fetch(`/api/reveal?path=${encodeURIComponent(j.src)}`, { method: "POST" }) };
-      toast(o.board ? "Exported, and on the board" : "Exported", reveal);
-      success("export");
-      if (!o.board) reveal.run();
-    } catch (err) {
-      toast(ab.signal.aborted ? "Export stopped" : String((err as Error).message ?? err));
-    } finally {
-      setBusy("");
-      setExporting(null);
-      stopExport.current = null;
-    }
+    const dur = part.to != null ? part.to - part.from! : e.length;
+    const name = tab.name;
+    // runs on its own (src/studio/exportJob.ts): the Studio stays usable, closing it does not stop the export,
+    // and its progress shows in the export pill
+    const j = await startExport(name, [board, `${name} edit`, { ...e.edit, length: e.length, main: e.main }, undefined, undefined, { format: o.format, side: o.side, quality: o.quality, ...part }], dur);
+    if (!j?.src) return;
+    if (o.board) onBoard({ kind: "clip", film: j.src, name: `${name} edit`, in: 0, dur, src: j.src });
+    success("export");
   };
 
   // magnetic dividers: they stick to a few useful sizes
@@ -5361,9 +5351,9 @@ export function Studio({
           <button className="el-btn ghost" onClick={aspectMenu} title="The frame's shape" aria-haspopup="menu" disabled={!e}>
             <I n={ASPECTS.some(([n]) => n === aspectName) ? `ar-${aspectName}` : "aspect"} /> {aspectName}
           </button>
-          {web ? null : exporting != null ? (
-            <button className="el-btn primary" onClick={() => stopExport.current?.abort()} title="Stop the export">
-              Stop · {Math.round(exporting * 100)}%
+          {web ? null : job?.state === "running" ? (
+            <button className="el-btn primary" disabled title="Exporting: the pill at the top shows how far, and stops it">
+              Exporting · {Math.round(job.progress * 100)}%
             </button>
           ) : (
             <span className="stx-export" ref={exportRef}>

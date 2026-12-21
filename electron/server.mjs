@@ -1576,7 +1576,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         // Stop in the Studio closes the request: ffmpeg is stopped at once
         const stop = new AbortController();
         res.on("close", () => !res.writableEnded && stop.abort());
-        return reply(200, await exportEdit(data, board, edit, name, { ...(options ?? {}), signal: stop.signal }));
+        return reply(200, await exportEdit(data, board, edit, name, { ...(options ?? {}), signal: stop.signal, download: !guest }));
       } catch (err) {
         return reply(err.status ?? 500, { error: String(err.message ?? err) });
       }
@@ -1595,7 +1595,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
           if (guest && q.board !== guest.board) return reply(403, { error: "Not part of this invite" });
           const stop = new AbortController();
           res.on("close", () => !res.writableEnded && stop.abort());
-          return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name, { ...(q.options ?? {}), signal: stop.signal }));
+          return reply(200, await renderFinish(data, q.board, String(q.id ?? ""), q.edit, q.name, { ...(q.options ?? {}), signal: stop.signal, download: !guest }));
         }
         return reply(404, { error: "No such step" });
       } catch (err) {
@@ -1746,6 +1746,14 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       } catch (err) {
         return reply(err.status ?? 502, { error: String(err.message ?? err) });
       }
+    }
+    if (url.pathname === "/api/reveal-download" && req.method === "POST" && !guest) {
+      // an export's copy in ~/Downloads (src/studio/ExportPill.tsx): only files there
+      const dl = path.join(os.homedir(), "Downloads");
+      const f = path.resolve(String(url.searchParams.get("path") ?? ""));
+      if (!f.startsWith(dl + path.sep) || !existsSync(f)) return reply(404, { error: "Not in Downloads" });
+      reveal?.(f);
+      return reply(200, { ok: true });
     }
     const full = inside(data, url.searchParams.get("path") ?? "");
     if (!full) return reply(400, { error: "Path outside the data folder" });

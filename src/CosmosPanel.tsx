@@ -18,6 +18,20 @@ export type CosmosSeed = {
   /** the picture this search is about (no Cosmos id): the word results come back in order of how alike they look */
   pic?: { src: string; t?: number };
 };
+/** Pieces the user hid from Inspiration, for good (Cosmos and Pinterest, every search): by id and by picture. */
+const HIDDEN_KEY = "shutta:inspiration-hidden";
+const readHidden = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
+const writeHidden = (keys: string[]) => {
+  localStorage.setItem(HIDDEN_KEY, JSON.stringify(keys));
+  window.dispatchEvent(new Event(HIDDEN_KEY));
+};
 /** A small copy of a board file (thumbs.mjs), a film at its frame. */
 const thumbOf = (p: { src: string; t?: number }, w = 96) =>
   p.src.startsWith("/") ? p.src : `/files/${p.src}?w=${w}${p.t != null ? `&t=${p.t}` : ""}`;
@@ -105,7 +119,30 @@ export function CosmosPanel({
   /** this search sent the user's picture to Cosmos for the first time: one quiet line says so */
   const [toldSent, setToldSent] = useState(false);
   const [kind, setKind] = useState<Kind>(seed.kind);
-  const [items, setItems] = useState<Tile[]>([]);
+  const [allItems, setItems] = useState<Tile[]>([]);
+  const [hidden, setHidden] = useState(() => new Set(readHidden()));
+  /** the piece just hidden, for Undo */
+  const [justHid, setJustHid] = useState<Tile | null>(null);
+  useEffect(() => {
+    const on = () => setHidden(new Set(readHidden()));
+    window.addEventListener(HIDDEN_KEY, on);
+    return () => window.removeEventListener(HIDDEN_KEY, on);
+  }, []);
+  useEffect(() => {
+    if (!justHid) return;
+    const t = window.setTimeout(() => setJustHid(null), 8000);
+    return () => window.clearTimeout(t);
+  }, [justHid]);
+  const items = allItems.filter((t) => !hidden.has(t.id) && !(t.thumb && hidden.has(t.thumb)));
+  const hide = (t: Tile) => {
+    writeHidden([...new Set([...readHidden(), t.id, ...(t.thumb ? [t.thumb] : [])])].slice(-5000));
+    setPicked((p) => p.filter((x) => x !== t.id));
+    setJustHid(t);
+  };
+  const unhide = (t: Tile) => {
+    writeHidden(readHidden().filter((k) => k !== t.id && k !== t.thumb));
+    setJustHid(null);
+  };
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -507,6 +544,14 @@ export function CosmosPanel({
         {looking && !items.length ? <p className="cz-note">Looking at the picture…</p> : null}
         {here.pic && busy && !items.length && !looking ? <p className="cz-note">Matching by look…</p> : null}
         {!looking && !busy && !err && !items.length ? <p className="cz-note">{pins ? (pinQ ? "No pins found. Try other words." : "No pins here yet.") : here.id || here.q.trim() || here.words ? "Nothing found. Try other words." : "Search Cosmos in a few words."}</p> : null}
+        {justHid ? (
+          <p className="cz-note cz-hid">
+            Hidden for good.{" "}
+            <button type="button" onClick={() => unhide(justHid)}>
+              Undo
+            </button>
+          </p>
+        ) : null}
         <div className="cz-cols">
           {cols.map((col, i) => (
             <div key={i} className="cz-col">
@@ -528,6 +573,21 @@ export function CosmosPanel({
                     {t.video ? <video src={t.video} muted loop playsInline preload="none" /> : null}
                     {n >= 0 ? <span className="cz-n">{n + 1}</span> : null}
                     {t.dur ? <span className="cz-dur mono">{Math.round(t.dur)}s</span> : null}
+                    <button
+                      type="button"
+                      className="cz-hide"
+                      aria-label="Hide for good"
+                      title="Hide for good"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => e.stopPropagation()}
+                      onClick={(e) => (e.stopPropagation(), hide(t))}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 3l18 18" />
+                        <path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.6 6.6C3.6 8.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
+                        <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+                      </svg>
+                    </button>
                     {t.id.startsWith("pin:") && (!t.title || only === "pinterest") ? null : (
                       <button
                         className="cz-like"

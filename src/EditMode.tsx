@@ -31,7 +31,7 @@ import type { Node, View } from "./types";
 export type EditState = { host: string; phase: "enter" | "on" | "exit"; from: View; at: number; stay?: boolean };
 
 type Clip = { id: string; track: string; kind: string; film: string; in: number; dur: number; start: number; src?: string; speed?: number };
-type Eng = { edit: { clips: Clip[] }; head?: number; top?: number; shown?: boolean; mainBoxes?: () => { c: Clip; x: number; y: number; w: number; h: number }[]; dirty?: () => void };
+type Eng = { edit: { clips: Clip[] }; head?: number; top?: number; shown?: boolean; reshow?: () => void; mainBoxes?: () => { c: Clip; x: number; y: number; w: number; h: number }[]; dirty?: () => void };
 const engine = () => (window as unknown as { __studio?: Eng }).__studio;
 
 /** The film's frame on the board: the section's top, as wide as the section, the film's shape. */
@@ -133,7 +133,10 @@ export function EditMode({
   }, [area]);
 
   /* ---------- the camera ---------- */
+  /** Where edit mode last put the film (entering, Fit, Play): moving the board away from it is browsing (stageNow). */
+  const home = useRef<View | null>(null);
   const glide = (to: View, ms = MS) => {
+    home.current = to;
     cancelAnimationFrame(glideRaf.current);
     const from = now();
     if (reduced() || !area) return void setView(to);
@@ -255,7 +258,7 @@ export function EditMode({
   }, []); // eslint-disable-line
 
   /* ---------- the dim, in three stages read from what the user is doing (E1, S5, round 10):
-     - focus: the film is the point (Play, or the pointer on its frame). The rest of the board goes black.
+     - focus: the film is the point (Play, or a click on its frame; a click on the board around it ends it). The rest of the board goes black.
      - edit: the film is framed and worked on (the timeline, its panels). The board stays one dark, even level.
      - browse: the board is what is looked at: zoomed out so the frame is small, panned so it is off centre or partly
        out, the corner player, or another card selected. No dim.
@@ -263,8 +266,9 @@ export function EditMode({
   const undim = (on: boolean) => void document.body.classList.toggle("em-undim", on);
   useEffect(() => () => (undim(false), document.body.classList.remove("em-focus")), []);
   const stageRef = useRef<"focus" | "edit" | "browse">("edit");
-  const pointer = useRef<{ x: number; y: number } | null>(null);
-  const focusLeft = useRef(0);
+  /** The frame was clicked: focus holds until a click lands elsewhere on the board (round 11: clicks, not hover). */
+  const pinned = useRef(false);
+  const CHROME = ".st-tl, .st-lib, .el-rail, .fl-panel, .fl-group, .inspector, .sidebar, .em-back, [role=menu], [role=dialog]:not(.studio), .pop, .dw-pill";
   const stageNow = () => {
     if (!area || live.current.state.phase !== "on") return;
     const playing = !!(engine() as { playing?: boolean } | undefined)?.playing;
@@ -275,35 +279,36 @@ export function EditMode({
     // (looser to leave than to enter, so a small move at the edge does not flicker)
     const lax = was === "browse" ? 0.06 : 0;
     const vis = shown(s, free);
-    const size = Math.max(s.w / free.w, s.h / free.h);
-    const off = Math.max(Math.abs(s.x + s.w / 2 - (free.x + free.w / 2)) / free.w, Math.abs(s.y + s.h / 2 - (free.y + free.h / 2)) / free.h);
-    const away = out || vis < 0.85 + lax || size < 0.42 + lax || off > 0.15 - lax;
-    const other = !!area.querySelector(`.world > .node.selected:not([data-id="${CSS.escape(live.current.host.id)}"])`);
-    // the pointer on the frame itself (exactly its box: a card just outside it stays easy to pick), not on the
-    // Studio's chrome over it
-    const p = pointer.current;
-    let over = false;
-    if (p && !out && p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h) {
-      const t = document.elementFromPoint(p.x, p.y);
-      over = !t?.closest(".st-tl, .st-lib, .el-rail, .fl-panel, .fl-group, .inspector, .sidebar, .em-back, [role=menu], .pop");
-    }
-    let next: "focus" | "edit" | "browse" = playing && !out ? "focus" : away || other ? "browse" : over ? "focus" : "edit";
-    // leaving the frame: a beat before the board comes back (crossing to the timeline does not flash it)
-    if (was === "focus" && next !== "focus" && !playing) {
-      if (!focusLeft.current) focusLeft.current = performance.now();
-      if (performance.now() - focusLeft.current < 220) next = "focus";
-    } else focusLeft.current = 0;
+    // measured against where edit mode put the film (not the room's middle: the film may sit off it by design)
+    if (!home.current || busy.current) home.current = now();
+    const h = toScreen(viewerRect(live.current.host, live.current.ar), home.current, areaRect());
+    const size = s.w / Math.max(1, h.w);
+    const off = Math.max(Math.abs(s.x + s.w / 2 - (h.x + h.w / 2)) / free.w, Math.abs(s.y + s.h / 2 - (h.y + h.h / 2)) / free.h);
+    const away = out || vis < 0.85 + lax || size < 0.6 + lax || off > 0.15 - lax;
+    // another card selected on the board (the film itself, or the section round a lone clip, is not another)
+    const mine = [live.current.host.id, live.current.host.type !== "section" ? live.current.host.in : undefined].filter(Boolean) as string[];
+    const other = [...area.querySelectorAll<HTMLElement>(".world > .node.selected")].some((n) => !mine.includes(n.dataset.id ?? ""));
+    // moved away from the film: the click that pinned the focus no longer holds
+    if (away || other) pinned.current = false;
+    const next: "focus" | "edit" | "browse" = playing && !out ? "focus" : away || other ? "browse" : pinned.current ? "focus" : "edit";
     if (next === was) return;
     stageRef.current = next;
     document.body.classList.toggle("em-focus", next === "focus");
     undim(next === "browse");
   };
   useEffect(() => {
-    const mv = (e: PointerEvent) => ((pointer.current = { x: e.clientX, y: e.clientY }), stageNow());
-    const gone = () => ((pointer.current = null), stageNow());
-    addEventListener("pointermove", mv, true);
-    document.documentElement.addEventListener("pointerleave", gone);
-    return () => (removeEventListener("pointermove", mv, true), document.documentElement.removeEventListener("pointerleave", gone));
+    // a click on the frame pins the focus; a click on the board around it lets it go; clicks on the Studio's own chrome
+    // (timeline, library, panels) leave it as it is
+    const down = (e: PointerEvent) => {
+      if (live.current.state.phase !== "on") return;
+      const t = e.target as Element | null;
+      if (t?.closest?.(CHROME)) return;
+      const { s, out } = frameAt(now());
+      pinned.current = !out && e.clientX >= s.x && e.clientX <= s.x + s.w && e.clientY >= s.y && e.clientY <= s.y + s.h;
+      requestAnimationFrame(stageNow);
+    };
+    addEventListener("pointerdown", down, true);
+    return () => removeEventListener("pointerdown", down, true);
   }, [area]); // eslint-disable-line
 
   /* ---------- Space held: the board's hand (the Studio plays on letting go, unless the board was dragged) ---------- */
@@ -673,6 +678,7 @@ export function EditMode({
       });
       setFramed(false);
       showPicture(false);
+      engine()?.reshow?.();
       lanes(false, 160);
     }
 
@@ -942,7 +948,10 @@ export function EditMode({
     // a lone clip is its own viewer
     host.type !== "section" && framed ? `${sel(host.id)} { visibility: hidden; }` : "",
     // the frame is the board's own: clicks on it go to the board (pan, double-click to fit), not to the section
-    `${sel(host.id)} > .section-title { pointer-events: none; }`,
+    // the film's name is already in the crumb at the top: none over its frame (round 11)
+    `${sel(host.id)} > .section-title, ${sel(host.id)} .fl-label, ${sel(host.id)} > .label { visibility: hidden; pointer-events: none; }`,
+    // a lone clip is the film: the section round it does not name it over the frame either
+    host.type !== "section" && host.in ? `${sel(host.in)} > .section-title { visibility: hidden; pointer-events: none; }` : "",
     // E8: nor its outline (a double-click there fitted the section to its cards, hidden in the timeline: it crept up)
     `${sel(host.id)} > .section-edge, ${sel(host.id)} > .section-edge * { pointer-events: none !important; }`,
     // E1 (S5): one dark, even dim on the rest of the board (not the film's own section); only a hovered card lifts
@@ -953,12 +962,18 @@ export function EditMode({
   // V6: Play brings the film back. When it starts while the film's frame is off screen or only partly on it, the
   // board glides (about 400 ms) until the frame sits whole above the timeline: a pan, or a fit when it is too big
   // for the room. Only on the moment Play starts, so a pan while it plays is the user's (the corner player takes over).
+  const playFor = useRef(0);
   const wasPlaying = useRef(false);
   useEffect(() => {
     const t = setInterval(() => {
       stageNow();
       const playing = !!(engine() as { playing?: boolean } | undefined)?.playing;
       document.body.classList.toggle("fb-edit-playing", playing);
+      // never a still while the film plays: once it has drawn a real frame (or played half a second), the picture shows
+      const b = document.body.classList;
+      if (playing) playFor.current += 60;
+      else playFor.current = 0;
+      if (b.contains("fb-edit-framed") && !b.contains("fb-edit-shown") && (engine()?.shown || playFor.current >= 600)) showPicture(true);
       const started = playing && !wasPlaying.current;
       wasPlaying.current = playing;
       if (!started || !area || live.current.state.phase !== "on") return;

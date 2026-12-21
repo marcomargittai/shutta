@@ -13,8 +13,9 @@
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants as fsc } from "node:fs";
+import { copyFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { toolEnv } from "./tools.mjs";
 import { soundFix } from "./quickfix.mjs";
@@ -336,5 +337,22 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   } finally {
     await Promise.all(baked.map((f) => rm(f, { force: true })));
   }
-  return { src: rel, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
+  // a copy in ~/Downloads under the film's own name (this Mac only, not a guest's export); the board keeps its own
+  const saved = opts.download ? await toDownloads(out, String(name ?? "").trim() || "Shutta film", ext).catch(() => null) : null;
+  return { src: rel, saved, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
+}
+
+/** Copies a finished export to ~/Downloads as "<name>.<ext>" ("<name> 2.<ext>" when that is taken): its path. */
+async function toDownloads(file, name, ext) {
+  const dir = path.join(homedir(), "Downloads");
+  await mkdir(dir, { recursive: true });
+  const base = name.replace(/[/:\\]+/g, "-").replace(/\s+edit$/i, "").slice(0, 80) || "Shutta film";
+  for (let n = 1; n < 500; n++) {
+    const to = path.join(dir, `${base}${n > 1 ? ` ${n}` : ""}.${ext}`);
+    if (existsSync(to)) continue;
+    // a clone on APFS: instant, no second copy of the bytes on disk
+    await copyFile(file, to, fsc.COPYFILE_EXCL | fsc.COPYFILE_FICLONE);
+    return to;
+  }
+  return null;
 }

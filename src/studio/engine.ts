@@ -4,6 +4,8 @@
  * the top visible clip, shown by a pooled <video> on the film's low-resolution proxy, kept in sync with the sound clock.
  */
 import { audio, breakdown, bufferNow, ensureBreakdown, loadBuffer, loudest, onVideoFrame, pauseExcept, peaksOf, soundFile, waveOf, spriteCell, spriteOf, videoFor, pauseAll } from "./media";
+/** Per film element: how far ahead to aim a catch-up seek while playing (what its last seek took). */
+const seekLead = new WeakMap<HTMLVideoElement, { lead: number; t0: number }>();
 import { loadFont, matchGrade, Picture, stats, textCanvas, tfAt, type Layer } from "./gl";
 import { plan } from "./scene";
 import { smoothAt } from "./smart";
@@ -2442,7 +2444,18 @@ export class Engine {
         if (el.paused) {
           el.currentTime = want;
           void el.play().catch(() => {});
-        } else if (Math.abs(el.currentTime - want) > 0.15) el.currentTime = want;
+        } else if (!el.seeking) {
+          // a drift past 0.15 s seeks, aimed ahead by what the last seek on this film took: a seek slower than the
+          // drift would otherwise chase the sound for ever and the picture would stand still while it plays
+          const sk = seekLead.get(el) ?? { lead: 0, t0: 0 };
+          const d = el.currentTime - want;
+          if (d < -0.15 || d > 0.15 + sk.lead) {
+            sk.t0 = performance.now();
+            seekLead.set(el, sk);
+            el.addEventListener("seeked", () => (sk.lead = Math.min(1.5, ((performance.now() - sk.t0) / 1000) * 1.25 * el.playbackRate)), { once: true });
+            el.currentTime = Math.min(want + sk.lead * el.playbackRate, (el.duration || 1e9) - 0.02);
+          }
+        }
       } else {
         if (!el.paused) el.pause();
         if (!el.seeking && Math.abs(el.currentTime - want) > 0.5 / FPS) el.currentTime = want;
@@ -2470,6 +2483,12 @@ export class Engine {
       this.shown = true;
       this.host.onShown?.();
     }
+  }
+
+  /** The picture is to be announced again (edit mode put its stand-in still back up): onShown fires on the next real frame. */
+  reshow() {
+    this.shown = false;
+    this.dirty();
   }
 
   // ---------- drawing ----------

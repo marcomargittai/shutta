@@ -231,7 +231,7 @@ export function Sidebar({
   onSimilar?: (s: Similar | null) => void;
   /** Bring picked Cosmos shots or pins onto the board (double-click or Bring); the label names their new section. */
   onBring?: (ids: string[], label: string) => Promise<unknown>;
-  /** Explore follows the selection (round 5): "Show similar when I select". */
+  /** Selecting a picture or clip opens Inspiration (round 11: "Open when I select"; open, it always follows). */
   follow?: boolean;
   onFollow?: (on: boolean) => void;
 }) {
@@ -771,9 +771,9 @@ export function Sidebar({
                 </button>
               ))}
             </div>
-            <label className="sb-follow" data-tip="Selecting a picture or clip searches for ones like it here">
+            <label className="sb-follow" data-tip="Selecting a picture or clip opens Inspiration with ones like it. While it is open, it always follows what you select.">
               <input type="checkbox" checked={!!follow} onChange={(e) => onFollow?.(e.target.checked)} />
-              <span>Show similar when I select</span>
+              <span>Open when I select</span>
             </label>
           </div>
           {source === "cosmos" && cos && !cos.connected ? (
