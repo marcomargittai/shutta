@@ -177,6 +177,18 @@ function openWindow() {
     paintWhenInitiallyHidden: true,
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: !hidden },
   });
+  // a film still exporting (the page's beforeunload, src/studio/exportJob.ts): closing or quitting asks first
+  win.webContents.on("will-prevent-unload", (e) => {
+    const c = dialog.showMessageBoxSync(win, {
+      type: "warning",
+      buttons: ["Keep exporting", "Stop the export and close"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "A film is still exporting",
+      detail: "Closing Shutta now stops the export.",
+    });
+    if (c === 1) e.preventDefault();
+  });
   // Keep the window title as the app name, whatever the page says.
   win.on("page-title-updated", (e) => e.preventDefault());
   // Links on the board open in the normal browser, never inside the app.
@@ -315,7 +327,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   moveData();
   app.on("second-instance", () => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = BrowserWindow.getAllWindows().find((w) => !w.shuttaScene); // not a scene being drawn (scenes.mjs)
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
@@ -361,7 +373,7 @@ if (!app.requestSingleInstanceLock()) {
     console.log(`${app.getName()}: ${base} (data: ${data})`);
     menu();
     openWindow();
-    app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && openWindow());
+    app.on("activate", () => BrowserWindow.getAllWindows().every((w) => w.shuttaScene) && openWindow());
     app.on("will-quit", () => {
       share.stop();
       server.close();

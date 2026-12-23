@@ -156,6 +156,11 @@ body.fb-edit { --em-dim: brightness(.3); }
 :root:not([data-theme="dark"]) body.fb-edit { --em-dim: opacity(.28); }
 body.fb-edit:not(.em-undim) .world > .wires { filter: var(--em-dim); transition: filter .25s var(--ease, ease); }
 body.fb-edit .world > .node { transition: opacity .2s, filter .25s var(--ease, ease); }
+/* round 10, focus: Play, or the pointer on the film's frame. The rest of the board goes black (EditMode stageNow). */
+body.fb-edit.em-focus:not(.em-undim) { --em-dim: opacity(0); }
+body.fb-edit-chrome .canvas { transition: background-color .35s var(--ease, ease), left 0.2s var(--ease), right 0.2s var(--ease), top 0.2s var(--ease), bottom 0.2s var(--ease), border-radius 0.2s; }
+body.fb-edit-chrome.em-focus:not(.em-undim) .canvas { background-color: #000; }
+body.fb-edit.em-focus .world > .node { transition: opacity .2s, filter .35s var(--ease, ease); }
 
 /* M14: a card of another shape in a film's section is drawn in the film's shape, letterboxed (geometry.ts flowFilms) */
 .node.boxed .media { background: #111; }

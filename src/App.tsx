@@ -1,4 +1,6 @@
 import { DrawerHandle } from "./DrawerHandle";
+import { ExportPill } from "./studio/ExportPill";
+import { LoadPill } from "./studio/LoadPill";
 import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 import { seedFor } from "./cosmosSeed";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
@@ -357,6 +359,15 @@ function measure(url: string, video: boolean): Promise<{ w: number; h: number } 
 const FLOATING = ".fl-toolbar, .fl-tabs, .badges, .dw-pill, .dw-runall, .lp-home, .fl-chat, .fl-tools, .fl-group, .fl-corner, .fl-label, .dh, .sel-bar, .fl-sel, .node, .em-poster";
 /** Where the wheel scrolls what is under it instead: panels, menus, pop-ups, the Studio's own parts. */
 const PANELS = "aside, .fl-panel, .inspector, .sidebar, .pop, [role=menu], [role=dialog], [role=listbox], .menu, .cz, .cp-float, .st-tl, .st-lib, .studio .st-side";
+/** Round 11 (speed): while the board pans or zooms, the world is its own layer and its cards take no hover, so a move
+ *  only places that layer again instead of painting every card (a page of 600 pictures zoomed out stayed smooth only
+ *  this way). 160 ms after the last move the layer goes, and the cards are drawn sharp at the new zoom. */
+let movingT = 0;
+function boardMoving(el: HTMLElement) {
+  el.classList.add("world-moving");
+  clearTimeout(movingT);
+  movingT = window.setTimeout(() => el.classList.remove("world-moving"), 160);
+}
 export function App() {
   // panels slide out the way they slid in (src/panelExit.ts)
   useEffect(() => panelsSlideOut(), []);
@@ -381,7 +392,12 @@ export function App() {
   useEffect(() => {
     void fetch("/api/whoami")
       .then((r) => r.json())
-      .then((w: { guest: boolean; board?: string }) => {
+      .then((w: { guest: boolean; board?: string; me?: Me | null }) => {
+        // another page on this Mac (the browser pane beside a Claude chat): the same person as in the app
+        if (!w.guest && w.me?.name && !getMe()) {
+          localStorage.setItem("me", JSON.stringify(w.me));
+          setMe(w.me);
+        }
         setGuest(w.guest);
         if (w.guest && w.board) setBoard(w.board);
       })
@@ -1035,6 +1051,8 @@ function Canvas({
     document.body.classList.toggle("fb-edit-warm", on);
     if (on) document.body.classList.add("fb-edit");
     else if (!edit) document.body.classList.remove("fb-edit");
+    // the full Studio never wears edit mode's layout (a class left behind hides its rail, library and timeline)
+    if (studio && !edit) document.body.classList.remove("fb-edit", "fb-edit-chrome", "fb-edit-pip", "fb-edit-framed", "fb-edit-shown", "fb-edit-playing", "em-focus", "em-undim", "em-leaving", "em-glide");
   }, [warm, edit, studio]);
   useEffect(() => setWarm(null), [board, pageId]);
   /** Leave edit mode; `stay`: the camera stays where it is (a double-click on empty board, E2). */
@@ -1299,7 +1317,8 @@ function Canvas({
       }
       e.preventDefault();
       cancelAnimationFrame(gliding.current);
-      setView((v) => {
+      boardMoving(el);
+      const step = (v: View): View => {
         if (e.ctrlKey || e.metaKey) {
           const r = el.getBoundingClientRect();
           const k = clamp(v.k * Math.exp(-e.deltaY * 0.01));
@@ -1308,8 +1327,20 @@ function Canvas({
           return { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k };
         }
         return { ...v, x: v.x - e.deltaX, y: v.y - e.deltaY };
-      });
+      };
+      // round 11 (speed): a trackpad sends more wheel events than the screen draws; they are applied together, one
+      // render a frame
+      wheelSteps.push(step);
+      if (!wheelRaf) {
+        wheelRaf = requestAnimationFrame(() => {
+          wheelRaf = 0;
+          const steps = wheelSteps.splice(0);
+          setView((v) => steps.reduce((a, f) => f(a), v));
+        });
+      }
     };
+    const wheelSteps: ((v: View) => View)[] = [];
+    let wheelRaf = 0;
     el.addEventListener("wheel", onWheel, { passive: false });
     // chrome portalled out of the board (the pen's pill, Run N, the node toolbar when it lives on the body) pans it too
     const outside = (e: WheelEvent) => {
@@ -1318,7 +1349,7 @@ function Canvas({
       onWheel(e);
     };
     window.addEventListener("wheel", outside, { passive: false });
-    return () => (el.removeEventListener("wheel", onWheel), window.removeEventListener("wheel", outside));
+    return () => (cancelAnimationFrame(wheelRaf), el.removeEventListener("wheel", onWheel), window.removeEventListener("wheel", outside));
   }, []);
 
   /** The view moves to a new place smoothly (fit, zoom to a card, the zoom buttons); a wheel or a drag stops it. */
@@ -1424,7 +1455,7 @@ function Canvas({
   const addFiles = useCallback(
     async (files: File[], at: { x: number; y: number }) => {
       const media = files.filter((f) => /^(image|video)\//.test(f.type));
-      const docs = files.filter((f) => !/^(image|video)\//.test(f.type) && /\.(pdf|txt|md|rtf|docx?|pages|csv|xlsx?|key|pptx?)$/i.test(f.name));
+      const docs = files.filter((f) => !/^(image|video)\//.test(f.type) && /\.(glb|pdf|txt|md|rtf|docx?|pages|csv|xlsx?|key|pptx?)$/i.test(f.name));
       if (!media.length && !docs.length) return;
       // first what is known here at once (sizes, a picture of each), so the drop shows where it landed
       const sizes = await Promise.all(media.map((f) => mediaSize(f)));
@@ -1528,6 +1559,7 @@ function Canvas({
     const move = (ev: PointerEvent) => {
       if (panning) {
         spaceMoved.current = true;
+        if (area.current) boardMoving(area.current);
         setView((v) => ({ ...v, x: start.vx + ev.clientX - start.cx, y: start.vy + ev.clientY - start.cy }));
         return;
       }
@@ -4716,8 +4748,10 @@ function Canvas({
   const followOne = nodeSel.length === 1 && (nodeSel[0].type === "image" || nodeSel[0].type === "video") && !!nodeSel[0].src && !nodeSel[0].whole ? nodeSel[0] : null;
   useEffect(() => {
     // round 6 (N14): selecting one picture or clip opens the left panel on Inspiration (the card too, when hidden) with
-    // ones like it; "Show similar when I select" turns this off. A double-click on empty board goes back to Layers.
-    if (!exploreFollow || !followOne || covered || dragging || (similar?.from === followOne.id && leftTab === "explore" && nav)) return;
+    // ones like it. Round 11: the switch ("Open when I select") only decides whether a selection OPENS the panel; once
+    // Inspiration is open it always follows the selection. A double-click on empty board goes back to Layers.
+    const open = leftTab === "explore" && nav;
+    if (!followOne || covered || dragging || (!open && !exploreFollow) || (similar?.from === followOne.id && open)) return;
     const t = window.setTimeout(() => moreLike(followOne), 350);
     return () => clearTimeout(t);
   }, [followOne?.id, exploreFollow, covered, dragging]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -6732,7 +6766,7 @@ function Canvas({
               ref={fileInput}
               type="file"
               multiple
-              accept="image/*,video/*,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
+              accept="image/*,video/*,.glb,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
               style={{ display: "none" }}
               onChange={(e) => {
                 void addFiles([...(e.target.files ?? [])], addAt.current ?? centre());
@@ -6865,6 +6899,10 @@ function Canvas({
           onClose={() => setReview(null)}
         />
       ) : null}
+      {/* the film being exported, over everything until it is done (src/studio/ExportPill.tsx) */}
+      <ExportPill />
+      {/* what the open film is waiting for: footage in iCloud, a slow picture (src/studio/LoadPill.tsx) */}
+      <LoadPill open={!!studio || !!edit} />
       {studio || warm ? (
         <Studio
           board={board}
@@ -7136,7 +7174,7 @@ function Canvas({
                         ]
                       : [];
                   const film: MenuRow[] = [
-                    ...(one && studioVideoOf(one) ? ([["Open in the Studio", "", () => openFilm(studioVideoOf(one)!), { icon: Icon.film }]] as MenuRow[]) : []),
+                    ...(one && studioVideoOf(one) ? ([["Open in the Studio", "", () => (editRef.current && setEdit(null), openFilm(studioVideoOf(one)!)), { icon: Icon.film }]] as MenuRow[]) : []),
                     ...(filmShots(nodeSel).length >= 2 ? ([["Start a film from these", `${filmShots(nodeSel).length} shots`, () => startFilm(nodeSel), { icon: Icon.film }]] as MenuRow[]) : []),
                   ];
                   const domain = [

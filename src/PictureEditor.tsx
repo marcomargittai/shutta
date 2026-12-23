@@ -417,31 +417,31 @@ export function PictureEditor({ node, board, locked, tools, made, onPatch, onCla
               {FI.select}
               <span>Select</span>
             </button>
-          </div>
-          <div className="pe-quick" role="toolbar" aria-label="More AI tools">
             {(["angle", "recolor", "text"] as const).map((k) => (
               <button
                 key={k}
-                className={`fl-ib${ask.tool === PROMPTED[k].name ? " on" : ""}`}
+                className={ask.tool === PROMPTED[k].name ? "on" : ""}
                 disabled={!model || locked}
                 data-tip={PROMPTED[k].name}
-                aria-label={PROMPTED[k].name}
                 onClick={() => setAsk({ tool: PROMPTED[k].name, lead: PROMPTED[k].prompt, hint: k === "angle" ? "The new angle" : k === "recolor" ? "The new colours" : "The new words" })}
               >
                 {k === "angle" ? FI.angle : k === "recolor" ? FI.recolor : FI.editText}
+                <span>{k === "angle" ? "Angle" : k === "recolor" ? "Recolor" : "Words"}</span>
               </button>
             ))}
-            <button className={`fl-ib${overlay?.kind === "expand" ? " on" : ""}`} disabled={!model || locked} data-tip="Expand: pull the frame out on the picture" aria-label="Expand" onClick={() => setOverlay(overlay?.kind === "expand" ? null : { kind: "expand" })}>
+            <button className={overlay?.kind === "expand" ? "on" : ""} disabled={!model || locked} data-tip="Pull the frame out on the picture" onClick={() => setOverlay(overlay?.kind === "expand" ? null : { kind: "expand" })}>
               {FI.extend}
+              <span>Expand</span>
             </button>
             {up ? (
-              <button className={`fl-ib${upAt ? " on" : ""}`} disabled={locked} data-tip="Upscale" aria-label="Upscale" onClick={(e) => setUpAt(upAt ? null : e.currentTarget.getBoundingClientRect())}>
+              <button className={upAt ? "on" : ""} disabled={locked} onClick={(e) => setUpAt(upAt ? null : e.currentTarget.getBoundingClientRect())}>
                 {FI.upscale}
+                <span>Upscale</span>
               </button>
             ) : null}
           </div>
           {upAt && up ? (
-            <Pop at={upAt} onClose={() => setUpAt(null)} keep=".pe-quick" className="menu fl-menu fl-tools-pop">
+            <Pop at={upAt} onClose={() => setUpAt(null)} keep=".pe-tiles" className="menu fl-menu fl-tools-pop">
               <OneRun name="Upscale" tool="upscale" ids={UTILITY.upscalePicture} go={(m) => (setUpAt(null), tools.spawn ? tools.spawn("Upscaled").model(m, "", [baseOf(node)]) : tools.run({ kind: "model", model: m, prompt: "", refs: [baseOf(node)], note: "Upscaled" }))} />
             </Pop>
           ) : null}

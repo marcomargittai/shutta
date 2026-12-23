@@ -1,0 +1,33 @@
+/* the export pill (ExportPill.tsx): top middle, over the board and the Studio, Shutta's neutral tokens only */
+.xp {
+  position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 2000;
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 12px; max-width: min(680px, calc(100vw - 32px));
+  border-radius: 999px; background: var(--el-surface, var(--surface, #1a1a1a)); color: var(--el-ink, var(--ink, #fff));
+  border: 1px solid var(--el-line, var(--line, rgba(255,255,255,.1))); box-shadow: 0 8px 28px rgba(0,0,0,.35);
+  font: 500 13px/1 var(--font-sans, Inter, system-ui, sans-serif); white-space: nowrap;
+  animation: xp-in .2s var(--ease, ease);
+}
+@keyframes xp-in { from { opacity: 0; transform: translate(-50%, -6px); } }
+.xp-text { line-height: 1.4; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.xp-text b { font-weight: 600; }
+.xp-pct { color: var(--el-ink-muted, var(--ink-muted, #999)); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+/* a ring that fills as it goes */
+.xp-ring {
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
+  background: conic-gradient(var(--el-ink, var(--ink, #fff)) var(--p), var(--el-line, rgba(255,255,255,.15)) 0);
+  -webkit-mask: radial-gradient(circle, transparent 5.5px, #000 6px); mask: radial-gradient(circle, transparent 5.5px, #000 6px);
+}
+.xp-btn {
+  flex: none; height: 28px; padding: 0 12px; border-radius: 999px; border: 0; cursor: pointer;
+  background: var(--el-surface-2, var(--surface-2, rgba(255,255,255,.08))); color: inherit; font: 600 12px/1 var(--font-sans, Inter, system-ui, sans-serif);
+}
+.xp-btn:hover { background: var(--el-hover, var(--hover, rgba(255,255,255,.14))); }
+.xp-btn.strong { background: var(--el-ink, var(--ink, #fff)); color: var(--el-on-ink, var(--on-ink, #000)); }
+.xp-x { flex: none; width: 28px; height: 28px; border-radius: 999px; border: 0; background: transparent; color: var(--el-ink-muted, var(--ink-muted, #999)); font-size: 18px; cursor: pointer; }
+.xp-x:hover { color: inherit; background: var(--el-surface-2, rgba(255,255,255,.08)); }
+.xp.failed .xp-text { white-space: normal; line-height: 1.25; }
+/* what the open film is waiting for (LoadPill.tsx): the same pill, a turning ring; under the export's when both show */
+.xp.load { padding-right: 16px; pointer-events: none; }
+.xp.load.under { top: 68px; }
+.xp-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--el-line, rgba(255,255,255,.2)); border-top-color: currentColor; animation: xp-spin .8s linear infinite; }
+@keyframes xp-spin { to { transform: rotate(1turn); } }

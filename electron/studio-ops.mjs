@@ -200,7 +200,7 @@ export function summarize(edit, names = new Map()) {
           ...(c.fx ? { fx: c.fx.name } : {}),
           ...(c.tf ? { frame: c.tf } : {}),
           ...(c.tf2 ? { frameEnd: c.tf2 } : {}),
-          ...(c.alpha ? { cutout: true } : {}),
+          ...(c.scene ? { scene: c.scene.id, params: c.scene.params } : c.alpha ? { cutout: true } : {}),
         })),
     })),
     notes: (edit.notes ?? [])
@@ -257,6 +257,9 @@ export function summarize(edit, names = new Map()) {
  *           value null removes the key there. Between keys the value eases, by the ease of the key before)
  * transition { op, id, kind: "dissolve"|"black"|"white"|"none", dur? }   (how a main-line shot comes in)
  * text    { op, value, at?, dur?, size?, x?, y?, mono?, color?, weight?, track? }   (a text card on a picture layer)
+ * scene   { op, name, code, dur, at, how?, track?, params?, assets?: { name: picture or .glb path }, alpha?, fps?, size? }   (a clip
+ *           drawn by code: 3D, particles, motion graphics; electron/scenes.mjs) or { op, id, code?, params?, dur?, ... }
+ *           (a new version of that scene, in its place; what is left out stays)
  * note    { op, t, text, x?, y?, path? }   (an annotation pinned at t seconds, at a spot x, y 0..1 on the picture; result: its id)
  * note-done   { op, id, done?: true|false, reply? }   (resolve an annotation, saying in reply what you changed)
  * note-remove { op, id }
@@ -403,8 +406,31 @@ export async function applyOps(edit, ops, manifestOf, opts = {}) {
     need(o && typeof o.op === "string", "Every operation needs op");
     if (o !== ops[0]) pack(edit);
     switch (o.op) {
+      case "scene": {
+        // the server drew it already (o.made)
+        const s = o.made;
+        delete o.made;
+        need(s?.src, "The scene was not drawn");
+        const scene = { id: s.id, params: s.params, ...(s.alpha ? { alpha: true } : {}) };
+        if (o.id) {
+          const c = clip(o.id);
+          Object.assign(c, { src: s.src, film: s.src, scene, ...(o.name ? { name: o.name } : {}) });
+          // a new length is taken; else the clip keeps its trim, inside what the scene has
+          if (o.dur != null) {
+            const by = qf(s.dur) - c.dur;
+            if (isMain(c)) shiftMain(end(c), by);
+            c.in = 0;
+            c.dur = qf(s.dur);
+          }
+          o.result = c.id;
+          break;
+        }
+        Object.assign(o, { film: s.src, kind: "video", in: 0, dur: s.dur, name: s.name, how: o.how ?? "attach", sound: false, scene });
+      }
+      // falls through: a new scene goes in like any other piece
       case "add": {
         const { m, piece } = await pieceOf(o);
+        if (o.op === "scene") Object.assign(piece, { alpha: true, scene: o.scene });
         const kind = piece.kind;
         const at = num(o.at ?? 0, "at");
         const how = o.how ?? "insert";

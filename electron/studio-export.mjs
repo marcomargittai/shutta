@@ -13,8 +13,9 @@
 
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants as fsc } from "node:fs";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { toolEnv } from "./tools.mjs";
 import { soundFix } from "./quickfix.mjs";
@@ -163,9 +164,32 @@ export async function renderCancel(id) {
   await r.done;
   await rm(r.file, { force: true });
 }
-// a render left open (the window closed mid-way) is dropped after a minute of silence
+/**
+ * A short piece of a film (from `at` seconds, `len` long) in which every frame stands alone, as mp4 bytes: the Studio's
+ * export jumps to one frame after the other, and in the film itself each jump decodes everything since the last key
+ * frame. null for a film this would change (more than 8 bits, HDR, not square pixels): the export reads the film.
+ */
+const plainFilms = new Map();
+export async function renderPiece(file, at, len, signal) {
+  if (!plainFilms.has(file)) {
+    const p = JSON.parse((await tool("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer,sample_aspect_ratio,avg_frame_rate", "-of", "json", file], signal)).stdout).streams?.[0] ?? {};
+    const [a, b] = String(p.avg_frame_rate ?? "").split("/").map(Number);
+    const ok = /^yuvj?420p$/.test(p.pix_fmt ?? "") && !/2084|b67/.test(p.color_transfer ?? "") && [undefined, "1:1", "0:1", "N/A"].includes(p.sample_aspect_ratio);
+    plainFilms.set(file, ok ? { fps: Math.min(60, Math.max(30, Math.round(a / b) || 30)), fmt: p.pix_fmt } : null);
+  }
+  const plain = plainFilms.get(file);
+  if (!plain) return null;
+  const out = path.join(tmpdir(), `shutta-piece-${Math.random().toString(36).slice(2, 10)}.mp4`);
+  try {
+    await tool("nice", ["-n", "5", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f3(at), "-i", file, "-t", f3(len), "-an", "-vf", `fps=${plain.fps}:start_time=0`, "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-crf", "14", "-pix_fmt", plain.fmt, "-movflags", "+faststart", "-y", out], signal);
+    return await readFile(out);
+  } finally {
+    await rm(out, { force: true });
+  }
+}
+// a render left open (the window closed mid-way) is dropped after five minutes of silence (a slow film may take a while)
 setInterval(() => {
-  for (const [id, r] of renders) if (Date.now() - r.at > 60000) void renderCancel(id);
+  for (const [id, r] of renders) if (Date.now() - r.at > 300000) void renderCancel(id);
 }, 20000).unref?.();
 
 /**
@@ -336,5 +360,22 @@ export async function exportEdit(data, board, edit, name, opts = {}) {
   } finally {
     await Promise.all(baked.map((f) => rm(f, { force: true })));
   }
-  return { src: rel, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
+  // a copy in ~/Downloads under the film's own name (this Mac only, not a guest's export); the board keeps its own
+  const saved = opts.download ? await toDownloads(out, String(name ?? "").trim() || "Shutta film", ext).catch(() => null) : null;
+  return { src: rel, saved, seconds: +((Date.now() - t0) / 1000).toFixed(2), w: soundOnly ? null : W, h: soundOnly ? null : H, length: +length.toFixed(3) };
+}
+
+/** Copies a finished export to ~/Downloads as "<name>.<ext>" ("<name> 2.<ext>" when that is taken): its path. */
+async function toDownloads(file, name, ext) {
+  const dir = path.join(homedir(), "Downloads");
+  await mkdir(dir, { recursive: true });
+  const base = name.replace(/[/:\\]+/g, "-").replace(/\s+edit$/i, "").slice(0, 80) || "Shutta film";
+  for (let n = 1; n < 500; n++) {
+    const to = path.join(dir, `${base}${n > 1 ? ` ${n}` : ""}.${ext}`);
+    if (existsSync(to)) continue;
+    // a clone on APFS: instant, no second copy of the bytes on disk
+    await copyFile(file, to, fsc.COPYFILE_EXCL | fsc.COPYFILE_FICLONE);
+    return to;
+  }
+  return null;
 }

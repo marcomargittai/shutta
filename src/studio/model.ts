@@ -99,6 +99,8 @@ export type Clip = {
   tf2?: Transform;
   /** A picture with its own see-through parts (a cut-out): it plays its own file, not a light copy. */
   alpha?: boolean;
+  /** A clip drawn by code (electron/scenes.mjs): its folder in media/<board>/scenes/ and the numbers it was drawn with. */
+  scene?: { id: string; params?: Record<string, unknown>; alpha?: boolean };
   /** Plays faster or slower: 2 is twice as fast (it uses twice as much of its source). */
   speed?: number;
   /** A speed curve (speed at points along the clip; `speed` stays its mean), electron/warp.mjs. */
