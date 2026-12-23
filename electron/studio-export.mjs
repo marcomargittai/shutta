@@ -14,7 +14,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { constants as fsc } from "node:fs";
-import { copyFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { toolEnv } from "./tools.mjs";
@@ -164,9 +164,32 @@ export async function renderCancel(id) {
   await r.done;
   await rm(r.file, { force: true });
 }
-// a render left open (the window closed mid-way) is dropped after a minute of silence
+/**
+ * A short piece of a film (from `at` seconds, `len` long) in which every frame stands alone, as mp4 bytes: the Studio's
+ * export jumps to one frame after the other, and in the film itself each jump decodes everything since the last key
+ * frame. null for a film this would change (more than 8 bits, HDR, not square pixels): the export reads the film.
+ */
+const plainFilms = new Map();
+export async function renderPiece(file, at, len, signal) {
+  if (!plainFilms.has(file)) {
+    const p = JSON.parse((await tool("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt,color_transfer,sample_aspect_ratio,avg_frame_rate", "-of", "json", file], signal)).stdout).streams?.[0] ?? {};
+    const [a, b] = String(p.avg_frame_rate ?? "").split("/").map(Number);
+    const ok = /^yuvj?420p$/.test(p.pix_fmt ?? "") && !/2084|b67/.test(p.color_transfer ?? "") && [undefined, "1:1", "0:1", "N/A"].includes(p.sample_aspect_ratio);
+    plainFilms.set(file, ok ? { fps: Math.min(60, Math.max(30, Math.round(a / b) || 30)), fmt: p.pix_fmt } : null);
+  }
+  const plain = plainFilms.get(file);
+  if (!plain) return null;
+  const out = path.join(tmpdir(), `shutta-piece-${Math.random().toString(36).slice(2, 10)}.mp4`);
+  try {
+    await tool("nice", ["-n", "5", "ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f3(at), "-i", file, "-t", f3(len), "-an", "-vf", `fps=${plain.fps}:start_time=0`, "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-crf", "14", "-pix_fmt", plain.fmt, "-movflags", "+faststart", "-y", out], signal);
+    return await readFile(out);
+  } finally {
+    await rm(out, { force: true });
+  }
+}
+// a render left open (the window closed mid-way) is dropped after five minutes of silence (a slow film may take a while)
 setInterval(() => {
-  for (const [id, r] of renders) if (Date.now() - r.at > 60000) void renderCancel(id);
+  for (const [id, r] of renders) if (Date.now() - r.at > 300000) void renderCancel(id);
 }, 20000).unref?.();
 
 /**

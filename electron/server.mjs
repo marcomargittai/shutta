@@ -60,13 +60,14 @@ import { supportState, supportUpdate } from "./support.mjs";
 import { agentStatus, clearChat, readChat, resumeChat, runTurn, summary } from "./agent.mjs";
 import { bringPins, connectorsApi } from "./connectors.mjs";
 import { storageAct, storageState } from "./storage.mjs";
+import { here } from "./here.mjs";
 import { listSkills, newSkill } from "./skills.mjs";
 import { idsFor, refOfId, setIdsHome } from "./ids.mjs";
 import { isolateJob, isolateStatus, removeToken, setIsolateHome, setToken, startIsolate } from "./isolate.mjs";
 import { accepted as acceptedModels, balance, getKey, makeSound, prices, removeKey, setKey, start as startTakes, status as takeStatus } from "./generate.mjs";
 import { createHash } from "node:crypto";
 import { setPython as setBreakdownPython, start as startBreakdown, status as breakdownStatus, stopAll as stopBreakdowns } from "./breakdown.mjs";
-import { exportEdit, renderCancel, renderFinish, renderFrame, renderStart } from "./studio-export.mjs";
+import { exportEdit, renderCancel, renderFinish, renderFrame, renderPiece, renderStart } from "./studio-export.mjs";
 import { applyOps, defaultEdit as studioDefault, summarize as summarizeEdit } from "./studio-ops.mjs";
 import { filmPlan, lightOf, thumb, thumbable } from "./thumbs.mjs";
 import { lookAt } from "./look.mjs";
@@ -834,6 +835,7 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
 
   // Who is here: everyone with the board open (this Mac and guests), their cursor, page and selection. In memory.
   const presence = new Map();
+  let localMe = null; // who uses this Mac's own window: another page on this Mac (Claude's browser pane) is the same person
   const sendPresence = (p) => emit("presence", p, p.board);
 
   const api = async (req, res, url) => {
@@ -938,12 +940,13 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       }
     }
     if (url.pathname === "/api/whoami") {
-      return reply(200, guest ? { guest: true, board: guest.board } : { guest: false });
+      return reply(200, guest ? { guest: true, board: guest.board } : { guest: false, me: localMe });
     }
     if (url.pathname === "/api/presence" && req.method === "POST") {
       const p = JSON.parse((await body(req)).toString("utf8"));
       if (!p || typeof p.id !== "string") return reply(400, { error: "Who?" });
       const entry = { id: p.id.slice(0, 40), name: String(p.name ?? "").slice(0, 40), color: String(p.color ?? "#0a84ff").slice(0, 20), board: guest ? guest.board : String(p.board ?? ""), page: String(p.page ?? ""), x: Number(p.x) || 0, y: Number(p.y) || 0, cursor: !!p.cursor, selected: Array.isArray(p.selected) ? p.selected.slice(0, 50).map(String) : [], view: p.view ?? null, gone: !!p.gone, guest: !!guest, at: Date.now() };
+      if (!guest && entry.name) localMe = { id: entry.id, name: entry.name, color: entry.color };
       if (entry.gone) presence.delete(entry.id);
       else presence.set(entry.id, entry);
       sendPresence(entry);
@@ -1567,6 +1570,13 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         return reply(500, { error: String(err.message ?? err) });
       }
     }
+    if (url.pathname === "/api/footage-here" && req.method === "POST" && !guest) {
+      // { srcs, bring? } -> { files, bytes, away: files still only in iCloud, awayBytes, left: seconds | null }; bring starts them
+      // coming back (electron/here.mjs).
+      const q = JSON.parse((await body(req)).toString("utf8") || "{}");
+      const files = (Array.isArray(q.srcs) ? q.srcs : []).slice(0, 2000).map((s) => inside(data, String(s))).filter(Boolean);
+      return reply(200, await here(files, !!q.bring));
+    }
     if (url.pathname === "/api/studio-export" && req.method === "POST") {
       // A Studio edit rendered to a file in the board's made/ folder (electron/studio-export.mjs).
       try {
@@ -1589,6 +1599,17 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         if (step === "frame") return reply(200, await renderFrame(String(url.searchParams.get("id") ?? ""), await body(req)));
         const q = JSON.parse((await body(req)).toString("utf8") || "{}");
         if (step === "start") return reply(200, renderStart(data, q.w, q.h, q.format === "rgba" ? "rgba" : "h264"));
+        if (step === "piece") {
+          // { film, at, len } -> mp4 bytes, every frame a key frame; 204 when the film is better read as it is
+          const film = inside(data, String(q.film ?? ""));
+          if (!film || (guest && !film.startsWith(path.join(data, "media") + path.sep)) || !(await exists(film))) return reply(404, { error: "No such film" });
+          const stop = new AbortController();
+          res.on("close", () => !res.writableEnded && stop.abort());
+          const buf = await renderPiece(film, Math.max(0, Number(q.at) || 0), Math.min(20, Math.max(0.1, Number(q.len) || 6)), stop.signal);
+          res.statusCode = buf ? 200 : 204;
+          if (buf) res.setHeader("Content-Type", "video/mp4");
+          return res.end(buf ?? undefined);
+        }
         if (step === "cancel") return reply(200, (await renderCancel(String(q.id ?? "")), { ok: true }));
         if (step === "finish") {
           if (!/^[\w-]+$/.test(String(q.board ?? ""))) return reply(400, { error: "Which board?" });
@@ -1688,6 +1709,25 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
         if (url.pathname === "/api/studio/ops" && req.method === "POST") {
           const { id, film, ops, label, by } = JSON.parse((await body(req)).toString("utf8"));
           if (!id) return reply(400, { error: "Which edit? Send id (the video's node id on the board)" });
+          // scenes are drawn first (electron/scenes.mjs), before the cut is read: drawing takes a while, and what the
+          // user changes meanwhile must stay
+          for (const o of Array.isArray(ops) ? ops : []) {
+            if (o?.op !== "scene") continue;
+            const was = await load(id, film);
+            if (!was) return reply(404, { error: "No edit for that id yet: send film too" });
+            const c = o.id ? was.clips.find((x) => x.id === o.id) : null;
+            if (o.id && !c?.scene) return reply(400, { error: `Clip ${o.id} is not a scene` });
+            let size = o.size ?? (c ? undefined : was.size);
+            if (!size && !c) {
+              const first = was.clips.filter((x) => x.track === (was.main ?? "pic") && x.kind === "video").sort((a, b) => a.start - b.start)[0];
+              const m = await manifestOf(first?.film ?? was.film);
+              if (m?.w && m?.h) size = [m.w, m.h];
+            }
+            // at most 1920 on the long side
+            const k = size ? Math.min(1, 1920 / Math.max(...size)) : 1;
+            const { makeScene } = await import("./scenes.mjs");
+            o.made = await makeScene(data, { board, scene: c?.scene.id, name: o.name, code: o.code, params: o.params, assets: o.assets, dur: o.dur, fps: o.fps, alpha: o.alpha, size: size?.map((v) => v * k) });
+          }
           const e = await load(id, film);
           if (!e) return reply(404, { error: "No edit for that id yet: send film too, to start from the film's own cut" });
           // waveforms for "sounds": the film's peaks file from its breakdown
@@ -1880,7 +1920,13 @@ export async function startServer({ data, port, makeUi, reveal, openFile, agent,
       // This Mac's own address is the owner. Anything else (the sharing tunnel) needs a valid invite: from the link
       // (?invite=...) the first time, then from a cookie. A web page that points a domain at 127.0.0.1 has none.
       const host = String(req.headers.host ?? "");
-      if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) {
+      // (f0.localhost ... f23.localhost: the Studio's own lanes for films, src/studio/media.ts fastUrl; never the API)
+      const lane = /^f\d{1,2}\.localhost(:\d+)?$/.test(host);
+      if (lane && String(req.url ?? "").startsWith("/api/")) {
+        res.statusCode = 403;
+        return res.end();
+      }
+      if (!lane && !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host)) {
         const cookie = String(req.headers.cookie ?? "").match(/(?:^|;\s*)fb_invite=([\w-]+)/)?.[1];
         const token = url.searchParams.get("invite") ?? cookie;
         const inv = token && share ? await share.guest(token) : null;

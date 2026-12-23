@@ -327,7 +327,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   moveData();
   app.on("second-instance", () => {
-    const win = BrowserWindow.getAllWindows()[0];
+    const win = BrowserWindow.getAllWindows().find((w) => !w.shuttaScene); // not a scene being drawn (scenes.mjs)
     if (win) {
       if (win.isMinimized()) win.restore();
       win.focus();
@@ -373,7 +373,7 @@ if (!app.requestSingleInstanceLock()) {
     console.log(`${app.getName()}: ${base} (data: ${data})`);
     menu();
     openWindow();
-    app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && openWindow());
+    app.on("activate", () => BrowserWindow.getAllWindows().every((w) => w.shuttaScene) && openWindow());
     app.on("will-quit", () => {
       share.stop();
       server.close();

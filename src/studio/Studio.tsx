@@ -21,7 +21,7 @@ import { audio, breakdown, ensureBreakdown, fastUrl, loadBuffer, onBreakdowns, p
 import { base, clamp, defaultEdit, end, fileUrl, FPS, fromDb, liftLayers, once, pieceIsPic, piecesOf, SHAPES, stemName, tc, toDb, uid, type Breakdown, type Clip, type Edit, type Manifest, type Note, type Piece, type Shape } from "./model";
 import { CODE_FX, LOOKS, MOVES, Picture, type Grade, type TextCard, type Transform } from "./gl";
 import { sizeOf } from "./render";
-import { exporting, startExport, useExportJob } from "./exportJob";
+import { exporting, startExport, useExportPct } from "./exportJob";
 import { CaptionFiles, ScriptPanel } from "./Words";
 import { success } from "../Support";
 import { caption } from "./scene";
@@ -1960,7 +1960,7 @@ function Inspector({ eng, tab, rev, onAdd, nt, board, toast, make, ai, onClose }
     const c = sel[0];
     const set = (patch: Partial<Clip>) => eng.change(() => Object.assign(c, patch));
     const from = filmNames.get(c.film) ?? base(c.film);
-    const what = c.kind === "audio" ? stemName(c.stem) : c.kind === "still" ? "Image" : c.kind === "text" ? "Text" : c.alpha ? "Cut-out" : "Video";
+    const what = c.kind === "audio" ? stemName(c.stem) : c.kind === "still" ? "Image" : c.kind === "text" ? "Text" : c.scene ? "Scene" : c.alpha ? "Cut-out" : "Video";
     const fadeMax = Math.max(0.1, Math.min(3, c.dur));
     const secs = (v: number) => (v < 0.005 ? "Off" : `${v.toFixed(2)} s`);
     const pic = c.kind === "still" || (c.kind === "video" && !c.alpha);
@@ -3027,7 +3027,7 @@ export function Studio({
   const [laneName, setLaneName] = useState<{ id: string; x: number; y: number; name: string } | null>(null);
   const [toastMsg, setToast] = useState("");
   const [toastAct, setToastAct] = useState<{ label: string; run: () => void } | null>(null);
-  const job = useExportJob();
+  const exportPct = useExportPct();
   const [keys, setKeys] = useState(false);
   const [palette, setPalette] = useState(false);
   // comments: C (or the Comment button) pins one on the picture at the playhead; they live in the edit, for Claude too
@@ -5351,9 +5351,9 @@ export function Studio({
           <button className="el-btn ghost" onClick={aspectMenu} title="The frame's shape" aria-haspopup="menu" disabled={!e}>
             <I n={ASPECTS.some(([n]) => n === aspectName) ? `ar-${aspectName}` : "aspect"} /> {aspectName}
           </button>
-          {web ? null : job?.state === "running" ? (
+          {web ? null : exportPct != null ? (
             <button className="el-btn primary" disabled title="Exporting: the pill at the top shows how far, and stops it">
-              Exporting · {Math.round(job.progress * 100)}%
+              Exporting · {exportPct}%
             </button>
           ) : (
             <span className="stx-export" ref={exportRef}>

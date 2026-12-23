@@ -1,5 +1,6 @@
 import { DrawerHandle } from "./DrawerHandle";
 import { ExportPill } from "./studio/ExportPill";
+import { LoadPill } from "./studio/LoadPill";
 import { CosmosPanel, type CosmosSeed } from "./CosmosPanel";
 import { seedFor } from "./cosmosSeed";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
@@ -391,7 +392,12 @@ export function App() {
   useEffect(() => {
     void fetch("/api/whoami")
       .then((r) => r.json())
-      .then((w: { guest: boolean; board?: string }) => {
+      .then((w: { guest: boolean; board?: string; me?: Me | null }) => {
+        // another page on this Mac (the browser pane beside a Claude chat): the same person as in the app
+        if (!w.guest && w.me?.name && !getMe()) {
+          localStorage.setItem("me", JSON.stringify(w.me));
+          setMe(w.me);
+        }
         setGuest(w.guest);
         if (w.guest && w.board) setBoard(w.board);
       })
@@ -1449,7 +1455,7 @@ function Canvas({
   const addFiles = useCallback(
     async (files: File[], at: { x: number; y: number }) => {
       const media = files.filter((f) => /^(image|video)\//.test(f.type));
-      const docs = files.filter((f) => !/^(image|video)\//.test(f.type) && /\.(pdf|txt|md|rtf|docx?|pages|csv|xlsx?|key|pptx?)$/i.test(f.name));
+      const docs = files.filter((f) => !/^(image|video)\//.test(f.type) && /\.(glb|pdf|txt|md|rtf|docx?|pages|csv|xlsx?|key|pptx?)$/i.test(f.name));
       if (!media.length && !docs.length) return;
       // first what is known here at once (sizes, a picture of each), so the drop shows where it landed
       const sizes = await Promise.all(media.map((f) => mediaSize(f)));
@@ -6760,7 +6766,7 @@ function Canvas({
               ref={fileInput}
               type="file"
               multiple
-              accept="image/*,video/*,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
+              accept="image/*,video/*,.glb,.pdf,.txt,.md,.rtf,.doc,.docx,.pages,.csv,.xls,.xlsx,.key,.ppt,.pptx"
               style={{ display: "none" }}
               onChange={(e) => {
                 void addFiles([...(e.target.files ?? [])], addAt.current ?? centre());
@@ -6895,6 +6901,8 @@ function Canvas({
       ) : null}
       {/* the film being exported, over everything until it is done (src/studio/ExportPill.tsx) */}
       <ExportPill />
+      {/* what the open film is waiting for: footage in iCloud, a slow picture (src/studio/LoadPill.tsx) */}
+      <LoadPill open={!!studio || !!edit} />
       {studio || warm ? (
         <Studio
           board={board}

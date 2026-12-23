@@ -6,14 +6,25 @@
 import { fileUrl, type Breakdown, type Manifest } from "./model";
 
 /**
- * Video and sprites load from the other local name of this Mac (localhost vs 127.0.0.1): the browser opens only six
- * connections per host, and the board behind keeps those busy with its pictures, so the Studio gets its own lane.
+ * Video and sprites load from other local names of this Mac: the browser opens only six connections per name, and the
+ * board behind keeps its own busy with its pictures, so the Studio's films get lanes of their own.
  */
-const alt = location.hostname === "127.0.0.1" ? "localhost" : location.hostname === "localhost" ? "127.0.0.1" : "";
+const alt = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+/**
+ * A big film keeps its connection open for as long as its <video> lives, so six of them on one name left every other
+ * film waiting for ever (an export stood still at 67%, the viewer stayed black). Each film gets a name of its own out
+ * of 24 (f0.localhost ... f23.localhost: Chromium takes every *.localhost to this Mac without asking a DNS server).
+ */
+const LANES = 24;
+const laneOf = (p: string) => {
+  let h = 0;
+  for (let i = 0; i < p.length; i++) h = (h * 31 + p.charCodeAt(i)) >>> 0;
+  return h % LANES;
+};
 export const fastUrl = (p: string) => {
   const u = fileUrl(p);
   // only the app's own server paths (a page of its own serves its files relative to itself)
-  return alt && u.startsWith("/") ? `${location.protocol}//${alt}:${location.port}${u}` : u;
+  return alt && u.startsWith("/") ? `${location.protocol}//f${laneOf(p)}.localhost:${location.port}${u}` : u;
 };
 
 // ---------- breakdowns ----------

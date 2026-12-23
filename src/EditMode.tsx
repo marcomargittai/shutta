@@ -31,7 +31,7 @@ import type { Node, View } from "./types";
 export type EditState = { host: string; phase: "enter" | "on" | "exit"; from: View; at: number; stay?: boolean };
 
 type Clip = { id: string; track: string; kind: string; film: string; in: number; dur: number; start: number; src?: string; speed?: number };
-type Eng = { edit: { clips: Clip[] }; head?: number; top?: number; shown?: boolean; reshow?: () => void; mainBoxes?: () => { c: Clip; x: number; y: number; w: number; h: number }[]; dirty?: () => void };
+type Eng = { edit: { clips: Clip[] }; head?: number; top?: number; shown?: boolean; waiting?: number; reshow?: () => void; mainBoxes?: () => { c: Clip; x: number; y: number; w: number; h: number }[]; dirty?: () => void };
 const engine = () => (window as unknown as { __studio?: Eng }).__studio;
 
 /** The film's frame on the board: the section's top, as wide as the section, the film's shape. */
@@ -262,16 +262,22 @@ export function EditMode({
      - edit: the film is framed and worked on (the timeline, its panels). The board stays one dark, even level.
      - browse: the board is what is looked at: zoomed out so the frame is small, panned so it is off centre or partly
        out, the corner player, or another card selected. No dim.
-     Playing is focus wherever the frame is, unless it is in the corner. ---------- */
+     Playing is focus wherever the frame is, unless it is in the corner, its picture is still loading, or a click on the
+     black let go of it. On black the board's cards take no pointer (no hover, no selecting) until that click. ---------- */
   const undim = (on: boolean) => void document.body.classList.toggle("em-undim", on);
   useEffect(() => () => (undim(false), document.body.classList.remove("em-focus")), []);
   const stageRef = useRef<"focus" | "edit" | "browse">("edit");
   /** The frame was clicked: focus holds until a click lands elsewhere on the board (round 11: clicks, not hover). */
   const pinned = useRef(false);
   const CHROME = ".st-tl, .st-lib, .el-rail, .fl-panel, .fl-group, .inspector, .sidebar, .em-back, [role=menu], [role=dialog]:not(.studio), .pop, .dw-pill";
+  /** A click on the black round the film let go of it while it plays: the board is back until Play or a click on the frame. */
+  const letGo = useRef(false);
   const stageNow = () => {
     if (!area || live.current.state.phase !== "on") return;
-    const playing = !!(engine() as { playing?: boolean } | undefined)?.playing;
+    const e = engine() as (Eng & { playing?: boolean }) | undefined;
+    const playing = !!e?.playing;
+    // black only round a picture that is there: while the film still loads the board stays as it is
+    const there = document.body.classList.contains("fb-edit-shown") && !!e?.shown && (stageRef.current === "focus" || !e.waiting);
     const { s, out } = frameAt(now());
     const { free } = chrome(live.current.right);
     const was = stageRef.current;
@@ -290,7 +296,7 @@ export function EditMode({
     const other = [...area.querySelectorAll<HTMLElement>(".world > .node.selected")].some((n) => !mine.includes(n.dataset.id ?? ""));
     // moved away from the film: the click that pinned the focus no longer holds
     if (away || other) pinned.current = false;
-    const next: "focus" | "edit" | "browse" = playing && !out ? "focus" : away || other ? "browse" : pinned.current ? "focus" : "edit";
+    const next: "focus" | "edit" | "browse" = playing && !out && there && !letGo.current ? "focus" : away || other ? "browse" : pinned.current && there ? "focus" : "edit";
     if (next === was) return;
     stageRef.current = next;
     document.body.classList.toggle("em-focus", next === "focus");
@@ -305,6 +311,7 @@ export function EditMode({
       if (t?.closest?.(CHROME)) return;
       const { s, out } = frameAt(now());
       pinned.current = !out && e.clientX >= s.x && e.clientX <= s.x + s.w && e.clientY >= s.y && e.clientY <= s.y + s.h;
+      letGo.current = !pinned.current;
       requestAnimationFrame(stageNow);
     };
     addEventListener("pointerdown", down, true);
@@ -955,6 +962,9 @@ export function EditMode({
     // E8: nor its outline (a double-click there fitted the section to its cards, hidden in the timeline: it crept up)
     `${sel(host.id)} > .section-edge, ${sel(host.id)} > .section-edge * { pointer-events: none !important; }`,
     // E1 (S5): one dark, even dim on the rest of the board (not the film's own section); only a hovered card lifts
+    // on black nothing answers the pointer: a click there brings the board back first
+    `body.fb-edit.em-focus:not(.em-undim) .world > :not([data-id="${host.id.replace(/["\\]/g, "\\$&")}"]), body.fb-edit.em-focus:not(.em-undim) .world > :not([data-id="${host.id.replace(/["\\]/g, "\\$&")}"]) * { pointer-events: none !important; }`,
+    `body.fb-edit.em-focus:not(.em-undim) .world > [data-id]:not([data-id="${host.id.replace(/["\\]/g, "\\$&")}"]) { filter: var(--em-dim); }`,
     `body.fb-edit:not(.em-undim) .world > [data-id]:not(:hover):not([data-id="${host.id.replace(/["\\]/g, "\\$&")}"]) { filter: var(--em-dim); }`,
   ].join("\n");
 
@@ -962,19 +972,17 @@ export function EditMode({
   // V6: Play brings the film back. When it starts while the film's frame is off screen or only partly on it, the
   // board glides (about 400 ms) until the frame sits whole above the timeline: a pan, or a fit when it is too big
   // for the room. Only on the moment Play starts, so a pan while it plays is the user's (the corner player takes over).
-  const playFor = useRef(0);
   const wasPlaying = useRef(false);
   useEffect(() => {
     const t = setInterval(() => {
       stageNow();
       const playing = !!(engine() as { playing?: boolean } | undefined)?.playing;
       document.body.classList.toggle("fb-edit-playing", playing);
-      // never a still while the film plays: once it has drawn a real frame (or played half a second), the picture shows
+      // never a still while the film plays: once it has drawn a real frame, the picture shows (never before: it is black)
       const b = document.body.classList;
-      if (playing) playFor.current += 60;
-      else playFor.current = 0;
-      if (b.contains("fb-edit-framed") && !b.contains("fb-edit-shown") && (engine()?.shown || playFor.current >= 600)) showPicture(true);
+      if (b.contains("fb-edit-framed") && !b.contains("fb-edit-shown") && engine()?.shown) showPicture(true);
       const started = playing && !wasPlaying.current;
+      if (started) letGo.current = false;
       wasPlaying.current = playing;
       if (!started || !area || live.current.state.phase !== "on") return;
       const v = now();

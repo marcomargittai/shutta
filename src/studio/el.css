@@ -459,3 +459,9 @@ body.fb-crumb:not(.fb-edit) .studio.el.full .st-bar { height: 65px; }
 /* one outline: the library, the timeline and Claude all part from the picture with the same thin line */
 .studio.el .st-lib { border-right: 1px solid var(--el-line); }
 .studio.el .st-tl { border-top: 1px solid var(--el-line); }
+/* a narrow window (Shutta in the browser pane beside a Claude chat): play stands in the row instead of over the time, and
+   what is also behind a key, a pinch or the ⋯ steps out */
+@media (max-width: 680px) {
+  .studio.el .st-tools .st-transport { position: static; transform: none; }
+  .studio.el .st-tools .el-div, .studio.el .st-tools .el-togs, .studio.el .st-tools .el-time-sep, .studio.el .st-tools .el-time-all { display: none; }
+}

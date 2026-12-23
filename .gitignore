@@ -7,6 +7,8 @@ release/
 *.tsbuildinfo
 .claude/
 vendor/
+# made by scripts/bundle-three.mjs
+electron/scene-three.js
 /feedback-report.md
 /private/
 site/assets/signature-src.webp

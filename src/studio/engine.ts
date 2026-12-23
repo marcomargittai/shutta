@@ -2405,6 +2405,7 @@ export class Engine {
     const { w, h } = this.frame;
     gl.size(w, h);
     const keep = new Set<HTMLVideoElement>();
+    let missing = 0;
     const layers: Layer[] = [];
     for (const s of plan(this.edit, t, this.main)) {
       const c = s.c;
@@ -2427,6 +2428,7 @@ export class Engine {
       }
       if (c.kind === "still") {
         const im = this.stillImg(c.src);
+        if (!im) missing++;
         if (im) layers.push({ ...base, src: im, sw: im.naturalWidth, sh: im.naturalHeight, key: `still:${c.src}` });
         continue;
       }
@@ -2461,6 +2463,7 @@ export class Engine {
         if (!el.seeking && Math.abs(el.currentTime - want) > 0.5 / FPS) el.currentTime = want;
       }
       if (el.readyState >= 2 && el.videoWidth) layers.push({ ...base, src: el, sw: el.videoWidth, sh: el.videoHeight, key: `${s.key}|${file}` });
+      else missing++;
     }
     // the next clip on the main line waits, already in place, on the other element: while playing the one about to
     // come, while still the one after the playhead's clip too (so Play, or a step over the cut, shows it at once)
@@ -2477,6 +2480,18 @@ export class Engine {
       }
     }
     pauseExcept(keep);
+    // a film still loading: the frame before it stays up instead of black (three seconds at most, then what there is),
+    // and who draws round the picture knows it is not there yet (`waiting`: src/EditMode.tsx, src/studio/LoadPill.tsx)
+    if (missing) this.missingAt ||= performance.now();
+    else this.missingAt = 0;
+    if (missing && (!layers.length || performance.now() - this.missingAt < 3000)) {
+      if (!this.playing && !this.missingT)
+        this.missingT = window.setTimeout(() => {
+          this.missingT = 0;
+          if (this.missingAt && !this.dead) this.dirty();
+        }, 250);
+      return;
+    }
     gl.draw(layers, t);
     // a real picture is up (not black while the films load): edit mode cross-fades from its stand-in to it
     if (layers.length && !this.shown) {
@@ -2484,6 +2499,13 @@ export class Engine {
       this.host.onShown?.();
     }
   }
+
+  /** How long (ms) the picture at the playhead has been waiting for its film; 0 when it is there. */
+  get waiting() {
+    return this.missingAt ? performance.now() - this.missingAt : 0;
+  }
+  private missingAt = 0;
+  private missingT = 0;
 
   /** The picture is to be announced again (edit mode put its stand-in still back up): onShown fires on the next real frame. */
   reshow() {

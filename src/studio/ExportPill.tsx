@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { clearExport, stopExport, useExportJob } from "./exportJob";
+import { roughly } from "./here";
 import "./exportPill.css";
 
 /**
@@ -40,7 +41,7 @@ export function ExportPill() {
             <span className="xp-text">
               Exporting <b>{job.name}</b>
             </span>
-            <span className="xp-pct mono">{pct}%</span>
+            <span className="xp-pct mono">{[`${pct}%`, job.note ?? (job.left != null ? `${roughly(job.left)} left` : "")].filter(Boolean).join(" · ")}</span>
             <button className="xp-btn" onClick={() => setAsking(true)} title="Stop the export">
               Stop
             </button>

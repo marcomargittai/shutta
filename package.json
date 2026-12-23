@@ -9,10 +9,11 @@
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
+    "postinstall": "node scripts/bundle-three.mjs",
     "dev": "electron .",
-    "build": "vite build",
+    "build": "node scripts/bundle-three.mjs && vite build",
     "typecheck": "tsc --noEmit",
-    "app": "vite build && electron-builder --mac --dir",
+    "app": "pnpm build && electron-builder --mac --dir",
     "install-app": "pnpm app && node scripts/install-app.mjs",
     "icon": "electron scripts/render-icon.cjs"
   },
@@ -66,6 +67,7 @@
     "electron-builder": "^26.18.0",
     "react": "~19.2.9",
     "react-dom": "~19.2.9",
+    "three": "0.188.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.6"
   }
